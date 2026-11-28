@@ -55,12 +55,18 @@ class EntityMappingIT {
     }
   }
 
+  // Tables only: PostgreSQL reports every column of a view as nullable.
   @Test
-  void everyNullableColumnIsANullableProperty() {
+  void everyNullableColumnOfATableIsANullableProperty() {
     for (Class<?> entityType : entityTypes()) {
+      String qualifiedTable = qualifiedTableOf(entityType);
       Set<String> columnsOfNullableProperties = columnsOfNullablePropertiesOf(entityType);
 
-      StepVerifier.create(columnsOf(qualifiedTableOf(entityType), NULLABLE_COLUMN))
+      if (isView(qualifiedTable)) {
+        continue;
+      }
+
+      StepVerifier.create(columnsOf(qualifiedTable, NULLABLE_COLUMN))
           .assertNext(nullableColumns -> assertThat(columnsOfNullableProperties)
               .as("nullable columns of %s mapped by @Nullable properties", entityType.getSimpleName())
               .containsAll(nullableColumns))
@@ -119,6 +125,20 @@ class EntityMappingIT {
     }
 
     return columnNames;
+  }
+
+  private boolean isView(String qualifiedTable) {
+    String[] schemaAndTable = qualifiedTable.split("\\.");
+    Boolean view = fixtures.sql("""
+            select exists (select 1 from information_schema.views where table_schema = :schema and table_name = :name)
+            """)
+        .bind("schema", schemaAndTable[0])
+        .bind("name", schemaAndTable[1])
+        .map(row -> Objects.requireNonNull(row.get(0, Boolean.class)))
+        .one()
+        .block();
+
+    return Boolean.TRUE.equals(view);
   }
 
   private Mono<Set<String>> columnsOf(String qualifiedTable, String nullabilityCondition) {

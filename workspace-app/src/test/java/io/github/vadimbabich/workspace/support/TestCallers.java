@@ -2,7 +2,10 @@ package io.github.vadimbabich.workspace.support;
 
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
 
+import java.util.ArrayList;
 import java.util.List;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.JwtMutator;
 
 public final class TestCallers {
@@ -11,6 +14,7 @@ public final class TestCallers {
   public static final String GLOBEX = "globex";
   public static final String DEFAULT_SUBJECT = "sub-default-caller";
   public static final String ALICE = "sub-alice";
+  public static final List<String> API_ROLES = List.of("list", "read", "write", "delete", "assign");
 
   private TestCallers() {
   }
@@ -28,10 +32,33 @@ public final class TestCallers {
   }
 
   public static JwtMutator withOrganizationClaim(String subject, Object organizationClaim) {
-    return mockJwt().jwt(token -> token.subject(subject).claim("organization", organizationClaim));
+    return mockJwt()
+        .jwt(token -> token.subject(subject).claim("organization", organizationClaim))
+        .authorities(authoritiesOf(API_ROLES));
   }
 
   public static JwtMutator withoutOrganization(String subject) {
-    return mockJwt().jwt(token -> token.subject(subject));
+    return mockJwt()
+        .jwt(token -> token.subject(subject))
+        .authorities(authoritiesOf(API_ROLES));
+  }
+
+  /** The caller as given, holding only the named roles of the API instead of all of them. */
+  public static JwtMutator holdingOnly(JwtMutator caller, String... roles) {
+    return caller.authorities(authoritiesOf(List.of(roles)));
+  }
+
+  public static JwtMutator holdingNoRole(JwtMutator caller) {
+    return caller.authorities(List.of());
+  }
+
+  private static List<GrantedAuthority> authoritiesOf(List<String> roles) {
+    List<GrantedAuthority> authorities = new ArrayList<>();
+
+    for (String role : roles) {
+      authorities.add(new SimpleGrantedAuthority(role));
+    }
+
+    return List.copyOf(authorities);
   }
 }

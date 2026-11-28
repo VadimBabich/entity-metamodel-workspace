@@ -16,6 +16,5 @@ public record AppUser(
     @Column("email_verified") boolean emailVerified,
     @Column("display_name") @Nullable String displayName,
     @Column("enabled") boolean enabled,
-    @Column("synced_at") @Nullable Instant syncedAt,
-    @Column("memberships_loaded_at") @Nullable Instant membershipsLoadedAt) {
+    @Column("synced_at") @Nullable Instant syncedAt) {
 }

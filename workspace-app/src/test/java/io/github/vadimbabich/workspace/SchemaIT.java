@@ -25,23 +25,105 @@ class SchemaIT {
   @Autowired
   FixtureDatabase fixtures;
 
+  private long acmeTop;
+
   @BeforeEach
   void seedTwoCompanies() {
     fixtures.deleteAllRows().block();
     fixtures.run("insert into company (alias, name) values ('acme', 'Acme'), ('globex', 'Globex')");
     fixtures.run("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values
-          (1, null, 0, 'acme-root', 'seed'),
-          (1, 1, 0, 'acme-child', 'seed'),
-          (2, null, 0, 'globex-root', 'seed')
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %d, 0, 'acme-top', 'seed', 'seed'),
+          (2, %d, 0, 'globex-top', 'seed', 'seed')
+        """.formatted(fixtures.rootOf("acme"), fixtures.rootOf("globex")));
+    acmeTop = fixtures.idOf("acme", "acme-top");
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %d, 0, 'acme-child', 'seed', 'seed')
+        """.formatted(acmeTop));
+  }
+
+  @Test
+  void aNewCompanyGetsItsRootFolderWithNeitherCreatorNorOwner() {
+    Mono<List<String>> roots = namesOf("""
+        select company.alias || ' ' || coalesce(node.created_by, '-') || ' ' || coalesce(node.owner, '-')
+        from node join company using (company_id) where node.parent_id is null order by company.alias
         """);
+
+    StepVerifier.create(roots)
+        .assertNext(rootRows -> assertThat(rootRows).containsExactly("acme - -", "globex - -"))
+        .verifyComplete();
+  }
+
+  @Test
+  void aCompanyHasOneRootFolder() {
+    Mono<Void> secondRoot = statement("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, null, 0, 'x', null, null)
+        """);
+
+    StepVerifier.create(secondRoot)
+        .expectErrorSatisfies(refusedWith(UNIQUE_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  void onlyTheRootFolderHasNoParent() {
+    Mono<Void> parentlessFolder = statement("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, null, 0, 'x', 'seed', 'seed')
+        """);
+
+    StepVerifier.create(parentlessFolder)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  void aPolicyMustBeInItsItemsCompany() {
+    Mono<Void> crossCompanyPolicy = statement("""
+        insert into acl.access_policy (company_id, node_id, attributes, level) values (2, %d, '{}', 1)
+        """.formatted(acmeTop));
+
+    StepVerifier.create(crossCompanyPolicy)
+        .expectErrorSatisfies(refusedWith(FOREIGN_KEY_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  void aScopeHoldsOnePolicyPerSetOfAttributes() {
+    fixtures.run("""
+        insert into acl.access_policy (company_id, node_id, attributes, level)
+        values (1, %d, '{"department": "sales"}', 1)
+        """.formatted(acmeTop));
+
+    Mono<Void> secondPolicy = statement("""
+        insert into acl.access_policy (company_id, node_id, attributes, level)
+        values (1, %d, '{"department": "sales"}', 4)
+        """.formatted(acmeTop));
+
+    StepVerifier.create(secondPolicy)
+        .expectErrorSatisfies(refusedWith(UNIQUE_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  void aPolicyLevelIsOneOfTheSixLevels() {
+    Mono<Void> levelSix = statement("""
+        insert into acl.access_policy (company_id, node_id, attributes, level) values (1, %d, '{}', 6)
+        """.formatted(acmeTop));
+
+    StepVerifier.create(levelSix)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
   }
 
   @Test
   void aChildMustBeInItsParentsCompany() {
     Mono<Void> crossCompanyChild = statement("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values (2, 1, 0, 'intruder', 'seed')
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (2, %d, 0, 'x', 'seed', 'seed')
+        """.formatted(acmeTop));
 
     StepVerifier.create(crossCompanyChild)
         .expectErrorSatisfies(refusedWith(FOREIGN_KEY_VIOLATION))
@@ -57,43 +139,18 @@ class SchemaIT {
 
   @Test
   void aParentWithChildrenCannotMoveToAnotherCompany() {
-    StepVerifier.create(statement("update node set company_id = 2 where name = 'acme-root'"))
+    StepVerifier.create(statement("update node set company_id = 2 where name = 'acme-top'"))
         .expectErrorSatisfies(refusedWith(FOREIGN_KEY_VIOLATION))
         .verify();
   }
 
-  @Test
-  void aGrantMustBeInItsItemsCompany() {
-    Mono<Void> crossCompanyGrant = statement("""
-        insert into acl.access_grant (company_id, node_id, subject_kind, subject_id, role) values (2, 1, 3, 2, 1)
-        """);
 
-    StepVerifier.create(crossCompanyGrant)
-        .expectErrorSatisfies(refusedWith(FOREIGN_KEY_VIOLATION))
-        .verify();
-  }
-
-  @Test
-  void aMembershipMustBeInItsGroupsCompany() {
-    fixtures.run("insert into app_user (company_id, sub, username) values (1, 'sub-alice', 'alice')");
-    fixtures.run("""
-        insert into user_group (company_id, keycloak_id, name)
-        values (2, '00000000-0000-0000-0000-000000000001', 'editors')
-        """);
-
-    Mono<Void> crossCompanyMembership = statement("""
-        insert into group_membership (company_id, user_group_id, app_user_id) values (1, 1, 1)
-        """);
-
-    StepVerifier.create(crossCompanyMembership)
-        .expectErrorSatisfies(refusedWith(FOREIGN_KEY_VIOLATION))
-        .verify();
-  }
 
   @Test
   void aFileMustHaveAParent() {
     Mono<Void> topLevelFile = statement("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values (1, null, 1, 'loose.txt', 'seed')
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, null, 1, 'loose.txt', null, null)
         """);
 
     StepVerifier.create(topLevelFile)
@@ -104,8 +161,9 @@ class SchemaIT {
   @Test
   void twoLiveSiblingsCannotShareAName() {
     Mono<Void> duplicateChild = statement("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values (1, 1, 0, 'acme-child', 'seed')
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, %d, 0, 'acme-child', 'seed', 'seed')
+        """.formatted(acmeTop));
 
     StepVerifier.create(duplicateChild)
         .expectErrorSatisfies(refusedWith(UNIQUE_VIOLATION))
@@ -115,8 +173,9 @@ class SchemaIT {
   @Test
   void twoLiveTopLevelFoldersOfOneCompanyCannotShareAName() {
     Mono<Void> duplicateTopLevel = statement("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values (1, null, 0, 'acme-root', 'seed')
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, %d, 0, 'acme-top', 'seed', 'seed')
+        """.formatted(fixtures.rootOf("acme")));
 
     StepVerifier.create(duplicateTopLevel)
         .expectErrorSatisfies(refusedWith(UNIQUE_VIOLATION))
@@ -128,39 +187,15 @@ class SchemaIT {
     fixtures.run("update node set deleted_at = now() where name = 'acme-child'");
 
     Mono<Void> reusedName = statement("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values (1, 1, 0, 'acme-child', 'seed')
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, %d, 0, 'acme-child', 'seed', 'seed')
+        """.formatted(acmeTop));
 
     StepVerifier.create(reusedName)
         .verifyComplete();
   }
 
-  @Test
-  void aSubjectHoldsOneGrantPerItem() {
-    fixtures.run("""
-        insert into acl.access_grant (company_id, node_id, subject_kind, subject_id, role) values (1, 1, 3, 1, 1)
-        """);
 
-    Mono<Void> secondGrant = statement("""
-        insert into acl.access_grant (company_id, node_id, subject_kind, subject_id, role) values (1, 1, 3, 1, 5)
-        """);
-
-    StepVerifier.create(secondGrant)
-        .expectErrorSatisfies(refusedWith(UNIQUE_VIOLATION))
-        .verify();
-  }
-
-  @Test
-  void aCallersGrantsAreFoundByTheirSubjectsWithinTheCompany() {
-    Mono<List<String>> grantIndexes = namesOf("""
-        select pg_get_indexdef(indexrelid) from pg_index where indrelid = 'acl.access_grant'::regclass
-        """);
-
-    StepVerifier.create(grantIndexes)
-        .assertNext(indexes -> assertThat(indexes)
-            .anyMatch(index -> index.contains("(company_id, subject_kind, subject_id")))
-        .verifyComplete();
-  }
 
   @Test
   void noTableOrColumnIsAReservedWord() {
@@ -233,7 +268,7 @@ class SchemaIT {
 
     StepVerifier.create(identityLimits)
         .assertNext(limits -> assertThat(limits)
-            .hasSize(6)
+            .hasSize(4)
             .allMatch(limit -> limit.endsWith(" " + LARGEST_EXACT_JSON_INTEGER)))
         .verifyComplete();
   }

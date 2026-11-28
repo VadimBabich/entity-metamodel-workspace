@@ -5,8 +5,8 @@ import io.github.vadimbabich.workspace.contract.model.Capabilities;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
+import io.github.vadimbabich.workspace.domain.NodePermission;
 import io.github.vadimbabich.workspace.identity.Caller;
-import io.github.vadimbabich.workspace.query.Role;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -45,7 +45,10 @@ class FoldersController implements FoldersApi {
     List<Node> items = new ArrayList<>();
 
     for (VisibleNode visibleNode : visiblePage.nodes()) {
-      items.add(toContract(visibleNode.node(), visibleNode.effectiveRole()));
+      Node item = toContract(visibleNode.node(), visibleNode.permission());
+      visiblePage.parentIdShown().ifPresent(item::parentId);
+
+      items.add(item);
     }
 
     NodePage page = new NodePage(items);
@@ -54,15 +57,19 @@ class FoldersController implements FoldersApi {
     return page;
   }
 
-  private static Node toContract(io.github.vadimbabich.workspace.domain.Node node, Role effectiveRole) {
+  private static Node toContract(io.github.vadimbabich.workspace.domain.Node node, NodePermission permission) {
     NodeKind kind = kindOf(node);
-    boolean mayListChildren = node.isFolder() && effectiveRole.mayList();
-    Capabilities capabilities = new Capabilities(mayListChildren, effectiveRole.mayRead());
+    Capabilities capabilities = capabilitiesOf(permission);
     OffsetDateTime createdAt = Objects.requireNonNull(node.createdAt()).atOffset(ZoneOffset.UTC);
 
     return new Node(node.id(), kind, node.name(), createdAt, capabilities)
-        .parentId(node.parentId())
         .sizeBytes(node.sizeBytes());
+  }
+
+  private static Capabilities capabilitiesOf(NodePermission permission) {
+    return new Capabilities(
+        permission.canList(), permission.canRead(), permission.canWrite(), permission.canDelete(),
+        permission.canAssign());
   }
 
   private static NodeKind kindOf(io.github.vadimbabich.workspace.domain.Node node) {

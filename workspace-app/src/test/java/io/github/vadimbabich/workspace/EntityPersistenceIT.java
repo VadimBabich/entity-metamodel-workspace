@@ -32,7 +32,7 @@ class EntityPersistenceIT {
 
   @Test
   void anEntityWithoutAnIdIsInsertedAndReturnedWithTheGeneratedId() {
-    AppUser newUser = new AppUser(null, ACME, "sub-alice", "alice", null, false, null, true, null, null);
+    AppUser newUser = new AppUser(null, ACME, "sub-alice", "alice", null, false, null, true, null);
 
     StepVerifier.create(applicationTemplate.insert(newUser))
         .assertNext(insertedUser -> {
@@ -44,7 +44,7 @@ class EntityPersistenceIT {
 
   @Test
   void theInsertedRowCarriesTheDatabaseDefaults() {
-    AppUser newUser = new AppUser(null, ACME, "sub-bob", "bob", null, false, null, true, null, null);
+    AppUser newUser = new AppUser(null, ACME, "sub-bob", "bob", null, false, null, true, null);
 
     Mono<Boolean> syncedAtWasSet = fixtures.sql("select synced_at is not null from app_user where sub = 'sub-bob'")
         .map(row -> Objects.requireNonNull(row.get(0, Boolean.class)))

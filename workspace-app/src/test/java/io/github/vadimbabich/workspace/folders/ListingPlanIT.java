@@ -1,17 +1,15 @@
 package io.github.vadimbabich.workspace.folders;
 
-import static io.github.vadimbabich.workspace.support.KeycloakDirectory.ACME_EDITORS;
-import static io.github.vadimbabich.workspace.support.KeycloakDirectory.ACME_ORGANIZATION;
 import static io.github.vadimbabich.workspace.support.ListingRequests.TOP_LEVEL;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
-import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
+import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
-import io.github.vadimbabich.workspace.support.KeycloakDirectory;
 import io.github.vadimbabich.workspace.support.StatementLog;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.ArrayList;
@@ -27,18 +25,15 @@ import reactor.test.StepVerifier;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/**
- * Plans the listing statements the application really sends, captured from the driver. The driver logs no bound
- * values here, so each statement is planned as a generic plan, which keeps its parameter markers; it reaches the
- * server as a string literal, because the driver refuses to send markers it has no values for.
- */
+// The driver logs no bound values here, so each captured statement is planned as a generic plan; it reaches the
+// server as a string literal, because the driver refuses to send parameter markers it has no values for.
 @WorkspaceIntegrationTest
 @DisplayName("Keyset listing plans at scale")
 class ListingPlanIT {
 
-  private static final int ROOTS = 5_000;
+  private static final int TOP_LEVEL_FOLDERS = 5_000;
+  private static final String POLICY_INDEX = "access_policy_node_id_attributes_key";
   private static final int CHILDREN = 20_000;
-  private static final String BIG_FOLDER_CHILDREN = childrenPath(1);
   private static final String LISTING_INDEX = "node_listing";
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String GENERIC_PLAN_FUNCTION = """
@@ -58,38 +53,33 @@ class ListingPlanIT {
   @Autowired
   FixtureDatabase fixtures;
 
-  @Autowired
-  KeycloakDirectory keycloak;
+  private long bigFolder;
+  private String bigFolderChildren;
 
   @BeforeEach
-  void seedThousandsOfRootsAndChildren() {
-    keycloak.reset();
-    keycloak.addMember(ALICE, ACME_ORGANIZATION, ACME_EDITORS);
+  void seedThousandsOfTopLevelFoldersAndChildren() {
     fixtures.deleteAllRows().block();
     fixtures.run("insert into company (alias, name) values ('acme', 'Acme')");
-    fixtures.run("insert into user_group (company_id, keycloak_id, name) values (1, '%s', 'editors')"
-        .formatted(ACME_EDITORS));
+    fixtures.writeDefaultPolicy(ACME);
     fixtures.run("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by)
-        select 1, null, 0, 'root-' || lpad(root::text, 5, '0'), 'seed'
-        from generate_series(1, %d) as root
-        """.formatted(ROOTS));
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        select 1, %d, 0, 'top-' || lpad(top::text, 5, '0'), 'seed', 'seed'
+        from generate_series(1, %d) as top
+        """.formatted(fixtures.rootOf(ACME), TOP_LEVEL_FOLDERS));
+    bigFolder = fixtures.idOf(ACME, "top-00001");
+    bigFolderChildren = childrenPath(bigFolder);
     fixtures.run("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by)
-        select 1, 1, case when child <= %d then 0 else 1 end, 'child-' || lpad(child::text, 5, '0'), 'seed'
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        select 1, %d, case when child <= %d then 0 else 1 end, 'child-' || lpad(child::text, 5, '0'), 'seed', 'seed'
         from generate_series(1, %d) as child
-        """.formatted(CHILDREN / 10, CHILDREN));
-    fixtures.run("""
-        insert into acl.access_grant (company_id, node_id, subject_kind, subject_id, role)
-        select 1, node_id, 2, 1, 4 from node where parent_id is null
-        """);
+        """.formatted(bigFolder, CHILDREN / 10, CHILDREN));
     fixtures.run("analyze node");
-    fixtures.run("analyze acl.access_grant");
+    fixtures.run("analyze acl.access_policy");
     fixtures.run(GENERIC_PLAN_FUNCTION);
   }
 
   @Test
-  @DisplayName("keyset: with every root granted, the top level's first and second pages read an ordered index unsorted")
+  @DisplayName("keyset: the top level, the root's children, pages on the listing index unsorted, first and second page")
   void theTopLevelPagesReadAnOrderedIndexWithoutSorting() {
     NodePage firstPage;
     String firstPageStatement;
@@ -105,7 +95,7 @@ class ListingPlanIT {
       StepVerifier.create(planOf(pageStatement))
           .assertNext(plan -> {
             assertThat(nodeTypesOf(plan)).as("plan %s", plan).doesNotContain("Sort");
-            assertThat(indexNamesOf(plan)).as("plan %s", plan).contains("node_top_level");
+            assertThat(indexNamesOf(plan)).as("plan %s", plan).contains(LISTING_INDEX);
           })
           .verifyComplete();
     }
@@ -114,8 +104,8 @@ class ListingPlanIT {
   @Test
   @DisplayName("keyset: a children second page seeks with the row comparison in the index condition, not a filter")
   void aChildrenSecondPageSeeksWithTheRowComparisonInTheIndexCondition() {
-    NodePage firstPage = pageAt(client, BIG_FOLDER_CHILDREN, alice());
-    String secondPageStatement = secondPageStatementAfter(BIG_FOLDER_CHILDREN, firstPage);
+    NodePage firstPage = pageAt(client, bigFolderChildren, alice());
+    String secondPageStatement = secondPageStatementAfter(bigFolderChildren, firstPage);
 
     StepVerifier.create(planOf(secondPageStatement))
         .assertNext(plan -> {
@@ -126,6 +116,31 @@ class ListingPlanIT {
               .as("plan %s", plan)
               .contains("ROW(kind_rank, name, node_id) >");
           assertThat(listingScan.path("Filter").asString("")).as("plan %s", plan).doesNotContain("kind_rank");
+        })
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a folder whose children mostly carry a hiding policy still pages unsorted, on the policy index")
+  void aSparselyVisibleFolderPagesOnTheListingAndPolicyIndexes() {
+    fixtures.run("""
+        insert into acl.access_policy (company_id, node_id, attributes, level)
+        select 1, node_id, '{}', 0 from node where parent_id = %d and name < 'child-19950'
+        """.formatted(bigFolder));
+    fixtures.run("analyze acl.access_policy");
+    String sparsePageStatement;
+
+    try (StatementLog statementLog = StatementLog.open()) {
+      NodePage sparsePage = pageAt(client, bigFolderChildren, alice());
+      sparsePageStatement = listingStatementOf(statementLog);
+
+      assertThat(sparsePage.getItems()).first().extracting(Node::getName).isEqualTo("child-19950");
+    }
+
+    StepVerifier.create(planOf(sparsePageStatement))
+        .assertNext(plan -> {
+          assertThat(nodeTypesOf(plan)).as("plan %s", plan).doesNotContain("Sort", "Seq Scan");
+          assertThat(indexNamesOf(plan)).as("plan %s", plan).contains(LISTING_INDEX, POLICY_INDEX);
         })
         .verifyComplete();
   }
@@ -152,7 +167,7 @@ class ListingPlanIT {
     List<String> listingStatements = new ArrayList<>();
 
     for (String statement : statementLog.selects()) {
-      if (statement.startsWith("SELECT DISTINCT") && statement.contains("ORDER BY")) {
+      if (statement.contains("node_permission") && statement.contains("ORDER BY")) {
         listingStatements.add(statement);
       }
     }

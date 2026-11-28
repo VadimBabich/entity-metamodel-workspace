@@ -24,7 +24,7 @@ class ProblemAuthenticationEntryPoint implements ServerAuthenticationEntryPoint 
 
   @Override
   public Mono<Void> commence(ServerWebExchange exchange, AuthenticationException refusal) {
-    ProblemDetail problem = problems.unauthenticated(exchange);
+    ProblemDetail problem = problems.of(ProblemCondition.UNAUTHENTICATED, exchange);
 
     exchange.getResponse().getHeaders().set(HttpHeaders.WWW_AUTHENTICATE, challengeFor(refusal));
 

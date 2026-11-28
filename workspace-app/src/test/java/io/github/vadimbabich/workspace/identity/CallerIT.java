@@ -8,7 +8,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
 
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
-import io.github.vadimbabich.workspace.support.KeycloakDirectory;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
 import io.github.vadimbabich.workspace.support.TestCallers;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
@@ -45,12 +44,8 @@ class CallerIT {
   @Autowired
   CallerResolver callers;
 
-  @Autowired
-  KeycloakDirectory keycloak;
-
   @BeforeEach
   void seedTwoCompanies() {
-    keycloak.reset();
     fixtures.deleteAllRows().block();
     fixtures.run("insert into company (alias, name) values ('acme', 'Acme'), ('globex', 'Globex')");
   }
@@ -74,7 +69,6 @@ class CallerIT {
     assertThat(caller).isNotNull();
     assertThat(caller.sub()).isEqualTo(ALICE);
     assertThat(caller.companyId()).isEqualTo(2L);
-    assertThat(caller.administrator()).isFalse();
   }
 
   @Test
@@ -86,10 +80,10 @@ class CallerIT {
         .expectBody(PROBLEM)
         .returnResult().getResponseBody();
 
-    assertThat(authentication).isNotNull();
-    assertThat(authentication).containsEntry("exchangePrincipalName", ALICE);
-    assertThat(authentication.get("principal"))
-        .isEqualTo(Map.of("companyId", 2, "appUserId", 1, "sub", ALICE, "administrator", false));
+    assertThat(authentication)
+        .isNotNull()
+        .containsEntry("exchangePrincipalName", ALICE)
+        .containsEntry("principal", Map.of("companyId", 2, "appUserId", 1, "sub", ALICE));
   }
 
   @Test
@@ -116,12 +110,9 @@ class CallerIT {
         .distinct()
         .collectList();
 
-    keycloak.addMember(ALICE, KeycloakDirectory.ACME_ORGANIZATION, KeycloakDirectory.ACME_EDITORS);
-
     StepVerifier.create(callerIds)
         .assertNext(distinctIds -> assertThat(distinctIds).hasSize(1))
         .verifyComplete();
-    assertThat(keycloak.memberGroupReads()).isEqualTo(1);
     StepVerifier.create(userRowsOfAlice())
         .expectNext(List.of("acme"))
         .verifyComplete();
@@ -191,17 +182,13 @@ class CallerIT {
   }
 
   @Test
-  void aUserDisabledInTheDatabaseIsRefusedWithoutLoadingMemberships() {
+  void aUserDisabledInTheDatabaseIsRefused() {
     currentCallerAs(TestCallers.memberOf(ACME, ALICE)).expectStatus().isOk();
-    fixtures.run("update app_user set enabled = false, memberships_loaded_at = null where sub = '%s'".formatted(ALICE));
-    keycloak.addMember(ALICE, KeycloakDirectory.ACME_ORGANIZATION, KeycloakDirectory.ACME_EDITORS);
-    int memberGroupReadsBefore = keycloak.memberGroupReads();
+    fixtures.run("update app_user set enabled = false where sub = '%s'".formatted(ALICE));
 
     currentCallerAs(TestCallers.memberOf(ACME, ALICE))
         .expectStatus().isEqualTo(HttpStatus.UNAUTHORIZED)
         .expectHeader().valueEquals(HttpHeaders.WWW_AUTHENTICATE, "Bearer error=\"invalid_token\"");
-
-    assertThat(keycloak.memberGroupReads()).isEqualTo(memberGroupReadsBefore);
   }
 
   private void expectRefusedWithoutARow(JwtMutator caller) {

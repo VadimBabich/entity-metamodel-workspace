@@ -3,7 +3,6 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
-  # The application in the compose stack (profile "app").
   - job_name: workspace
     metrics_path: /actuator/prometheus
     static_configs:
@@ -11,7 +10,7 @@ scrape_configs:
         labels:
           source: compose
 
-  # The application started from an IDE or with ./mvnw spring-boot:run on the host.
+  # The application started on the host, from an IDE or with ./mvnw spring-boot:run.
   - job_name: workspace-host
     metrics_path: /actuator/prometheus
     static_configs:
@@ -19,7 +18,6 @@ scrape_configs:
         labels:
           source: host
 
-  # Keycloak exposes metrics on its management port.
   - job_name: keycloak
     metrics_path: /metrics
     static_configs:

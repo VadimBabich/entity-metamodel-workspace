@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Fails when the Keycloak realm export would issue tokens without `sub`, or carries what an export
-# made by the server carries and a commit must not: key providers, private keys, a literal client
-# secret, or the administrator role in the default roles.
+# made by the server carries and a commit must not: key providers, private keys, a client secret or
+# service account (the application calls no Admin API).
 #
 # Usage:
 #   check-realm-export.sh                  # the committed export (Guards workflow)
@@ -12,15 +12,10 @@ set -euo pipefail
 
 readonly DEFAULT_EXPORT='deploy/compose/keycloak/import/workspace-realm.json'
 readonly USAGE_ERROR=2
-# The only secret a client may carry: the placeholder compose resolves on the Keycloak service.
-readonly SECRET_PLACEHOLDER="\${KEYCLOAK_SYNC_SECRET}"
 
-# argv: export file, secret placeholder. Prints one line per problem; exits 2 when the file is not JSON.
+# argv: export file. Prints one line per problem; exits 2 when the file is not JSON.
 readonly PROBLEMS='
 import json, sys
-
-PLACEHOLDER = sys.argv[2]
-ADMIN_ROLE = "company-admin"
 
 try:
     realm = json.load(open(sys.argv[1]))
@@ -42,14 +37,10 @@ if "privateKey" in json.dumps(realm):
     print("a privateKey value")
 
 for client in realm.get("clients", []):
-    secret = client.get("secret")
-    if secret is not None and secret != PLACEHOLDER:
-        print("client %s has a literal secret instead of %s" % (client.get("clientId"), PLACEHOLDER))
-
-default_role = realm.get("defaultRole", {}).get("name", "default-roles-" + str(realm.get("realm")))
-for role in realm.get("roles", {}).get("realm", []):
-    if role.get("name") == default_role and ADMIN_ROLE in role.get("composites", {}).get("realm", []):
-        print("%s is a composite of the default role %s" % (ADMIN_ROLE, default_role))
+    if client.get("secret") is not None:
+        print("client %s carries a secret" % client.get("clientId"))
+    if client.get("serviceAccountsEnabled"):
+        print("client %s has a service account" % client.get("clientId"))
 '
 
 if [ "$#" -gt 1 ]; then
@@ -63,10 +54,11 @@ if [ ! -f "${export_file}" ]; then
   exit 1
 fi
 
-problems="$(python3 -c "${PROBLEMS}" "${export_file}" "${SECRET_PLACEHOLDER}")"
+problems="$(python3 -c "${PROBLEMS}" "${export_file}")"
 
 if [ -z "${problems}" ]; then
-  printf 'OK    realm export has the basic scope and no key, literal secret or default admin role (%s)\n' "${export_file}"
+  printf 'OK    realm export has the basic scope and no key, secret or service account (%s)\n' \
+    "${export_file}"
   exit 0
 fi
 

@@ -11,9 +11,10 @@ PostgreSQL 18, an OpenAPI contract, Keycloak for identity.
 It is a demonstration, not a product, and it is not published to any package registry.
 
 **Status:** walking skeleton. Two endpoints list the top-level folders and a folder's children
-through typed queries, showing a user only their company's folders that their grants allow, and page
-through them with a signed keyset cursor. The build, the tests, the local stack and CI are in place.
-The features follow; [what it does not do yet](#what-it-does-not-do-yet) lists the gaps.
+through typed queries, showing a user only their company's items that their role and the access
+policies allow, and page through them with a signed keyset cursor. The build, the tests, the local
+stack and CI are in place. The features follow;
+[what it does not do yet](#what-it-does-not-do-yet) lists the gaps.
 
 ## Run it
 
@@ -36,7 +37,7 @@ A new database has no companies or folders, so every request is refused until th
 [demonstration data](deploy/compose/README.md#demonstration-data) is seeded.
 
 The whole stack, including the application container, Prometheus and Grafana, seeded and checked end
-to end: each demonstration user lists exactly the folders their groups are granted.
+to end: each demonstration user lists exactly the folders the policies show them.
 
 ```bash
 ./mvnw -B clean package -DskipTests
@@ -66,28 +67,40 @@ docs/                 documentation and code styles
 
 ## The library in this application
 
-Each repository's queries live in a fragment that builds them with the generated metamodel:
+Each repository's queries live in a fragment that builds them with the generated metamodels.
+Every listing joins the item to its row in the permission view, so access is decided in the same
+statement:
 
 ```java
-interface UserGroupRepository extends ReactiveCrudRepository<UserGroup, Long>, UserGroupQueries {
-}
-
-class UserGroupQueriesImpl implements UserGroupQueries {
+class NodeQueriesImpl implements NodeQueries {
 
   @Override
-  public Mono<UserGroup> withKeycloakId(UUID keycloakId) {
-    FluentSelect<UserGroup> groupWithKeycloakId = FluentSelect.from(UserGroup__.ENTITY)
-        .where(UserGroup__.KEYCLOAK_ID.is(keycloakId));
+  public Mono<Boolean> isListableFolder(long companyId, long folderId) {
+    Condition liveFolder = Node__.COMPANY_ID.is(companyId)
+        .and(Node__.ID.is(folderId))
+        .and(Node__.KIND_RANK.is(Node.FOLDER))
+        .and(Node__.DELETED_AT.isNull());
+    FluentSelect<Node> listableFolder = withPermissions()
+        .where(liveFolder.and(NodePermission__.CAN_LIST.is(true)));
 
-    LOG.atDebug().addArgument(() -> renderer.render(groupWithKeycloakId).preview()).log("withKeycloakId: {}");
+    LOG.atDebug()
+        .addArgument(folderId)
+        .addArgument(() -> renderer.renderExistsProbe(listableFolder).preview())
+        .log("isListableFolder {}: {}");
 
-    return executor.one(groupWithKeycloakId);
+    return executor.exists(listableFolder);
+  }
+
+  private static FluentSelect<Node> withPermissions() {
+    return FluentSelect.from(Node__.ENTITY)
+        .join(NodePermission__.ENTITY).on(PermissionConditions.permissionOfTheItem())
+        .alsoSelect(NodePermission__.ENTITY);
   }
 }
 ```
 
-`UserGroup__` is generated from the `UserGroup` entity at compile time; a renamed column is a
-compile error, not a runtime surprise. Derived query methods and `@Query` strings are not used.
+`Node__` and `NodePermission__` are generated from the entities at compile time; a renamed column is
+a compile error, not a runtime surprise. Derived query methods and `@Query` strings are not used.
 
 What the walking skeleton shows of the library, each named by a test:
 
@@ -95,9 +108,9 @@ What the walking skeleton shows of the library, each named by a test:
 |---|---|
 | `slice`: a page and whether another follows, with no count statement | both listings |
 | Keyset paging over `(kind, name, id)`, the row comparison a raw fragment | `ListingOrder`, `NodeQueriesImpl.pageAfter` |
-| `exists` | the check that a cursor's item is still listed |
-| `distinct` over a join | a folder reached by several of the caller's grants |
-| A schema-qualified table | `acl.access_grant` |
+| `exists` | the checks that a folder may be listed and that a cursor's item is still listed |
+| A join that also selects the joined entity | each item with its permission row, `NodeQueriesImpl` |
+| A schema-qualified view as an entity | `acl.node_permission`, mapped by `NodePermission` |
 | `RenderedStatement.preview()` | every fragment's `DEBUG` line |
 
 Each fragment logs its typed queries as the library renders them, with bound values withheld. The
@@ -117,18 +130,13 @@ the page size beside it, and writes are not previewed; the driver's logger
 
 ## What it does not do yet
 
-- **Reads only.** There is no upload, download, rename, move, trash or grant operation yet; the
-  demonstration folders and grants come from the compose seed.
-- **Memberships can be stale.** A user's groups are read from Keycloak on their first request and
-  again once they are older than 5 minutes (`workspace.mirror.membership-max-age`). If Keycloak
-  cannot be reached, the stored memberships stay in force and the reload is retried a minute later.
-  A user who sends no request is not refreshed, and a group deleted in Keycloak keeps its grants,
-  until the scheduled membership pass of a later step.
+- **Reads only.** There is no upload, download, rename, move, trash or policy operation yet; the
+  demonstration folders and policies come from the compose seed.
 - **Paging gives no snapshot.** An item renamed or moved between pages may be skipped or listed
   twice, and a cursor whose item was trashed answers `invalid-cursor`.
 - **No browser UI.**
 
-[docs/architecture.md](docs/architecture.md) describes the data model, the access rule and the
+[docs/architecture.md](docs/architecture.md) describes the data model, who sees what and the
 paging.
 
 ## Contributing and security

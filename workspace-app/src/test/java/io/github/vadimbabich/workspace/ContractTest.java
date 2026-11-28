@@ -1,11 +1,10 @@
 package io.github.vadimbabich.workspace;
 
+import static io.github.vadimbabich.workspace.support.TestCallers.API_ROLES;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import io.github.vadimbabich.workspace.support.ContractDocument;
+import io.github.vadimbabich.workspace.support.ContractDocument.Operation;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -14,14 +13,10 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
-import org.yaml.snakeyaml.Yaml;
 
 class ContractTest {
 
-  private static final Path CONTRACT = Path.of("../workspace-contract/src/main/openapi/workspace.yaml");
   private static final long LARGEST_EXACT_JSON_INTEGER = 9007199254740991L;
-  private static final Set<String> HTTP_METHODS =
-      Set.of("get", "put", "post", "delete", "patch", "head", "options", "trace");
   private static final Pattern LOWER_CAMEL_CASE = Pattern.compile("[a-z][a-zA-Z0-9]*");
   private static final Pattern UPPER_SNAKE_CASE = Pattern.compile("[A-Z][A-Z0-9]*(_[A-Z0-9]+)*");
   private static final Pattern KEBAB_CASE_SEGMENT = Pattern.compile("[a-z0-9]+(-[a-z0-9]+)*");
@@ -32,19 +27,62 @@ class ContractTest {
   private static final int MAXIMUM_NESTING = 3;
   private static final String API_ID = "55c74d5c-1319-4efe-91fa-ecdd7d7159ba";
 
-  private static final Map<?, ?> CONTRACT_DOCUMENT = contractDocument();
+  private static final Map<?, ?> CONTRACT_DOCUMENT = ContractDocument.document();
 
   @Test
   void theFirstCutOnlyReadsFoldersAndTheirChildren() {
     List<String> operations = new ArrayList<>();
 
-    for (Operation operation : operations()) {
+    for (Operation operation : ContractDocument.operations()) {
       operations.add(operation.method() + " " + operation.path());
     }
 
     assertThat(operations).containsExactlyInAnyOrder(
         "get /api/v1/top-level-folders",
         "get /api/v1/folders/{folderId}/children");
+  }
+
+  @Test
+  void everyOperationRequiresExactlyOneOfTheApiRoles() {
+    for (Operation operation : ContractDocument.operations()) {
+      assertThat(operation.requiredRoles())
+          .as("%s %s", operation.method(), operation.path())
+          .hasSize(1)
+          .isSubsetOf(API_ROLES);
+    }
+  }
+
+  @Test
+  void everyOperationsGeneratedRoleCheckIsTheRoleItsSecurityRequirementNames() {
+    for (Operation operation : ContractDocument.operations()) {
+      String requiredRole = operation.requiredRoles().getFirst();
+
+      assertThat(operation.definition().get("x-spring-security-pre-authorize"))
+          .as("%s %s", operation.method(), operation.path())
+          .isEqualTo("hasAuthority('" + requiredRole + "')");
+    }
+  }
+
+  @Test
+  void everyOperationsDescriptionNamesTheRoleItRequires() {
+    for (Operation operation : ContractDocument.operations()) {
+      String requiredRole = operation.requiredRoles().getFirst();
+
+      assertThat(String.valueOf(operation.definition().get("description")))
+          .as("%s %s", operation.method(), operation.path())
+          .contains("Requires the `" + requiredRole + "` role.");
+    }
+  }
+
+  @Test
+  void everyOperationThatRequiresARoleDocumentsTheRefusal() {
+    for (Operation operation : ContractDocument.operations()) {
+      Map<?, ?> responses = mapOf(operation.definition().get("responses"));
+
+      assertThat(mapOf(responses.get("403")).get("$ref"))
+          .as("%s %s", operation.method(), operation.path())
+          .isEqualTo(SHARED_RESPONSE + "PermissionDenied");
+    }
   }
 
   @Test
@@ -63,7 +101,7 @@ class ContractTest {
     Set<String> declaredTags = declaredTagsWithDescriptions();
     Set<String> operationIds = new HashSet<>();
 
-    for (Operation operation : operations()) {
+    for (Operation operation : ContractDocument.operations()) {
       Map<?, ?> definition = operation.definition();
       String operationId = textOf(definition.get("operationId"));
       List<?> tags = listOf(definition.get("tags"));
@@ -80,7 +118,7 @@ class ContractTest {
 
   @Test
   void everyOperationListsItsSuccessFirstThenSharedErrorsAndADefault() {
-    for (Operation operation : operations()) {
+    for (Operation operation : ContractDocument.operations()) {
       List<String> statuses = new ArrayList<>();
       Map<?, ?> responses = mapOf(operation.definition().get("responses"));
 
@@ -136,7 +174,7 @@ class ContractTest {
 
   @Test
   void pathParametersAreIdentifiersNeverNamesOrPaths() {
-    for (Operation operation : operations()) {
+    for (Operation operation : ContractDocument.operations()) {
       for (Map<?, ?> parameter : parametersOf(operation)) {
         if (!"path".equals(parameter.get("in"))) {
           continue;
@@ -153,7 +191,7 @@ class ContractTest {
   void everyIdentifierIsAPositiveIntegerThatJsonCarriesExactly() {
     List<Map<?, ?>> identifierSchemas = new ArrayList<>();
 
-    for (Operation operation : operations()) {
+    for (Operation operation : ContractDocument.operations()) {
       for (Map<?, ?> parameter : parametersOf(operation)) {
         if (isIdentifierName(textOf(parameter.get("name")))) {
           identifierSchemas.add(resolved(mapOf(parameter.get("schema"))));
@@ -190,22 +228,6 @@ class ContractTest {
         assertThat(property.get("format")).as("integer property %s", property).isNotNull();
       }
     }
-  }
-
-  private static List<Operation> operations() {
-    List<Operation> operations = new ArrayList<>();
-
-    for (Map.Entry<?, ?> path : mapOf(CONTRACT_DOCUMENT.get("paths")).entrySet()) {
-      for (Map.Entry<?, ?> pathItem : mapOf(path.getValue()).entrySet()) {
-        String key = String.valueOf(pathItem.getKey());
-
-        if (HTTP_METHODS.contains(key)) {
-          operations.add(new Operation(key, String.valueOf(path.getKey()), mapOf(pathItem.getValue())));
-        }
-      }
-    }
-
-    return operations;
   }
 
   private static List<Map<?, ?>> parametersOf(Operation operation) {
@@ -296,19 +318,8 @@ class ContractTest {
     return (List<?>) node;
   }
 
-  private static Map<?, ?> contractDocument() {
-    try {
-      return mapOf(new Yaml().load(Files.readString(CONTRACT)));
-    } catch (IOException unreadable) {
-      throw new UncheckedIOException(unreadable);
-    }
-  }
-
   private static String textOf(Object node) {
     assertThat(node).isInstanceOf(String.class);
     return (String) node;
-  }
-
-  private record Operation(String method, String path, Map<?, ?> definition) {
   }
 }

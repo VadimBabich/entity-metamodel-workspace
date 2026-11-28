@@ -15,7 +15,7 @@ of the library are kept small and optional.
 | Queries | entity-metamodel 2.0.0-RC1 from Maven Central | typed `FluentSelect` over generated metamodels |
 | Persistence | PostgreSQL 18, Spring Data R2DBC; Flyway over JDBC for migrations only | one `node` table for folders and files |
 | File bytes | an S3-compatible store (Versity Gateway locally) | metadata in PostgreSQL, bytes in S3 |
-| Identity | Keycloak (OIDC); the application is an OAuth 2 resource server | tokens validated for issuer and audience |
+| Identity | Keycloak (OIDC); the application is an OAuth 2 resource server | tokens validated for issuer, audience and authorized party |
 | Observability | Micrometer → Prometheus → Grafana; structured (ECS) logs | `/actuator/prometheus` |
 
 ## Modules
@@ -31,50 +31,38 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 
 | Table | Holds | Written by |
 |---|---|---|
-| `company` | one row per Keycloak organization, found by its alias | the seed (migration role) |
-| `node` | folders and files in one table, so a folder's listing is one index-ordered query; a name is unique among a folder's live children | the seed, until write operations exist |
-| `app_user` | one row per user, keyed by the token's `sub`, created on the user's first request | the application |
-| `user_group` | the organization groups of Keycloak, mirrored by id | the application |
-| `group_membership` | which user is in which group, as last read from Keycloak | the application |
-| `acl.access_grant` | one role for one subject (a user, a group or the whole company) on one node | the seed, until grant operations exist |
+| `company` | one row per Keycloak organization, found by its alias; creating one creates its root folder | the seed (migration role) |
+| `node` | folders and files in one table, so a folder's listing is one index-ordered query; a company's items sit under one nameless root, and a name is unique among a folder's live children | the seed, until write operations exist |
+| `app_user` | one row per user, keyed by the token's `sub`, created on the first request of a caller who holds an API role | the application |
+| `acl.access_policy` | an access level on one item for the callers whose attributes contain the policy's; a company's default sits on its root | the seed, until policy operations exist |
 
 Every table carries `company_id`, and each foreign key includes it, so a row cannot point into
-another company. One reference has no foreign key: a grant's subject, which may be a user, a group or
-the company. A read never follows it across companies, because a listing matches only grants of the
-caller's company against the caller's own user, groups and company. Trashing a node sets
-`deleted_at`; a node is never deleted.
+another company. Trashing a node sets `deleted_at`; a node is never deleted.
 
-**Two database roles.** `workspace_migrator` owns the schema and runs Flyway; `workspace_app` serves
-requests with the privileges each table grants it and no more: it reads `company`, `node` and
-`acl.access_grant`, and writes only the three tables it mirrors from Keycloak. Neither is a
-superuser.
+**Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` serves
+requests: it reads `company`, `node`, `acl.access_policy` and the views `acl.caller` and
+`acl.node_permission`, and writes only `app_user`. Neither is a superuser.
 
 ## Who sees what
 
 - **The company** comes from the token's organization claim. A token naming no organization,
   several, or one the database does not know is refused with 401.
-- **A role** is one of lister, viewer, contributor, editor, manager. A grant on a folder reaches
-  everything beneath it; the role on an item is the highest among the grants on its ancestors and
-  the grants on the item itself.
-- **The top level** lists the folders on which the caller holds a grant directly. An administrator
-  sees what their grants allow, like anyone else.
+- **The API's roles** are `list`, `read`, `write`, `delete` and `assign`, client roles of
+  `workspace-api`, each including the ones before it. The contract names each operation's role and
+  generates its check; a caller holding no role is refused with 403 before the application looks
+  them up.
+- **Each item's permissions** (visible, list, read, write, delete, assign) come from the view
+  `acl.node_permission`, for the caller the transaction's settings name. A policy matches a caller
+  whose attributes contain its own; scopes fold from the top down, and a policy never lowers the
+  owner of its scope or of a folder above it. The caller's role caps the level, and an owner always
+  sees their own items.
+- **The top level** lists the root's folders the caller may see.
 - **Not found and not allowed answer alike:** an absent, trashed or foreign item, a file where a
   folder is expected, and a folder the caller may not list all answer 404 `item-not-found`.
 
-The access condition is part of each listing statement, not a filter applied afterwards, so a page
-is never shortened by rows the caller may not see.
-
-## Identity mirror
-
-The application keeps its own copy of what it needs from Keycloak, so a listing reads only
-PostgreSQL.
-
-- **Groups**: a scheduled pass (every minute; `workspace.mirror.group-pass-interval`) creates and
-  renames the group rows of each known company.
-- **Memberships**: read for a user on their first request and again on a request once they are older
-  than 5 minutes. If Keycloak cannot be reached then, the stored memberships stay in force.
-- **Not yet**: removing a deleted group, and refreshing users who send no request. Both arrive with
-  the scheduled membership pass.
+The permission view is joined into each listing statement, not applied afterwards, so a page is
+never shortened by rows the caller may not see. The application reads no groups or memberships and
+calls no Keycloak Admin API.
 
 ## Paging
 

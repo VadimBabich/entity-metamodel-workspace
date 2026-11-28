@@ -23,25 +23,28 @@ import reactor.core.publisher.Mono;
 @Component
 class TokenDecoder implements ReactiveJwtDecoder {
 
+  private static final String AUTHORIZED_PARTY = "azp";
+
   private final NimbusReactiveJwtDecoder signatureCheckingDecoder;
 
   TokenDecoder(
       SigningKeys signingKeys,
       @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
-      @Value("${spring.security.oauth2.resourceserver.jwt.audiences}") List<String> audiences) {
-    OAuth2TokenValidator<Jwt> issuerAndAudience = JwtValidators.createDefaultWithValidators(
-        List.of(new JwtIssuerValidator(issuer), audienceValidator(audiences)));
+      @Value("${spring.security.oauth2.resourceserver.jwt.audiences}") List<String> audiences,
+      TokenProperties tokens) {
+    OAuth2TokenValidator<Jwt> issuerAudienceAndParty = JwtValidators.createDefaultWithValidators(
+        List.of(new JwtIssuerValidator(issuer), audienceValidator(audiences), authorizedPartyValidator(tokens)));
 
     this.signatureCheckingDecoder = NimbusReactiveJwtDecoder.withJwkSource(signingKeys::keysFor)
         .jwsAlgorithm(SignatureAlgorithm.RS256)
         .build();
-    this.signatureCheckingDecoder.setJwtValidator(issuerAndAudience);
+    this.signatureCheckingDecoder.setJwtValidator(issuerAudienceAndParty);
   }
 
   @Override
   public Mono<Jwt> decode(String token) {
     return signatureCheckingDecoder.decode(token)
-        .onErrorMap(TokenDecoder::causedByUnavailableKeys, TokenDecoder::identityProviderUnavailable);
+        .onErrorMap(TokenDecoder::answerableFailure);
   }
 
   private static OAuth2TokenValidator<Jwt> audienceValidator(List<String> audiences) {
@@ -49,12 +52,26 @@ class TokenDecoder implements ReactiveJwtDecoder {
         JwtClaimNames.AUD, tokenAudiences -> namesAny(tokenAudiences, audiences));
   }
 
+  // Other clients of the realm can obtain tokens with this API's audience and roles; only the named ones may call it.
+  private static OAuth2TokenValidator<Jwt> authorizedPartyValidator(TokenProperties tokens) {
+    List<String> authorizedParties = List.copyOf(tokens.authorizedParties());
+
+    return new JwtClaimValidator<String>(AUTHORIZED_PARTY, authorizedParties::contains);
+  }
+
   private static boolean namesAny(Collection<String> tokenAudiences, List<String> audiences) {
     return !Collections.disjoint(tokenAudiences, audiences);
   }
 
-  private static boolean causedByUnavailableKeys(Throwable decodingFailure) {
-    return unavailableKeysIn(decodingFailure).isPresent();
+  // A token whose keys cannot be fetched is not a bad token: it is answered 503 with a time to retry, not 401.
+  private static Throwable answerableFailure(Throwable decodingFailure) {
+    Optional<SigningKeysUnavailableException> unavailableKeys = unavailableKeysIn(decodingFailure);
+
+    if (unavailableKeys.isEmpty()) {
+      return decodingFailure;
+    }
+
+    return identityProviderUnavailable(unavailableKeys.get());
   }
 
   private static Optional<SigningKeysUnavailableException> unavailableKeysIn(Throwable decodingFailure) {
@@ -71,8 +88,7 @@ class TokenDecoder implements ReactiveJwtDecoder {
     return Optional.empty();
   }
 
-  private static ProblemConditionException identityProviderUnavailable(Throwable decodingFailure) {
-    SigningKeysUnavailableException unavailableKeys = unavailableKeysIn(decodingFailure).orElseThrow();
+  private static ProblemConditionException identityProviderUnavailable(SigningKeysUnavailableException unavailableKeys) {
     String retryAfterSeconds = String.valueOf(unavailableKeys.retryAfter().toSeconds());
     ProblemConditionException unavailable =
         new ProblemConditionException(ProblemCondition.IDENTITY_PROVIDER_UNAVAILABLE);

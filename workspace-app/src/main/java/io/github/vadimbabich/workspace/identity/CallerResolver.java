@@ -5,8 +5,6 @@ import io.github.vadimbabich.workspace.directory.CompanyRepository;
 import io.github.vadimbabich.workspace.directory.UserProfile;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.Company;
-import io.github.vadimbabich.workspace.mirror.MembershipLoader;
-import io.github.vadimbabich.workspace.mirror.MembershipService;
 import java.time.Clock;
 import java.util.Objects;
 import org.springframework.dao.DuplicateKeyException;
@@ -19,20 +17,11 @@ class CallerResolver {
 
   private final CompanyRepository companies;
   private final AppUserRepository users;
-  private final MembershipService membershipService;
-  private final MembershipLoader membershipLoader;
   private final Clock clock;
 
-  CallerResolver(
-      CompanyRepository companies,
-      AppUserRepository users,
-      MembershipService membershipService,
-      MembershipLoader membershipLoader,
-      Clock clock) {
+  CallerResolver(CompanyRepository companies, AppUserRepository users, Clock clock) {
     this.companies = companies;
     this.users = users;
-    this.membershipService = membershipService;
-    this.membershipLoader = membershipLoader;
     this.clock = clock;
   }
 
@@ -44,30 +33,21 @@ class CallerResolver {
   private Mono<Caller> callerFor(TokenIdentity identity) {
     return companies.withAlias(identity.companyAlias())
         .switchIfEmpty(Mono.error(() -> new CallerRefusedException("the token names an unknown organization")))
-        .flatMap(company -> callerWithMemberships(identity, company));
+        .flatMap(company -> callerInCompany(identity, company));
   }
 
-  private Mono<Caller> callerWithMemberships(TokenIdentity identity, Company company) {
+  private Mono<Caller> callerInCompany(TokenIdentity identity, Company company) {
     long tokenCompanyId = Objects.requireNonNull(company.id());
 
     return userRowOf(identity, tokenCompanyId)
         .switchIfEmpty(Mono.error(() -> new CallerRefusedException("the caller's user row could not be read")))
-        .flatMap(user -> callerInTokenCompany(user, tokenCompanyId, identity));
+        .map(user -> callerOf(user, tokenCompanyId));
   }
 
-  private Mono<Caller> callerInTokenCompany(AppUser user, long tokenCompanyId, TokenIdentity identity) {
+  private static Caller callerOf(AppUser user, long tokenCompanyId) {
     long appUserId = Objects.requireNonNull(user.id());
-    Caller caller = new Caller(tokenCompanyId, appUserId, user.sub(), identity.administrator());
 
-    if (movedAwayByAConcurrentRequest(user, tokenCompanyId)) {
-      return Mono.just(caller);
-    }
-
-    return membershipLoader.ensureCurrent(user, identity.companyAlias()).thenReturn(caller);
-  }
-
-  private static boolean movedAwayByAConcurrentRequest(AppUser user, long tokenCompanyId) {
-    return user.companyId() != tokenCompanyId;
+    return new Caller(tokenCompanyId, appUserId, user.sub());
   }
 
   private Mono<AppUser> userRowOf(TokenIdentity identity, long tokenCompanyId) {
@@ -96,7 +76,6 @@ class CallerResolver {
         profile.emailVerified(),
         profile.displayName(),
         true,
-        null,
         null);
 
     return users.save(newUser)
@@ -129,7 +108,7 @@ class CallerResolver {
   private Mono<AppUser> movedToTokenCompany(AppUser existingUser, TokenIdentity identity, long tokenCompanyId) {
     long appUserId = Objects.requireNonNull(existingUser.id());
 
-    return membershipService.moveToCompany(appUserId, tokenCompanyId, identity.profile(), clock.instant())
+    return users.moveToCompany(appUserId, tokenCompanyId, identity.profile(), clock.instant())
         .then(reread(existingUser));
   }
 

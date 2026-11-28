@@ -2,7 +2,6 @@ package io.github.vadimbabich.workspace.identity;
 
 import io.github.vadimbabich.workspace.directory.UserProfile;
 import java.util.List;
-import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.springframework.security.oauth2.core.oidc.StandardClaimNames;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -13,13 +12,9 @@ record TokenIdentity(
     String username,
     @Nullable String email,
     boolean emailVerified,
-    @Nullable String displayName,
-    boolean administrator) {
+    @Nullable String displayName) {
 
   private static final String ORGANIZATION = "organization";
-  private static final String REALM_ACCESS = "realm_access";
-  private static final String ROLES = "roles";
-  private static final String ADMINISTRATOR_ROLE = "company-admin";
 
   static TokenIdentity from(Jwt token) {
     String sub = subjectOf(token);
@@ -28,9 +23,8 @@ record TokenIdentity(
     String email = token.getClaimAsString(StandardClaimNames.EMAIL);
     boolean emailVerified = Boolean.TRUE.equals(token.getClaimAsBoolean(StandardClaimNames.EMAIL_VERIFIED));
     String displayName = token.getClaimAsString(StandardClaimNames.NAME);
-    boolean administrator = holdsAdministratorRole(token);
 
-    return new TokenIdentity(sub, companyAlias, username, email, emailVerified, displayName, administrator);
+    return new TokenIdentity(sub, companyAlias, username, email, emailVerified, displayName);
   }
 
   UserProfile profile() {
@@ -73,21 +67,5 @@ record TokenIdentity(
     }
 
     return alias;
-  }
-
-  private static boolean holdsAdministratorRole(Jwt token) {
-    Object realmAccessClaim = token.getClaims().get(REALM_ACCESS);
-
-    if (!(realmAccessClaim instanceof Map<?, ?> realmAccess)) {
-      return false;
-    }
-
-    Object rolesClaim = realmAccess.get(ROLES);
-
-    if (!(rolesClaim instanceof List<?> realmRoles)) {
-      return false;
-    }
-
-    return realmRoles.contains(ADMINISTRATOR_ROLE);
   }
 }
