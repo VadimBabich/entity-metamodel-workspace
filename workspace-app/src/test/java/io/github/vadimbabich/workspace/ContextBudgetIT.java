@@ -13,10 +13,8 @@ import org.springframework.test.context.cache.ContextCache;
 import org.springframework.test.context.cache.ContextCacheUtils;
 import org.springframework.test.context.cache.DefaultCacheAwareContextLoaderDelegate;
 
-/**
- * Fails the build when the integration tests of this JVM load more Spring contexts than the committed budget. Each
- * context starts its own PostgreSQL container, so an unnoticed configuration is the costliest test mistake.
- */
+// Each Spring context starts its own PostgreSQL container, so an unnoticed configuration is the costliest test
+// mistake; the budget makes it fail the build.
 @WorkspaceIntegrationTest
 @Order(Integer.MAX_VALUE)
 class ContextBudgetIT {
@@ -50,7 +48,7 @@ class ContextBudgetIT {
 
     try {
       return Integer.parseInt(configuredBudget.trim());
-    } catch (NumberFormatException notANumber) {
+    } catch (NumberFormatException _) {
       return fail("the system property %s is not a number: '%s'", BUDGET_PROPERTY, configuredBudget);
     }
   }

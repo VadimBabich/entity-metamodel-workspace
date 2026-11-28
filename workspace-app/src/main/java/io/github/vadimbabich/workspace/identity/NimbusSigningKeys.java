@@ -66,7 +66,7 @@ class NimbusSigningKeys implements SigningKeys {
   private List<JWK> noKeyIfAUsableSetExists(RateLimitReachedException fetchedTooRecently) {
     try {
       keySource.get(ANY_KEY, null);
-    } catch (KeySourceException noUsableSet) {
+    } catch (KeySourceException _) {
       throw unavailable(fetchedTooRecently);
     }
 
@@ -94,7 +94,9 @@ class NimbusSigningKeys implements SigningKeys {
 
   private static void logFailedFetch(Event<RetryingJWKSetSource<SecurityContext>, SecurityContext> event) {
     if (event instanceof RetryingJWKSetSource.RetrialEvent<SecurityContext> retrial) {
-      LOG.warn("Fetching the signing keys failed; retrying once: {}", retrial.getException().toString());
+      LOG.atWarn()
+          .addArgument(() -> retrial.getException().toString())
+          .log("Fetching the signing keys failed; retrying once: {}");
     }
   }
 

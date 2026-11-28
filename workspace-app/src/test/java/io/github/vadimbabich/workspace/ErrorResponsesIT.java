@@ -192,6 +192,30 @@ class ErrorResponsesIT {
   }
 
   @Test
+  void aServerErrorResponseFromTheFilterChainIsOneWarningWithItsRequestIdAndStatus() {
+    try (LogCapture applicationLog = LogCapture.open(APPLICATION_LOGGERS, Level.WARN)) {
+      Map<String, Object> problem = problemFrom(authenticatedGet(FILTER_UNAVAILABLE), HttpStatus.SERVICE_UNAVAILABLE);
+
+      List<ILoggingEvent> warningLines = applicationLog.events();
+
+      assertThat(warningLines).hasSize(1);
+      assertThat(warningLines.getFirst().getLevel()).isEqualTo(Level.WARN);
+      assertThat(warningLines.getFirst().getFormattedMessage())
+          .contains(String.valueOf(problem.get("requestId")))
+          .contains("503");
+    }
+  }
+
+  @Test
+  void aClientErrorIsNotLogged() {
+    try (LogCapture applicationLog = LogCapture.open(APPLICATION_LOGGERS, Level.WARN)) {
+      authenticatedGet("/api/v1/nothing-here").expectStatus().isNotFound();
+
+      assertThat(applicationLog.events()).isEmpty();
+    }
+  }
+
+  @Test
   void anErrorResponseFromTheFilterChainKeepsItsStatusAndHeaders() {
     WebTestClient.ResponseSpec response = authenticatedGet(FILTER_UNAVAILABLE);
 

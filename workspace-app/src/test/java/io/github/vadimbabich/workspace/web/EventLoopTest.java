@@ -3,7 +3,9 @@ package io.github.vadimbabich.workspace.web;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -16,7 +18,7 @@ class EventLoopTest {
 
   @Test
   void aHandlerThatBlocksOnTheEventLoopIsRefusedByReactor() {
-    AtomicReference<Throwable> handlerFailure = new AtomicReference<>();
+    AtomicReference<@Nullable Throwable> handlerFailure = new AtomicReference<>();
     Mono<String> blockingReply = Mono.fromCallable(EventLoopTest::delayedGreeting)
         .doOnError(handlerFailure::set);
     DisposableServer server = serverAnswering(blockingReply);
@@ -54,7 +56,7 @@ class EventLoopTest {
     return HttpServer.create()
         .host("127.0.0.1")
         .port(0)
-        .handle((request, response) -> response.sendString(reply))
+        .handle((_, response) -> response.sendString(reply))
         .bindNow();
   }
 
@@ -62,10 +64,10 @@ class EventLoopTest {
     return HttpClient.create()
         .get()
         .uri("http://127.0.0.1:" + server.port() + "/")
-        .responseSingle((response, body) -> Mono.just(response.status().code()));
+        .responseSingle((response, _) -> Mono.just(response.status().code()));
   }
 
   private static String delayedGreeting() {
-    return Mono.just("greeting").delayElement(Duration.ofMillis(10)).block();
+    return Objects.requireNonNull(Mono.just("greeting").delayElement(Duration.ofMillis(10)).block());
   }
 }
