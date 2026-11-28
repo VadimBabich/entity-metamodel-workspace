@@ -38,7 +38,7 @@ class DatabaseRolesIT {
   @ValueSource(strings = {APPLICATION_ROLE, MIGRATION_ROLE})
   void neitherRoleHoldsAnAdministrativeAttribute(String roleName) {
     Mono<Boolean> administrative = flagOf("""
-        select rolsuper or rolcreaterole or rolcreatedb from pg_roles where rolname = '%s'
+        select rolsuper or rolcreaterole or rolcreatedb or rolbypassrls from pg_roles where rolname = '%s'
         """.formatted(roleName));
 
     StepVerifier.create(administrative)

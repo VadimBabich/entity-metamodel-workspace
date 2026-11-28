@@ -12,6 +12,7 @@ import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.List;
 import java.util.Objects;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import reactor.core.publisher.Mono;
@@ -237,6 +238,61 @@ class SchemaIT {
 
     StepVerifier.create(tenantNames)
         .assertNext(names -> assertThat(names).isEmpty())
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("every table with a company column has row security, enabled and not forced, but the two tenant lookups")
+  void everyTenantScopedTableHasRowSecurityEnabledAndNotForced() {
+    Mono<List<String>> companyTables = namesOf("""
+        select n.nspname || '.' || c.relname || ' ' || c.relrowsecurity || ' ' || c.relforcerowsecurity
+        from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        join pg_attribute a on a.attrelid = c.oid and a.attname = 'company_id' and not a.attisdropped
+        where n.nspname in ('public', 'acl') and c.relkind in ('r', 'p')
+        """);
+
+    StepVerifier.create(companyTables)
+        .assertNext(tables -> assertThat(tables).containsExactlyInAnyOrder(
+            "acl.access_policy true false",
+            "public.node true false",
+            "public.company false false",
+            "public.app_user false false"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("every table with row security has one policy, for all commands, reading and writing its company only")
+  void everyRowPolicyLimitsReadsAndWritesToTheTransactionsCompany() {
+    String companyOfTheTransaction =
+        "(company_id = (NULLIF(current_setting('workspace.company_id'::text, true), ''::text))::bigint)";
+    Mono<List<String>> rowPolicies = namesOf("""
+        select concat_ws(' | ', n.nspname || '.' || c.relname, p.cmd, p.roles::text, p.qual, p.with_check)
+        from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        left join pg_policies p on p.schemaname = n.nspname and p.tablename = c.relname
+        where n.nspname in ('public', 'acl') and c.relrowsecurity
+        """);
+
+    StepVerifier.create(rowPolicies)
+        .assertNext(policies -> assertThat(policies).containsExactlyInAnyOrder(
+            String.join(" | ", "acl.access_policy", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction),
+            String.join(" | ", "public.node", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction)))
+        .verifyComplete();
+  }
+
+  @Test
+  void everyViewInTheAclSchemaRunsWithTheCallersRights() {
+    Mono<List<String>> definerViews = namesOf("""
+        select c.relname
+        from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'acl' and c.relkind = 'v'
+          and not coalesce('security_invoker=true' = any(c.reloptions), false)
+        """);
+
+    StepVerifier.create(definerViews)
+        .assertNext(views -> assertThat(views).isEmpty())
         .verifyComplete();
   }
 
