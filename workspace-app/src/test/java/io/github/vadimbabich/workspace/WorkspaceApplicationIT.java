@@ -6,6 +6,7 @@ import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.ListingRequests;
 import io.github.vadimbabich.workspace.support.TestCallers;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,28 +25,30 @@ class WorkspaceApplicationIT {
   @Autowired
   FixtureDatabase fixtures;
 
+  private long folder;
+
   @BeforeEach
   void seed() {
     fixtures.deleteAllRows().block();
     fixtures.run("insert into company (alias, name) values ('acme', 'Acme')");
+    fixtures.writeDefaultPolicy("acme");
     fixtures.run("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values (1, null, 0, 'root', 'seed')
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, %d, 0, 'folder', 'seed', 'seed')
+        """.formatted(fixtures.rootOf("acme")));
+    folder = fixtures.idOf("acme", "folder");
     fixtures.run("""
-        insert into node (company_id, parent_id, kind_rank, name, size_bytes, created_by) values
-          (1, 1, 1, 'b-notes.txt', 200, 'seed'),
-          (1, 1, 0, 'Invoices', 0, 'seed'),
-          (1, 1, 1, 'a-report.pdf', 100, 'seed')
-        """);
-    fixtures.run("""
-        insert into acl.access_grant (company_id, node_id, subject_kind, subject_id, role) values (1, 1, 3, 1, 2)
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, size_bytes, created_by, owner) values
+          (1, %1$d, 1, 'b-notes.txt', 200, 'seed', 'seed'),
+          (1, %1$d, 0, 'Invoices', 0, 'seed', 'seed'),
+          (1, %1$d, 1, 'a-report.pdf', 100, 'seed', 'seed')
+        """.formatted(folder));
   }
 
   @Test
   void aFolderListsFoldersFirstThenFilesByName() {
     NodePage page = client.mutateWith(TestCallers.acmeMember())
-        .get().uri("/api/v1/folders/1/children?limit=10")
+        .get().uri(ListingRequests.childrenPath(folder) + "?limit=10")
         .exchange()
         .expectStatus().isOk()
         .expectBody(NodePage.class)
@@ -60,17 +63,19 @@ class WorkspaceApplicationIT {
   @Test
   void namesSortByteByByteSoCapitalsPrecedeLowercaseAndAccentsComeLast() {
     fixtures.run("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values (1, 1, 0, 'Sorting', 'seed')
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, %d, 0, 'Sorting', 'seed', 'seed')
+        """.formatted(folder));
+    long sorting = fixtures.idOf("acme", "Sorting");
     fixtures.run("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values
-          (1, 5, 1, 'a', 'seed'),
-          (1, 5, 1, 'Ä', 'seed'),
-          (1, 5, 1, 'B', 'seed')
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %1$d, 1, 'a', 'seed', 'seed'),
+          (1, %1$d, 1, 'Ä', 'seed', 'seed'),
+          (1, %1$d, 1, 'B', 'seed', 'seed')
+        """.formatted(sorting));
 
     NodePage page = client.mutateWith(TestCallers.acmeMember())
-        .get().uri("/api/v1/folders/5/children?limit=10")
+        .get().uri(ListingRequests.childrenPath(sorting) + "?limit=10")
         .exchange()
         .expectStatus().isOk()
         .expectBody(NodePage.class)
@@ -84,7 +89,7 @@ class WorkspaceApplicationIT {
   @ValueSource(ints = {-5, 1000})
   void aLimitOutsideTheContractIsABadRequest(int limit) {
     client.mutateWith(TestCallers.acmeMember())
-        .get().uri("/api/v1/folders/1/children?limit=" + limit)
+        .get().uri(ListingRequests.childrenPath(folder) + "?limit=" + limit)
         .exchange()
         .expectStatus().isBadRequest();
   }
@@ -100,7 +105,7 @@ class WorkspaceApplicationIT {
 
   @Test
   void theApiRefusesACallerWithoutAToken() {
-    client.get().uri("/api/v1/folders/1/children").exchange().expectStatus().isUnauthorized();
+    client.get().uri(ListingRequests.childrenPath(1)).exchange().expectStatus().isUnauthorized();
   }
 
   @Test

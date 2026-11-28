@@ -9,6 +9,7 @@ import static com.tngtech.archunit.core.domain.properties.HasName.Predicates.nam
 import static com.tngtech.archunit.core.domain.properties.HasOwner.Predicates.With.owner;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
@@ -159,6 +160,12 @@ class ArchitectureTest {
       .because("a use case runs inside one application service boundary");
 
   @ArchTest
+  static final ArchRule everyControllerImplementsAGeneratedInterface = classes()
+      .that().areMetaAnnotatedWith(RestController.class)
+      .should().implement(resideInAPackage("io.github.vadimbabich.workspace.contract.api"))
+      .because("an operation's role check is generated on the contract's interface; a handler outside it has none");
+
+  @ArchTest
   static final ArchRule controllersReachDataThroughServices = noClasses()
       .that().areMetaAnnotatedWith(RestController.class)
       .should().dependOnClassesThat().areAssignableTo(Repository.class)
@@ -169,6 +176,14 @@ class ArchitectureTest {
       .that().areDeclaredInClassesThat().haveSimpleNameNotEndingWith("Service")
       .should().beMetaAnnotatedWith(Transactional.class)
       .because("a use case runs inside one application service boundary");
+
+  @ArchTest
+  static final ArchRule everyServiceMethodIsTransactional = methods()
+      .that().areDeclaredInClassesThat().haveSimpleNameEndingWith("Service")
+      .and().areNotPrivate()
+      .should().beMetaAnnotatedWith(Transactional.class)
+      .because("the caller's settings are issued when a transaction begins; a statement on the access views outside"
+          + " one reads no row and raises no error");
 
   @ArchTest
   static final ArchRule transactionalMethodsDoNotStream = noMethods()

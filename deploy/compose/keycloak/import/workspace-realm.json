@@ -400,39 +400,81 @@
           }
         }
       ]
-    },
-    {
-      "name": "kc-admin-api",
-      "description": "Grants access to the Keycloak Admin REST API by adding its required audience to the token",
-      "protocol": "openid-connect",
-      "attributes": {
-        "include.in.token.scope": "true",
-        "display.on.consent.screen": "false"
-      },
-      "protocolMappers": [
+    }
+  ],
+  "roles": {
+    "realm": [],
+    "client": {
+      "workspace-api": [
         {
-          "name": "admin-api-audience",
-          "protocol": "openid-connect",
-          "protocolMapper": "oidc-admin-api-audience-mapper",
-          "consentRequired": false,
-          "config": {
-            "lightweight.claim": "true",
-            "introspection.token.claim": "true",
-            "access.token.claim": "true"
+          "name": "list",
+          "description": "List a folder's children"
+        },
+        {
+          "name": "read",
+          "description": "Read items",
+          "composite": true,
+          "composites": {
+            "client": {
+              "workspace-api": [
+                "list"
+              ]
+            }
+          }
+        },
+        {
+          "name": "write",
+          "description": "Create and change items",
+          "composite": true,
+          "composites": {
+            "client": {
+              "workspace-api": [
+                "read"
+              ]
+            }
+          }
+        },
+        {
+          "name": "delete",
+          "description": "Trash and remove items",
+          "composite": true,
+          "composites": {
+            "client": {
+              "workspace-api": [
+                "write"
+              ]
+            }
+          }
+        },
+        {
+          "name": "assign",
+          "description": "Set who may do what with items",
+          "composite": true,
+          "composites": {
+            "client": {
+              "workspace-api": [
+                "delete"
+              ]
+            }
           }
         }
       ]
     }
-  ],
-  "roles": {
-    "realm": [
-      {
-        "name": "company-admin",
-        "description": "Administrator of the user's company"
-      }
-    ]
   },
   "clients": [
+    {
+      "clientId": "workspace-api",
+      "name": "Workspace API",
+      "description": "The API's own client: it holds the API's roles; nothing signs in through it.",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false
+    },
     {
       "clientId": "workspace-ui",
       "name": "Workspace UI (development)",
@@ -462,7 +504,8 @@
         "email",
         "organization",
         "roles"
-      ]
+      ],
+      "fullScopeAllowed": false
     },
     {
       "clientId": "workspace-dev-cli",
@@ -479,23 +522,8 @@
         "email",
         "organization",
         "roles"
-      ]
-    },
-    {
-      "clientId": "workspace-sync",
-      "name": "Workspace membership reader",
-      "description": "Service account that reads users and organization memberships for the application.",
-      "enabled": true,
-      "publicClient": false,
-      "serviceAccountsEnabled": true,
-      "standardFlowEnabled": false,
-      "directAccessGrantsEnabled": false,
-      "implicitFlowEnabled": false,
-      "secret": "${KEYCLOAK_SYNC_SECRET}",
-      "defaultClientScopes": [
-        "basic",
-        "kc-admin-api"
-      ]
+      ],
+      "fullScopeAllowed": false
     }
   ],
   "users": [
@@ -514,9 +542,11 @@
           "temporary": false
         }
       ],
-      "realmRoles": [
-        "company-admin"
-      ]
+      "clientRoles": {
+        "workspace-api": [
+          "assign"
+        ]
+      }
     },
     {
       "id": "00000000-0000-4000-8000-000000090001",
@@ -533,9 +563,11 @@
           "temporary": false
         }
       ],
-      "realmRoles": [
-        "company-admin"
-      ]
+      "clientRoles": {
+        "workspace-api": [
+          "list"
+        ]
+      }
     },
     {
       "id": "00000000-0000-4000-8000-0000000c0001",
@@ -551,7 +583,12 @@
           "value": "carol",
           "temporary": false
         }
-      ]
+      ],
+      "clientRoles": {
+        "workspace-api": [
+          "list"
+        ]
+      }
     },
     {
       "id": "00000000-0000-4000-8000-0000000d0001",
@@ -567,7 +604,12 @@
           "value": "dave",
           "temporary": false
         }
-      ]
+      ],
+      "clientRoles": {
+        "workspace-api": [
+          "read"
+        ]
+      }
     },
     {
       "id": "00000000-0000-4000-8000-0000000e0001",
@@ -583,7 +625,12 @@
           "value": "erin",
           "temporary": false
         }
-      ]
+      ],
+      "clientRoles": {
+        "workspace-api": [
+          "write"
+        ]
+      }
     },
     {
       "id": "00000000-0000-4000-8000-0000000f0001",
@@ -599,7 +646,12 @@
           "value": "frank",
           "temporary": false
         }
-      ]
+      ],
+      "clientRoles": {
+        "workspace-api": [
+          "delete"
+        ]
+      }
     },
     {
       "id": "00000000-0000-4000-8000-000000080001",
@@ -631,16 +683,10 @@
           "value": "bob",
           "temporary": false
         }
-      ]
-    },
-    {
-      "username": "service-account-workspace-sync",
-      "enabled": true,
-      "serviceAccountClientId": "workspace-sync",
+      ],
       "clientRoles": {
-        "realm-management": [
-          "view-users",
-          "view-organizations"
+        "workspace-api": [
+          "write"
         ]
       }
     }
@@ -655,40 +701,10 @@
           "name": "acme.example.org"
         }
       ],
-      "groups": [
-        {
-          "id": "00000000-0000-4000-8000-0000000a0001",
-          "name": "listers",
-          "path": "/listers"
-        },
-        {
-          "id": "00000000-0000-4000-8000-0000000a0002",
-          "name": "viewers",
-          "path": "/viewers"
-        },
-        {
-          "id": "00000000-0000-4000-8000-0000000a0003",
-          "name": "contributors",
-          "path": "/contributors"
-        },
-        {
-          "id": "00000000-0000-4000-8000-0000000a0004",
-          "name": "editors",
-          "path": "/editors"
-        },
-        {
-          "id": "00000000-0000-4000-8000-0000000a0005",
-          "name": "managers",
-          "path": "/managers"
-        }
-      ],
       "members": [
         {
           "username": "alice",
-          "membershipType": "UNMANAGED",
-          "groups": [
-            "00000000-0000-4000-8000-0000000a0005"
-          ]
+          "membershipType": "UNMANAGED"
         },
         {
           "username": "ivan",
@@ -696,31 +712,19 @@
         },
         {
           "username": "carol",
-          "membershipType": "UNMANAGED",
-          "groups": [
-            "00000000-0000-4000-8000-0000000a0001"
-          ]
+          "membershipType": "UNMANAGED"
         },
         {
           "username": "dave",
-          "membershipType": "UNMANAGED",
-          "groups": [
-            "00000000-0000-4000-8000-0000000a0002"
-          ]
+          "membershipType": "UNMANAGED"
         },
         {
           "username": "erin",
-          "membershipType": "UNMANAGED",
-          "groups": [
-            "00000000-0000-4000-8000-0000000a0003"
-          ]
+          "membershipType": "UNMANAGED"
         },
         {
           "username": "frank",
-          "membershipType": "UNMANAGED",
-          "groups": [
-            "00000000-0000-4000-8000-0000000a0004"
-          ]
+          "membershipType": "UNMANAGED"
         },
         {
           "username": "heidi",
@@ -737,22 +741,36 @@
           "name": "globex.example.org"
         }
       ],
-      "groups": [
-        {
-          "id": "00000000-0000-4000-8000-0000000b0004",
-          "name": "editors",
-          "path": "/editors"
-        }
-      ],
       "members": [
         {
           "username": "bob",
-          "membershipType": "UNMANAGED",
-          "groups": [
-            "00000000-0000-4000-8000-0000000b0004"
-          ]
+          "membershipType": "UNMANAGED"
         }
       ]
     }
-  ]
+  ],
+  "clientScopeMappings": {
+    "workspace-api": [
+      {
+        "client": "workspace-ui",
+        "roles": [
+          "list",
+          "read",
+          "write",
+          "delete",
+          "assign"
+        ]
+      },
+      {
+        "client": "workspace-dev-cli",
+        "roles": [
+          "list",
+          "read",
+          "write",
+          "delete",
+          "assign"
+        ]
+      }
+    ]
+  }
 }

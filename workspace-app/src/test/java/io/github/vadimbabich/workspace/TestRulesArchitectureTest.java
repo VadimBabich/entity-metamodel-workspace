@@ -11,10 +11,6 @@ import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 import java.time.Duration;
 
-/**
- * Rules over the test classes that keep integration tests on one shared Spring context and one database
- * container.
- */
 @AnalyzeClasses(packages = "io.github.vadimbabich.workspace", importOptions = ImportOption.OnlyIncludeTests.class)
 class TestRulesArchitectureTest {
 

@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -34,6 +35,7 @@ public class TestTokens {
 
   public static final String ISSUER = "http://localhost:8180/realms/workspace";
   public static final String AUDIENCE = "workspace-api";
+  public static final String NAMED_CLIENT = "workspace-ui";
 
   public static final String UNAVAILABLE_KEY_ID = "keys-unavailable";
 
@@ -73,22 +75,46 @@ public class TestTokens {
 
   public static String signedToken(
       PrivateKey signingKey, String issuer, String audience, String subject, Instant expiresAt) {
-    return signedToken(TRUSTED_KEY_ID, signingKey, issuer, audience, subject, expiresAt);
+    return signedToken(TRUSTED_KEY_ID, signingKey, issuer, audience, subject, expiresAt, Grants.EVERY_ROLE);
   }
 
   public static String signedTokenNamingAnUnavailableKey(String subject) {
-    Instant inAMinute = Instant.now().plusSeconds(60);
+    return signedToken(
+        UNAVAILABLE_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), Grants.EVERY_ROLE);
+  }
 
-    return signedToken(UNAVAILABLE_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute);
+  public static String signedTokenIssuedTo(String authorizedParty, String subject) {
+    Grants grants = new Grants(authorizedParty, TestCallers.API_ROLES, List.of());
+
+    return signedToken(TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), grants);
+  }
+
+  public static String signedTokenWithRoles(List<String> apiRoles, List<String> realmRoles, String subject) {
+    Grants grants = new Grants(NAMED_CLIENT, apiRoles, realmRoles);
+
+    return signedToken(TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), grants);
+  }
+
+  private static Instant inAMinute() {
+    return Instant.now().plusSeconds(60);
   }
 
   private static String signedToken(
-      String keyId, PrivateKey signingKey, String issuer, String audience, String subject, Instant expiresAt) {
+      String keyId,
+      PrivateKey signingKey,
+      String issuer,
+      String audience,
+      String subject,
+      Instant expiresAt,
+      Grants grants) {
     JWTClaimsSet claims = new JWTClaimsSet.Builder()
         .issuer(issuer)
         .audience(audience)
         .subject(subject)
+        .claim("azp", grants.authorizedParty())
         .claim("organization", List.of(TestCallers.ACME))
+        .claim("resource_access", Map.of(AUDIENCE, Map.of("roles", grants.apiRoles())))
+        .claim("realm_access", Map.of("roles", grants.realmRoles()))
         .issueTime(Date.from(expiresAt.minusSeconds(300)))
         .expirationTime(Date.from(expiresAt))
         .build();
@@ -116,5 +142,10 @@ public class TestTokens {
     } catch (NoSuchAlgorithmException missingAlgorithm) {
       throw new IllegalStateException("the JDK offers no RSA key generator", missingAlgorithm);
     }
+  }
+
+  private record Grants(String authorizedParty, List<String> apiRoles, List<String> realmRoles) {
+
+    static final Grants EVERY_ROLE = new Grants(NAMED_CLIENT, TestCallers.API_ROLES, List.of());
   }
 }

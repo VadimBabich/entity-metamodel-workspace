@@ -53,8 +53,6 @@ interface AppUserUpdates {
   Mono<Void> refreshProfile(long appUserId, UserProfile profile, Instant syncedAt);
 
   Mono<Void> moveToCompany(long appUserId, long companyId, UserProfile profile, Instant syncedAt);
-
-  Mono<Void> markMembershipsLoaded(long appUserId, Instant loadedAt);
 }
 
 @Component
@@ -76,17 +74,9 @@ class AppUserUpdatesImpl implements AppUserUpdates {
   @Override
   public Mono<Void> moveToCompany(long appUserId, long companyId, UserProfile profile, Instant syncedAt) {
     Update movedToCompany = profileOf(profile, syncedAt)
-        .set(AppUser__.COMPANY_ID.name(), companyId)
-        .set(AppUser__.MEMBERSHIPS_LOADED_AT.name(), null);
+        .set(AppUser__.COMPANY_ID.name(), companyId);
 
     return updateRow(appUserId, movedToCompany);
-  }
-
-  @Override
-  public Mono<Void> markMembershipsLoaded(long appUserId, Instant loadedAt) {
-    Update membershipsLoaded = Update.update(AppUser__.MEMBERSHIPS_LOADED_AT.name(), loadedAt);
-
-    return updateRow(appUserId, membershipsLoaded);
   }
 
   private Mono<Void> updateRow(long appUserId, Update changes) {

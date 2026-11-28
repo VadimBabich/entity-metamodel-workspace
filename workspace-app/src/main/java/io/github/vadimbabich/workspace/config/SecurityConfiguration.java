@@ -3,39 +3,46 @@ package io.github.vadimbabich.workspace.config;
 import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.config.Customizer;
+import org.springframework.core.convert.converter.Converter;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
+import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
+import reactor.core.publisher.Mono;
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebFluxSecurity
+@EnableReactiveMethodSecurity
 class SecurityConfiguration {
 
-  /**
-   * A resource server only: tokens come from Keycloak, nothing here issues or stores them. Health,
-   * info and the Prometheus scrape are served on the management port only, which the container does
-   * not publish; the chain applies on both ports, so they stay open by path.
-   */
+  private static final String LOWEST_API_ROLE = "list";
+
+  // The chain also applies on the unpublished management port, so health, info and the scrape stay open by path.
+  // The API's lowest role is required before the caller is resolved, so a token without a role writes nothing;
+  // each operation's own role is checked on the generated interface.
   @Bean
   SecurityWebFilterChain apiSecurity(
       ServerHttpSecurity http,
       ServerAuthenticationEntryPoint authenticationEntryPoint,
+      ServerAccessDeniedHandler accessDeniedHandler,
+      Converter<Jwt, Mono<AbstractAuthenticationToken>> tokenRoles,
       WebEndpointProperties webEndpoints) {
     String managementBasePath = webEndpoints.getBasePath();
 
     return http
         .csrf(ServerHttpSecurity.CsrfSpec::disable)
         .headers(SecurityConfiguration::forbidFraming)
-        .authorizeExchange(exchanges -> openManagementAndAuthenticateTheRest(exchanges, managementBasePath))
-        .exceptionHandling(handling -> handling.authenticationEntryPoint(authenticationEntryPoint))
-        .oauth2ResourceServer(server -> acceptBearerTokens(server, authenticationEntryPoint))
+        .authorizeExchange(exchanges -> authorizeByToken(exchanges, managementBasePath))
+        .exceptionHandling(handling -> refuseWithProblems(handling, authenticationEntryPoint, accessDeniedHandler))
+        .oauth2ResourceServer(server -> acceptBearerTokens(server, authenticationEntryPoint, tokenRoles))
         .build();
   }
 
-  private static void openManagementAndAuthenticateTheRest(
-      ServerHttpSecurity.AuthorizeExchangeSpec exchanges, String managementBasePath) {
+  private static void authorizeByToken(ServerHttpSecurity.AuthorizeExchangeSpec exchanges, String managementBasePath) {
     exchanges
         .pathMatchers(
             managementBasePath + "/health/**",
@@ -44,15 +51,30 @@ class SecurityConfiguration {
         .permitAll();
 
     exchanges
+        .pathMatchers("/api/**")
+        .hasAuthority(LOWEST_API_ROLE);
+
+    exchanges
         .anyExchange()
         .authenticated();
   }
 
+  private static void refuseWithProblems(
+      ServerHttpSecurity.ExceptionHandlingSpec handling,
+      ServerAuthenticationEntryPoint authenticationEntryPoint,
+      ServerAccessDeniedHandler accessDeniedHandler) {
+    handling
+        .authenticationEntryPoint(authenticationEntryPoint)
+        .accessDeniedHandler(accessDeniedHandler);
+  }
+
   private static void acceptBearerTokens(
-      ServerHttpSecurity.OAuth2ResourceServerSpec server, ServerAuthenticationEntryPoint authenticationEntryPoint) {
+      ServerHttpSecurity.OAuth2ResourceServerSpec server,
+      ServerAuthenticationEntryPoint authenticationEntryPoint,
+      Converter<Jwt, Mono<AbstractAuthenticationToken>> tokenRoles) {
     server
         .authenticationEntryPoint(authenticationEntryPoint)
-        .jwt(Customizer.withDefaults());
+        .jwt(jwt -> jwt.jwtAuthenticationConverter(tokenRoles));
   }
 
   private static void forbidFraming(ServerHttpSecurity.HeaderSpec headers) {

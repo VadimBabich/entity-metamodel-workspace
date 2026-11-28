@@ -4,7 +4,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -12,8 +11,6 @@ import io.github.vadimbabich.workspace.directory.AppUserRepository;
 import io.github.vadimbabich.workspace.directory.CompanyRepository;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.Company;
-import io.github.vadimbabich.workspace.mirror.MembershipLoader;
-import io.github.vadimbabich.workspace.mirror.MembershipService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -31,23 +28,19 @@ class CallerResolverTest {
 
   private final CompanyRepository companies = mock(CompanyRepository.class);
   private final AppUserRepository users = mock(AppUserRepository.class);
-  private final MembershipService memberships = mock(MembershipService.class);
-  private final MembershipLoader membershipLoader = mock(MembershipLoader.class);
-  private final CallerResolver callers =
-      new CallerResolver(companies, users, memberships, membershipLoader, Clock.systemUTC());
+  private final CallerResolver callers = new CallerResolver(companies, users, Clock.systemUTC());
 
   @Test
-  void aRowMovedBackByAConcurrentRequestLeavesTheCallerInTheTokensCompanyWithoutLoadingMemberships() {
+  void aUserWhoseTokenNamesAnotherCompanyIsMovedThereAndCalledFromIt() {
     when(companies.withAlias("globex")).thenReturn(Mono.just(new Company(GLOBEX, "globex", "Globex")));
     when(users.withSub(SUB)).thenReturn(Mono.just(aliceInAcme()));
-    when(memberships.moveToCompany(anyLong(), eq(GLOBEX), any(), any())).thenReturn(Mono.empty());
-    when(membershipLoader.ensureCurrent(any(), any())).thenReturn(Mono.empty());
+    when(users.moveToCompany(anyLong(), eq(GLOBEX), any(), any())).thenReturn(Mono.empty());
 
     StepVerifier.create(callers.resolve(globexToken()))
         .expectNextMatches(caller -> caller.companyId() == GLOBEX)
         .verifyComplete();
 
-    verify(membershipLoader, never()).ensureCurrent(any(), any());
+    verify(users).moveToCompany(eq(7L), eq(GLOBEX), any(), any());
   }
 
   @Test
@@ -62,7 +55,7 @@ class CallerResolverTest {
   }
 
   private static AppUser aliceInAcme() {
-    return new AppUser(7L, ACME, SUB, SUB, null, false, null, true, Instant.EPOCH, Instant.EPOCH);
+    return new AppUser(7L, ACME, SUB, SUB, null, false, null, true, Instant.EPOCH);
   }
 
   private static Jwt globexToken() {

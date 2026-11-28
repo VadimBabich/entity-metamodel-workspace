@@ -3,28 +3,13 @@ package io.github.vadimbabich.workspace.support;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import java.util.Map;
+import java.util.Objects;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.r2dbc.core.DatabaseClient.GenericExecuteSpec;
 import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
 
 public final class FixtureDatabase {
-
-  private static final String AWAIT_A_LOCK_WAITER = """
-      do $$
-      declare
-        polls integer := 0;
-      begin
-        while not exists (select 1 from pg_locks where not granted) loop
-          if polls >= 1000 then
-            raise exception 'no statement waited on the held transaction within 10 seconds';
-          end if;
-          perform pg_sleep(0.01);
-          polls := polls + 1;
-        end loop;
-      end
-      $$
-      """;
 
   private final DatabaseClient migrationRoleClient;
 
@@ -44,23 +29,42 @@ public final class FixtureDatabase {
 
   public Mono<Void> deleteAllRows() {
     return migrationRoleClient.sql("""
-            truncate acl.access_grant, group_membership, user_group, app_user, node, company restart identity
+            truncate acl.access_policy, app_user, node, company restart identity
             """)
         .then();
+  }
+
+  /** The id of a company's item, by name; the root, which has no name, is {@link #rootOf(String)}. */
+  public long idOf(String companyAlias, String itemName) {
+    return idSelectedBy("""
+        select node.node_id from node join company using (company_id)
+        where company.alias = :alias and node.name = :name and node.parent_id is not null
+        """, Map.of("alias", companyAlias, "name", itemName));
+  }
+
+  public long rootOf(String companyAlias) {
+    return idSelectedBy("""
+        select node.node_id from node join company using (company_id)
+        where company.alias = :alias and node.parent_id is null
+        """, Map.of("alias", companyAlias));
+  }
+
+  public void writeDefaultPolicy(String companyAlias) {
+    run("select acl.write_default_policy(company_id) from company where alias = '%s'".formatted(companyAlias));
   }
 
   public void run(String statement) {
     migrationRoleClient.sql(statement).then().block();
   }
 
-  public Mono<Void> runCommittingOnceAnotherStatementWaits(String statement, Sinks.Empty<Void> executed) {
-    return migrationRoleClient.inConnection(connection -> Mono.from(connection.beginTransaction())
-        .then(Mono.from(connection.createStatement(statement).execute()))
-        .flatMap(executionResult -> Mono.from(executionResult.getRowsUpdated()))
-        .doOnSuccess(_ -> executed.tryEmitEmpty())
-        .then(Mono.from(connection.createStatement(AWAIT_A_LOCK_WAITER).execute()))
-        .flatMap(executionResult -> Mono.from(executionResult.getRowsUpdated()))
-        .then(Mono.from(connection.commitTransaction())));
-  }
+  private long idSelectedBy(String query, Map<String, String> parameters) {
+    GenericExecuteSpec selection = migrationRoleClient.sql(query);
 
+    for (Map.Entry<String, String> parameter : parameters.entrySet()) {
+      selection = selection.bind(parameter.getKey(), parameter.getValue());
+    }
+
+    Long id = selection.map(row -> Objects.requireNonNull(row.get(0, Long.class))).one().block();
+    return Objects.requireNonNull(id, () -> "no item for " + parameters);
+  }
 }

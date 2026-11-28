@@ -1,19 +1,15 @@
 package io.github.vadimbabich.workspace.folders;
 
-import static io.github.vadimbabich.workspace.support.KeycloakDirectory.ACME_EDITORS;
-import static io.github.vadimbabich.workspace.support.KeycloakDirectory.ACME_ORGANIZATION;
 import static io.github.vadimbabich.workspace.support.ListingRequests.TOP_LEVEL;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
-import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
-import io.github.vadimbabich.workspace.support.KeycloakDirectory;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
 import io.github.vadimbabich.workspace.support.TestCallers;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
@@ -34,8 +30,6 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 class FolderPagingIT {
 
   private static final String FRANK = "sub-frank";
-  private static final String PROJECTS_CHILDREN = childrenPath(1);
-  private static final String DESIGNS_CHILDREN = childrenPath(5);
   private static final String INVALID_CURSOR = ProblemTypes.BASE + "invalid-cursor";
   private static final String CURSOR_OF_ANOTHER_QUERY = ProblemTypes.BASE + "cursor-of-another-query";
   private static final String INVALID_REQUEST = ProblemTypes.BASE + "invalid-request";
@@ -50,44 +44,45 @@ class FolderPagingIT {
   @Autowired
   FixtureDatabase fixtures;
 
-  @Autowired
-  KeycloakDirectory keycloak;
+  private long projects;
+  private long designs;
+  private String projectsChildren;
+  private String designsChildren;
 
   @BeforeEach
-  void seedFoldersGrantedToTheEditors() {
-    keycloak.reset();
-    keycloak.addMember(ALICE, ACME_ORGANIZATION, ACME_EDITORS);
-    keycloak.addMember(FRANK, ACME_ORGANIZATION, ACME_EDITORS);
+  void seedFoldersUnderTheDefaultPolicy() {
     fixtures.deleteAllRows().block();
     fixtures.run("insert into company (alias, name) values ('acme', 'Acme'), ('globex', 'Globex')");
-    fixtures.run("insert into user_group (company_id, keycloak_id, name) values (1, '%s', 'editors')"
-        .formatted(ACME_EDITORS));
+    fixtures.writeDefaultPolicy(ACME);
     fixtures.run("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values
-          (1, null, 0, 'Projects', 'seed'),
-          (1, null, 0, 'Archive', 'seed'),
-          (1, null, 0, 'Budget', 'seed'),
-          (1, null, 0, 'Clients', 'seed'),
-          (1, null, 0, 'Designs', 'seed'),
-          (1, 1, 1, 'd.txt', 'seed'),
-          (1, 1, 0, 'beta', 'seed'),
-          (1, 1, 1, 'a.txt', 'seed'),
-          (1, 1, 0, 'gamma', 'seed'),
-          (1, 1, 1, 'c.txt', 'seed'),
-          (1, 1, 0, 'alpha', 'seed'),
-          (1, 1, 1, 'b.txt', 'seed'),
-          (1, 5, 1, 'sketch.png', 'seed')
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %1$d, 0, 'Projects', 'seed', 'seed'),
+          (1, %1$d, 0, 'Archive', 'seed', 'seed'),
+          (1, %1$d, 0, 'Budget', 'seed', 'seed'),
+          (1, %1$d, 0, 'Clients', 'seed', 'seed'),
+          (1, %1$d, 0, 'Designs', 'seed', 'seed')
+        """.formatted(fixtures.rootOf(ACME)));
+    projects = fixtures.idOf(ACME, "Projects");
+    designs = fixtures.idOf(ACME, "Designs");
     fixtures.run("""
-        insert into acl.access_grant (company_id, node_id, subject_kind, subject_id, role)
-        select 1, node_id, 2, 1, 4 from node where parent_id is null and company_id = 1
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %1$d, 1, 'd.txt', 'seed', 'seed'),
+          (1, %1$d, 0, 'beta', 'seed', 'seed'),
+          (1, %1$d, 1, 'a.txt', 'seed', 'seed'),
+          (1, %1$d, 0, 'gamma', 'seed', 'seed'),
+          (1, %1$d, 1, 'c.txt', 'seed', 'seed'),
+          (1, %1$d, 0, 'alpha', 'seed', 'seed'),
+          (1, %1$d, 1, 'b.txt', 'seed', 'seed'),
+          (1, %2$d, 1, 'sketch.png', 'seed', 'seed')
+        """.formatted(projects, designs));
+    projectsChildren = childrenPath(projects);
+    designsChildren = childrenPath(designs);
   }
 
   @Test
   @DisplayName("keyset: walking a folder page by page returns every child once, in the listing order")
   void walkingAFolderPageByPageReturnsEveryChildOnceInOrder() {
-    assertThat(namesWalking(PROJECTS_CHILDREN, alice())).containsExactlyElementsOf(PROJECTS_IN_ORDER);
+    assertThat(namesWalking(projectsChildren, alice())).containsExactlyElementsOf(PROJECTS_IN_ORDER);
   }
 
   @Test
@@ -99,9 +94,9 @@ class FolderPagingIT {
   @Test
   @DisplayName("slice: the last page carries no next cursor, every other page does")
   void onlyAPageWithMoreToFollowCarriesANextCursor() {
-    NodePage firstPage = pageAt(client, PROJECTS_CHILDREN + "?limit=4", alice());
-    NodePage lastPage = pageAt(client, PROJECTS_CHILDREN + "?limit=4&cursor=" + firstPage.getNextCursor(), alice());
-    NodePage wholeFolder = pageAt(client, PROJECTS_CHILDREN + "?limit=7", alice());
+    NodePage firstPage = pageAt(client, projectsChildren + "?limit=4", alice());
+    NodePage lastPage = pageAt(client, projectsChildren + "?limit=4&cursor=" + firstPage.getNextCursor(), alice());
+    NodePage wholeFolder = pageAt(client, projectsChildren + "?limit=7", alice());
 
     assertThat(firstPage.getNextCursor()).isNotBlank();
     assertThat(namesOf(lastPage)).containsExactly("b.txt", "c.txt", "d.txt");
@@ -112,8 +107,8 @@ class FolderPagingIT {
   @Test
   @DisplayName("keyset: the limit may change between pages")
   void theLimitMayChangeBetweenPages() {
-    NodePage firstPage = pageAt(client, PROJECTS_CHILDREN + "?limit=2", alice());
-    NodePage secondPage = pageAt(client, PROJECTS_CHILDREN + "?limit=3&cursor=" + firstPage.getNextCursor(), alice());
+    NodePage firstPage = pageAt(client, projectsChildren + "?limit=2", alice());
+    NodePage secondPage = pageAt(client, projectsChildren + "?limit=3&cursor=" + firstPage.getNextCursor(), alice());
 
     assertThat(namesOf(secondPage)).containsExactly("gamma", "a.txt", "b.txt");
   }
@@ -121,15 +116,15 @@ class FolderPagingIT {
   @Test
   @DisplayName("keyset: a child added between pages is never listed twice")
   void aChildAddedBetweenPagesIsNeverListedTwice() {
-    NodePage firstPage = pageAt(client, PROJECTS_CHILDREN + "?limit=3", alice());
+    NodePage firstPage = pageAt(client, projectsChildren + "?limit=3", alice());
     fixtures.run("""
-        insert into node (company_id, parent_id, kind_rank, name, created_by) values
-          (1, 1, 0, 'aardvark', 'seed'),
-          (1, 1, 1, 'e.txt', 'seed')
-        """);
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %1$d, 0, 'aardvark', 'seed', 'seed'),
+          (1, %1$d, 1, 'e.txt', 'seed', 'seed')
+        """.formatted(projects));
 
     List<String> names = new ArrayList<>(namesOf(firstPage));
-    names.addAll(namesWalkingFrom(PROJECTS_CHILDREN, 3, firstPage.getNextCursor(), alice()));
+    names.addAll(namesWalkingFrom(projectsChildren, 3, firstPage.getNextCursor(), alice()));
 
     assertThat(names).doesNotHaveDuplicates().contains("e.txt").doesNotContain("aardvark");
   }
@@ -137,56 +132,56 @@ class FolderPagingIT {
   @Test
   @DisplayName("a cursor reused by another caller belongs to another query")
   void aCursorReusedByAnotherCallerBelongsToAnotherQuery() {
-    String alicesCursor = pageAt(client, PROJECTS_CHILDREN + "?limit=2", alice()).getNextCursor();
+    String alicesCursor = pageAt(client, projectsChildren + "?limit=2", alice()).getNextCursor();
 
-    expectRefusal(PROJECTS_CHILDREN + "?limit=2&cursor=" + alicesCursor, frank(), CURSOR_OF_ANOTHER_QUERY);
+    expectRefusal(projectsChildren + "?limit=2&cursor=" + alicesCursor, frank(), CURSOR_OF_ANOTHER_QUERY);
   }
 
   @Test
   @DisplayName("a cursor reused on another folder, or between a folder and the top level, belongs to another query")
   void aCursorReusedOnAnotherListingBelongsToAnotherQuery() {
-    String projectsCursor = pageAt(client, PROJECTS_CHILDREN + "?limit=2", alice()).getNextCursor();
+    String projectsCursor = pageAt(client, projectsChildren + "?limit=2", alice()).getNextCursor();
     String topLevelCursor = pageAt(client, TOP_LEVEL + "?limit=2", alice()).getNextCursor();
 
-    expectRefusal(DESIGNS_CHILDREN + "?cursor=" + projectsCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
+    expectRefusal(designsChildren + "?cursor=" + projectsCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
     expectRefusal(TOP_LEVEL + "?cursor=" + projectsCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
-    expectRefusal(PROJECTS_CHILDREN + "?cursor=" + topLevelCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
+    expectRefusal(projectsChildren + "?cursor=" + topLevelCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
   }
 
   @Test
   @DisplayName("exists: a cursor whose item was trashed between pages is invalid, never an empty page")
   void aCursorWhoseItemWasTrashedIsInvalid() {
-    NodePage firstPage = pageAt(client, PROJECTS_CHILDREN + "?limit=2", alice());
+    NodePage firstPage = pageAt(client, projectsChildren + "?limit=2", alice());
     fixtures.run("update node set deleted_at = now() where name = 'beta'");
 
-    expectRefusal(PROJECTS_CHILDREN + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
+    expectRefusal(projectsChildren + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
   }
 
   @Test
   @DisplayName("a cursor whose item moved to another folder between pages is invalid")
   void aCursorWhoseItemMovedToAnotherFolderIsInvalid() {
-    NodePage firstPage = pageAt(client, PROJECTS_CHILDREN + "?limit=2", alice());
-    fixtures.run("update node set parent_id = 5 where name = 'beta'");
+    NodePage firstPage = pageAt(client, projectsChildren + "?limit=2", alice());
+    fixtures.run("update node set parent_id = %d where name = 'beta'".formatted(designs));
 
-    expectRefusal(PROJECTS_CHILDREN + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
+    expectRefusal(projectsChildren + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
   }
 
   @Test
   @DisplayName("a cursor for a folder the caller may no longer list answers 404 before the cursor is read")
   void aCursorForAFolderNoLongerListableIsNotFound() {
-    NodePage firstPage = pageAt(client, PROJECTS_CHILDREN + "?limit=2", alice());
-    fixtures.run("delete from acl.access_grant where node_id = 1");
+    NodePage firstPage = pageAt(client, projectsChildren + "?limit=2", alice());
+    hideFromEveryone(projects);
 
-    client.mutateWith(alice()).get().uri(PROJECTS_CHILDREN + "?cursor=" + firstPage.getNextCursor()).exchange()
+    client.mutateWith(alice()).get().uri(projectsChildren + "?cursor=" + firstPage.getNextCursor()).exchange()
         .expectStatus().isNotFound()
         .expectBody().jsonPath("$.type").isEqualTo(ProblemTypes.ITEM_NOT_FOUND);
   }
 
   @Test
-  @DisplayName("a top-level cursor whose folder lost its grant is invalid")
+  @DisplayName("a top-level cursor whose folder was hidden from the caller is invalid")
   void aTopLevelCursorWhoseFolderIsNoLongerVisibleIsInvalid() {
     NodePage firstPage = pageAt(client, TOP_LEVEL + "?limit=2", alice());
-    fixtures.run("delete from acl.access_grant where node_id = (select node_id from node where name = 'Budget')");
+    hideFromEveryone(fixtures.idOf(ACME, "Budget"));
 
     expectRefusal(TOP_LEVEL + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
   }
@@ -194,14 +189,20 @@ class FolderPagingIT {
   @Test
   @DisplayName("a tampered or empty cursor is invalid; one longer than any cursor is outside the parameter's range")
   void textThatIsNotACursorIsRefused() {
-    String cursor = pageAt(client, PROJECTS_CHILDREN + "?limit=2", alice()).getNextCursor();
+    String cursor = pageAt(client, projectsChildren + "?limit=2", alice()).getNextCursor();
     assertThat(cursor).isNotNull();
 
     String tampered = cursor.substring(0, 10) + flipped(cursor.charAt(10)) + cursor.substring(11);
 
-    expectRefusal(PROJECTS_CHILDREN + "?cursor=" + tampered, alice(), INVALID_CURSOR);
-    expectRefusal(PROJECTS_CHILDREN + "?cursor=", alice(), INVALID_CURSOR);
-    expectRefusal(PROJECTS_CHILDREN + "?cursor=" + cursor + "A", alice(), INVALID_REQUEST);
+    expectRefusal(projectsChildren + "?cursor=" + tampered, alice(), INVALID_CURSOR);
+    expectRefusal(projectsChildren + "?cursor=", alice(), INVALID_CURSOR);
+    expectRefusal(projectsChildren + "?cursor=" + cursor + "A", alice(), INVALID_REQUEST);
+  }
+
+  private void hideFromEveryone(long nodeId) {
+    fixtures.run("""
+        insert into acl.access_policy (company_id, node_id, attributes, level) values (1, %d, '{}', 0)
+        """.formatted(nodeId));
   }
 
   private List<String> namesWalking(String path, JwtMutator caller) {

@@ -1,0 +1,133 @@
+package io.github.vadimbabich.workspace;
+
+import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
+import static io.github.vadimbabich.workspace.support.TestCallers.alice;
+import static io.github.vadimbabich.workspace.support.TestCallers.holdingNoRole;
+import static io.github.vadimbabich.workspace.support.TestCallers.holdingOnly;
+import static io.github.vadimbabich.workspace.support.TestCallers.withoutOrganization;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.vadimbabich.workspace.support.ContractDocument;
+import io.github.vadimbabich.workspace.support.ContractDocument.Operation;
+import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.ProblemTypes;
+import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import java.util.Locale;
+import java.util.Objects;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.JwtMutator;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+
+// Driven by the contract, so a new operation is covered without a new test.
+@WorkspaceIntegrationTest
+@DisplayName("Operation roles")
+class OperationRolesIT {
+
+  private static final String ANY_IDENTIFIER = "1";
+
+  @Autowired
+  WebTestClient client;
+
+  @Autowired
+  FixtureDatabase fixtures;
+
+  @BeforeEach
+  void seedTheCallersCompany() {
+    fixtures.deleteAllRows().block();
+    fixtures.run("insert into company (alias, name) values ('acme', 'Acme')");
+  }
+
+  @Test
+  void everyOperationRefusesACallerWithoutItsRoleWithThePermissionDeniedProblem() {
+    for (Operation operation : ContractDocument.operations()) {
+      requestAs(holdingNoRole(alice()), operation)
+          .expectStatus().isForbidden()
+          .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+          .expectBody()
+          .jsonPath("$.type").isEqualTo(ProblemTypes.PERMISSION_DENIED)
+          .jsonPath("$.title").isEqualTo("Permission denied")
+          .jsonPath("$.status").isEqualTo(HttpStatus.FORBIDDEN.value());
+    }
+  }
+
+  @Test
+  @DisplayName("HEAD, which WebFlux serves with the GET handler, needs the role as well")
+  void aHeadRequestOnAnOperationsPathRequiresTheOperationsRole() {
+    for (Operation operation : ContractDocument.operations()) {
+      String concretePath = concretePathOf(operation);
+
+      client.mutateWith(holdingNoRole(alice())).head().uri(concretePath).exchange()
+          .expectStatus().isForbidden();
+    }
+  }
+
+  @Test
+  void everyOperationServesACallerHoldingOnlyTheRoleItRequires() {
+    for (Operation operation : ContractDocument.operations()) {
+      String requiredRole = operation.requiredRoles().getFirst();
+
+      requestAs(holdingOnly(alice(), requiredRole), operation)
+          .expectStatus().value(status -> assertThat(status)
+              .as("%s %s with the role %s", operation.method(), operation.path(), requiredRole)
+              .isNotIn(HttpStatus.UNAUTHORIZED.value(), HttpStatus.FORBIDDEN.value()));
+    }
+  }
+
+  @Test
+  @DisplayName("a caller holding no role is refused before being resolved: no role and no organization is 403")
+  void aCallerHoldingNoRoleIsRefusedBeforeBeingResolved() {
+    for (Operation operation : ContractDocument.operations()) {
+      requestAs(holdingNoRole(withoutOrganization(ALICE)), operation)
+          .expectStatus().isForbidden();
+    }
+  }
+
+  @Test
+  void aCallerRefusedForHoldingNoRoleLeavesNoUserRow() {
+    for (Operation operation : ContractDocument.operations()) {
+      requestAs(holdingNoRole(alice()), operation)
+          .expectStatus().isForbidden();
+    }
+
+    Mono<Long> userRows = fixtures.sql("select count(*) from app_user")
+        .map(row -> Objects.requireNonNull(row.get(0, Long.class)))
+        .one();
+
+    StepVerifier.create(userRows)
+        .expectNext(0L)
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a caller holding no role is refused before its parameters are validated: a bad limit is 403")
+  void aCallerHoldingNoRoleIsRefusedBeforeItsParametersAreValidated() {
+    client.mutateWith(holdingNoRole(alice())).get().uri("/api/v1/top-level-folders?limit=0").exchange()
+        .expectStatus().isForbidden();
+  }
+
+  @Test
+  void aCallerHoldingTheRoleButNoOrganizationIsStillUnauthenticated() {
+    for (Operation operation : ContractDocument.operations()) {
+      requestAs(withoutOrganization(ALICE), operation)
+          .expectStatus().isUnauthorized();
+    }
+  }
+
+  private WebTestClient.ResponseSpec requestAs(JwtMutator caller, Operation operation) {
+    HttpMethod method = HttpMethod.valueOf(operation.method().toUpperCase(Locale.ROOT));
+
+    return client.mutateWith(caller).method(method).uri(concretePathOf(operation)).exchange();
+  }
+
+  private static String concretePathOf(Operation operation) {
+    return operation.path().replaceAll("\\{[^}]+}", ANY_IDENTIFIER);
+  }
+}

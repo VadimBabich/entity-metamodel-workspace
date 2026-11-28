@@ -48,6 +48,11 @@ public class TestDatabase {
     return new FixtureDatabase(r2dbcUrlOf(postgres));
   }
 
+  @Bean
+  CallerDatabase callerDatabase(PostgreSQLContainer postgres) {
+    return new CallerDatabase(r2dbcUrlOf(postgres));
+  }
+
   private static String r2dbcUrlOf(PostgreSQLContainer postgres) {
     String hostAndPort = postgres.getHost() + ":" + postgres.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT);
 

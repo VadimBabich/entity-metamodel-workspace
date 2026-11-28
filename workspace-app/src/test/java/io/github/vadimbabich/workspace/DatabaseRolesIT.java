@@ -119,18 +119,14 @@ class DatabaseRolesIT {
 
     StepVerifier.create(tablePrivileges)
         .assertNext(privileges -> assertThat(privileges).containsExactly(
-            "acl.access_grant SELECT",
+            "acl.access_policy SELECT",
+            "acl.caller SELECT",
+            "acl.node_permission SELECT",
             "public.app_user INSERT",
             "public.app_user SELECT",
             "public.app_user UPDATE",
             "public.company SELECT",
-            "public.group_membership DELETE",
-            "public.group_membership INSERT",
-            "public.group_membership SELECT",
-            "public.node SELECT",
-            "public.user_group INSERT",
-            "public.user_group SELECT",
-            "public.user_group UPDATE"))
+            "public.node SELECT"))
         .verifyComplete();
   }
 

@@ -1,8 +1,11 @@
 package io.github.vadimbabich.workspace.identity;
 
 import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import reactor.core.publisher.Mono;
 
 class CallerAuthentication extends AbstractAuthenticationToken {
 
@@ -14,6 +17,19 @@ class CallerAuthentication extends AbstractAuthenticationToken {
     this.caller = caller;
     this.token = tokenAuthentication.getToken();
     setAuthenticated(true);
+  }
+
+  static Mono<CallerAuthentication> current() {
+    return ReactiveSecurityContextHolder.getContext()
+        .flatMap(CallerAuthentication::resolvedIn);
+  }
+
+  private static Mono<CallerAuthentication> resolvedIn(SecurityContext securityContext) {
+    if (securityContext.getAuthentication() instanceof CallerAuthentication callerAuthentication) {
+      return Mono.just(callerAuthentication);
+    }
+
+    return Mono.empty();
   }
 
   @Override

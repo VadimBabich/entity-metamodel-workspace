@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.5.0
+  version: 0.8.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application. Server interfaces are generated from this document;
@@ -28,11 +28,15 @@ paths:
     get:
       tags: [folders]
       operationId: listTopLevelFolders
+      security:
+        - bearerAuth: [list]
+      x-spring-security-pre-authorize: "hasAuthority('list')"
       summary: List the top-level folders the caller may see, by name.
       description: >
-        Returns a page of the caller's company's live top-level folders on which the caller holds a grant,
+        Returns a page of the live top-level folders of the caller's company that the caller may see,
         ordered by name. Each item names what the caller may do with it. The page carries nextCursor when
         more folders follow; a folder renamed between pages may be skipped or listed twice.
+        Requires the `list` role.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -47,6 +51,8 @@ paths:
           $ref: '#/components/responses/InvalidRequest'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
         '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
@@ -56,12 +62,16 @@ paths:
     get:
       tags: [folders]
       operationId: listFolderChildren
+      security:
+        - bearerAuth: [list]
+      x-spring-security-pre-authorize: "hasAuthority('list')"
       summary: List a folder's children, folders first, then by name.
       description: >
         Returns a page of a folder's live children: folders before files, each group ordered by name.
         Trashed items are not listed. The folder must be one the caller may list; each item names what the
         caller may do with it. The page carries nextCursor when more children follow; a child renamed or
         moved between pages may be skipped or listed twice.
+        Requires the `list` role.
       parameters:
         - name: folderId
           in: path
@@ -82,6 +92,8 @@ paths:
           $ref: '#/components/responses/InvalidRequest'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
         '404':
           $ref: '#/components/responses/ItemNotFound'
         '503':
@@ -95,6 +107,9 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: >
+        An access token whose roles are `list`, `read`, `write`, `delete` or `assign`, each including the ones
+        before it. Every operation names the one role it requires; a token without it is answered 403.
 
   parameters:
     Limit:
@@ -128,8 +143,13 @@ components:
     Unauthenticated:
       description: >
         unauthenticated: the request carries no bearer token, or one that is expired, not signed by
-        the identity provider, or issued for another audience. The response carries a
-        WWW-Authenticate header.
+        the identity provider, issued for another audience or to a client this API does not accept,
+        not naming exactly one organization this service knows, or naming a disabled user. The
+        response carries a WWW-Authenticate header.
+    PermissionDenied:
+      description: >
+        permission-denied: the caller's token does not grant the role the operation requires. The role is named
+        in the operation's description and in its security requirement.
     ItemNotFound:
       description: >
         item-not-found: no item with this id exists in the caller's company, it is trashed, it is not a
@@ -161,7 +181,11 @@ components:
 
     Capabilities:
       type: object
-      required: [list, read]
+      description: >
+        What the caller may do with the item. Read, write and delete each include the ones before them, and any
+        of them means the item is visible; list applies to folders only. Assign stands apart: it can be true when
+        the others are false.
+      required: [list, read, write, delete, assign]
       properties:
         list:
           type: boolean
@@ -169,6 +193,15 @@ components:
         read:
           type: boolean
           description: The caller may read this item.
+        write:
+          type: boolean
+          description: The caller may change this item, and create items in it when it is a folder.
+        delete:
+          type: boolean
+          description: The caller may move this item to the trash and remove it.
+        assign:
+          type: boolean
+          description: The caller may set who may do what with this item.
 
     Node:
       type: object

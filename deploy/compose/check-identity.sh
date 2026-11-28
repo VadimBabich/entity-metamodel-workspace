@@ -1,39 +1,41 @@
 #!/usr/bin/env bash
 #
-# Checks the demonstration identities of the local Keycloak: every user's access token carries the
-# claims the application relies on, and the workspace-sync service account reads organization
-# memberships the way the application will. Needs only Keycloak:
+# Checks the local Keycloak's demonstration identities: every user's token carries the claims the application relies
+# on, the API's roles included, and no client of the realm signs in on its own. Needs only Keycloak:
 #
 #   docker compose -f deploy/compose/compose.yaml up -d --wait keycloak
 #   deploy/compose/check-identity.sh
 #
-# smoke-test.sh runs it against the whole stack.
+# Read-only. Exits 0 when every check passes, 1 when one fails or Keycloak cannot be reached, 2 when given arguments.
 
 set -euo pipefail
 
 source "$(dirname "$0")/keycloak-tokens.sh"
 
+readonly USAGE_ERROR=2
+readonly REALM_URL="${KEYCLOAK_URL}/realms/workspace"
 readonly ADMIN_URL="${KEYCLOAK_URL}/admin/realms/workspace"
 readonly AUDIENCE='workspace-api'
-readonly ADMIN_ROLE='company-admin'
+readonly REMOVED_CLIENT='workspace-sync'
+readonly START_KEYCLOAK_HINT='start it with: docker compose -f deploy/compose/compose.yaml up -d --wait keycloak'
 readonly STALE_REALM_HINT='the realm in Keycloak may predate the realm file: Keycloak imports it only when the realm does not exist yet; see "Applying an edit to the realm file" in deploy/compose/README.md'
 
-# username, organization alias, administrator (admin|-), organization group (- for none).
+# username, organization alias, the API role given to the user (- for none).
 readonly IDENTITIES=(
-  'alice acme admin managers'
-  'ivan acme admin -'
-  'carol acme - listers'
-  'dave acme - viewers'
-  'erin acme - contributors'
-  'frank acme - editors'
-  'heidi acme - -'
-  'bob globex - editors'
+  'alice acme assign'
+  'ivan acme list'
+  'carol acme list'
+  'dave acme read'
+  'erin acme write'
+  'frank acme delete'
+  'heidi acme -'
+  'bob globex write'
 )
 
-# argv: username, organization alias, administrator (admin|-), audience, admin role. Prints one line
-# per problem, nothing when the token is as expected.
+# argv: username, organization alias, audience, API role (-|name), client. Prints one line per problem, nothing when the token is as expected.
 readonly CLAIM_PROBLEMS="${DECODE_TOKEN}"'
-username, organization, administrator, audience, admin_role = sys.argv[1:6]
+username, organization, audience, api_role, client = sys.argv[1:6]
+API_ROLES = ["list", "read", "write", "delete", "assign"]
 
 if not claims.get("sub"):
     print("no sub")
@@ -46,151 +48,203 @@ if claims.get("organization") != [organization]:
 if claims.get("aud") != audience:
     print("aud is %r, expected %r" % (claims.get("aud"), audience))
 
-roles = claims.get("realm_access", {}).get("roles", [])
-holds_admin_role = admin_role in roles
-if administrator == "admin" and not holds_admin_role:
-    print("%s is missing" % admin_role)
-if administrator != "admin" and holds_admin_role:
-    print("%s is present on a non-administrator" % admin_role)
+realm_roles = claims.get("realm_access", {}).get("roles", [])
+if realm_roles:
+    print("the token carries realm roles %r, expected none" % realm_roles)
+
+if claims.get("azp") != client:
+    print("azp is %r, expected %r" % (claims.get("azp"), client))
+expected_api_roles = []
+if api_role != "-":
+    expected_api_roles = sorted(API_ROLES[:API_ROLES.index(api_role) + 1])
+api_roles = sorted(claims.get("resource_access", {}).get(audience, {}).get("roles", []))
+if api_roles != expected_api_roles:
+    print("the API roles are %r, expected %r" % (api_roles, expected_api_roles))
 '
 
-# Prints "alias id" per organization.
-readonly ORGANIZATIONS='
+readonly OAUTH_ERROR='
 import json, sys
-for organization in json.load(sys.stdin):
-    print(organization["alias"], organization["id"])
+print(json.load(sys.stdin).get("error", ""))
 '
 
-# Prints the group names, comma-separated, sorted; an empty line for none.
-readonly GROUP_NAMES='
-import json, sys
-print(",".join(sorted(group["name"] for group in json.load(sys.stdin))))
-'
-
-log() {
+log_info() {
   printf '[identity] %s\n' "$1" >&2
 }
 
-fail() {
+log_error() {
   printf '[identity] FAILED: %s\n' "$1" >&2
-  exit 1
 }
 
-# $1: bearer token; $2: path below the realm's Admin API. Prints the body; fails unless 200.
-admin_get() {
-  local response
+require_command() {
+  local command_name="$1"
 
-  response="$(http_call -H "Authorization: Bearer $1" "${ADMIN_URL}$2")"
-  if [ "$(status_of "${response}")" != "200" ]; then
-    fail "GET $2 answered HTTP $(status_of "${response}")"
+  if ! command -v "${command_name}" > /dev/null; then
+    log_error "${command_name} is not installed; this check needs curl and python3"
+    return 1
   fi
-  body_of "${response}"
+}
+
+require_realm() {
+  local realm_response
+  local realm_status
+
+  if ! realm_response="$(http_call "${REALM_URL}")"; then
+    log_error "Keycloak does not answer at ${KEYCLOAK_URL}; ${START_KEYCLOAK_HINT}"
+    return 1
+  fi
+
+  realm_status="$(status_of "${realm_response}")"
+  if [ "${realm_status}" = "404" ]; then
+    log_error "Keycloak has no realm workspace; it imports deploy/compose/keycloak/import/workspace-realm.json at start-up, so its log says why the import failed"
+    return 1
+  fi
+
+  if [ "${realm_status}" != "200" ]; then
+    log_error "Keycloak answered HTTP ${realm_status} for the realm at ${REALM_URL}, expected 200"
+    return 1
+  fi
 }
 
 check_token_claims() {
   local username="$1"
   local organization="$2"
-  local administrator="$3"
-  local token="$4"
-  local problems
+  local api_role="$3"
+  local access_token="$4"
+  local claim_problems
 
-  problems="$(printf '%s' "${token}" | python3 -c "${CLAIM_PROBLEMS}" \
-    "${username}" "${organization}" "${administrator}" "${AUDIENCE}" "${ADMIN_ROLE}")"
-  if [ -z "${problems}" ]; then
+  if ! claim_problems="$(printf '%s' "${access_token}" | python3 -c "${CLAIM_PROBLEMS}" \
+    "${username}" "${organization}" "${AUDIENCE}" "${api_role}" "${TOKEN_CLIENT}" 2> /dev/null)"; then
+    log_error "${username}'s token could not be decoded as a JWT"
+    return 1
+  fi
+
+  if [ -z "${claim_problems}" ]; then
     return 0
   fi
-  if printf '%s\n' "${problems}" | grep -q '^no sub$'; then
-    problems="${problems}; ${STALE_REALM_HINT}"
+
+  if [[ "${claim_problems}" == *"no sub"* ]]; then
+    claim_problems="${claim_problems}; ${STALE_REALM_HINT}"
   fi
-  fail "${username}'s token: ${problems//$'\n'/; }"
+
+  log_error "${username}'s token: ${claim_problems//$'\n'/; }"
+  return 1
 }
 
-# $1: sync token; $2: username; $3: user id; $4: expected alias; $5: expected groups (comma-separated).
-check_membership() {
-  local sync="$1"
-  local username="$2"
-  local user_id="$3"
-  local expected_alias="$4"
-  local expected_groups="$5"
-  local response
-  local organizations
-  local alias
-  local organization_id
-  local groups
+check_demonstration_tokens() {
+  local identity
+  local username
+  local organization
+  local api_role
+  local access_token
+  local checked_users=0
 
-  response="$(admin_get "${sync}" "/organizations/members/${user_id}/organizations")"
-  organizations="$(printf '%s' "${response}" | python3 -c "${ORGANIZATIONS}")"
-  alias="${organizations%% *}"
-  organization_id="${organizations#* }"
-  if [ "${organizations}" != "${alias} ${organization_id}" ] || [ "${alias}" != "${expected_alias}" ]; then
-    fail "${username}'s organizations are [${organizations//$'\n'/; }], expected exactly ${expected_alias}"
-  fi
+  for identity in "${IDENTITIES[@]}"; do
+    read -r username organization api_role <<< "${identity}"
 
-  response="$(admin_get "${sync}" "/organizations/${organization_id}/members/${user_id}/groups")"
-  groups="$(printf '%s' "${response}" | python3 -c "${GROUP_NAMES}")"
-  if [ "${groups}" != "${expected_groups}" ]; then
-    fail "${username}'s organization groups are [${groups}], expected [${expected_groups}]"
-  fi
-}
-
-# The user ids, recorded as username=sub while the tokens are checked.
-declare -a subjects=()
-
-subject_of() {
-  local wanted="$1"
-  local entry
-
-  for entry in "${subjects[@]}"; do
-    if [ "${entry%%=*}" = "${wanted}" ]; then
-      printf '%s' "${entry#*=}"
-      return 0
+    if ! access_token="$(user_token "${username}")"; then
+      log_error "Keycloak issued no token for ${username}; ${STALE_REALM_HINT}"
+      return 1
     fi
+
+    if ! check_token_claims "${username}" "${organization}" "${api_role}" "${access_token}"; then
+      return 1
+    fi
+
+    checked_users=$((checked_users + 1))
   done
-  fail "no subject recorded for ${wanted}"
+
+  log_info "every demonstration user's token (${checked_users}) carries its profile, one organization, its client and its roles"
 }
 
+# The application calls no Admin API, so the realm keeps no client that signs in without a user. Without a
+# secret, Keycloak answers unauthorized_client for a client it knows and invalid_client for one it does not.
+check_removed_client_is_unknown() {
+  local token_response
+  local response_status
+  local oauth_error
 
-for identity in "${IDENTITIES[@]}"; do
-  read -r username organization administrator _ <<< "${identity}"
-  if ! token="$(user_token "${username}")"; then
-    fail "${username} has no token; ${STALE_REALM_HINT}"
+  if ! token_response="$(http_call -X POST "${TOKEN_URL}" \
+    -d grant_type=client_credentials -d "client_id=${REMOVED_CLIENT}")"; then
+    log_error "Keycloak's token endpoint does not answer at ${TOKEN_URL}; ${START_KEYCLOAK_HINT}"
+    return 1
   fi
-  check_token_claims "${username}" "${organization}" "${administrator}" "${token}"
-  subjects+=("${username}=$(printf '%s' "${token}" | token_subject)")
-done
-log "every demonstration user's token carries sub, preferred_username, email, one organization and the right role"
 
-if ! sync="$(sync_token)"; then
-  fail "workspace-sync has no token; ${STALE_REALM_HINT}"
+  response_status="$(status_of "${token_response}")"
+  if ! oauth_error="$(body_of "${token_response}" | python3 -c "${OAUTH_ERROR}" 2> /dev/null)"; then
+    log_error "asking for a ${REMOVED_CLIENT} token was answered HTTP ${response_status} without an OAuth error body"
+    return 1
+  fi
+
+  if [ "${oauth_error}" != "invalid_client" ]; then
+    log_error "Keycloak still knows ${REMOVED_CLIENT} (error '${oauth_error}', expected invalid_client); ${STALE_REALM_HINT}"
+    return 1
+  fi
+
+  log_info "Keycloak knows no ${REMOVED_CLIENT} client"
+}
+
+check_user_token_refused_on_admin_api() {
+  local access_token
+  local subject
+  local admin_response
+  local admin_status
+
+  if ! access_token="$(user_token alice)"; then
+    log_error "Keycloak issued no token for alice; ${STALE_REALM_HINT}"
+    return 1
+  fi
+
+  if ! subject="$(printf '%s' "${access_token}" | token_subject 2> /dev/null)"; then
+    log_error "alice's token names no subject"
+    return 1
+  fi
+
+  if ! admin_response="$(http_call -H "Authorization: Bearer ${access_token}" \
+    "${ADMIN_URL}/organizations/members/${subject}/organizations")"; then
+    log_error "Keycloak's Admin API does not answer at ${ADMIN_URL}; ${START_KEYCLOAK_HINT}"
+    return 1
+  fi
+
+  admin_status="$(status_of "${admin_response}")"
+  if [ "${admin_status}" != "401" ]; then
+    log_error "alice's own token read the Admin API (HTTP ${admin_status}), expected 401"
+    return 1
+  fi
+
+  log_info "a user's own token is refused on the Admin API (401)"
+}
+
+main() {
+  if [ "$#" -gt 0 ]; then
+    log_error "takes no arguments, got $#; usage: $0"
+    exit "${USAGE_ERROR}"
+  fi
+
+  if ! require_command curl; then
+    return 1
+  fi
+
+  if ! require_command python3; then
+    return 1
+  fi
+
+  if ! require_realm; then
+    return 1
+  fi
+
+  if ! check_demonstration_tokens; then
+    return 1
+  fi
+
+  if ! check_removed_client_is_unknown; then
+    return 1
+  fi
+
+  if ! check_user_token_refused_on_admin_api; then
+    return 1
+  fi
+}
+
+if ! main "$@"; then
+  exit 1
 fi
-
-# Grouped members first: an empty list is right for a member in no group, and is also what a service
-# account with too few roles gets back for everyone.
-for identity in "${IDENTITIES[@]}"; do
-  read -r username organization _ group <<< "${identity}"
-  if [ "${group}" != "-" ]; then
-    check_membership "${sync}" "${username}" "$(subject_of "${username}")" "${organization}" "${group}"
-  fi
-done
-log "workspace-sync reads every grouped member's organization and group"
-
-for identity in "${IDENTITIES[@]}"; do
-  read -r username organization _ group <<< "${identity}"
-  if [ "${group}" = "-" ]; then
-    check_membership "${sync}" "${username}" "$(subject_of "${username}")" "${organization}" ''
-  fi
-done
-log "members in no group have an organization and no group"
-
-update="$(http_call -X PUT -H "Authorization: Bearer ${sync}" -H 'Content-Type: application/json' \
-  -d '{"firstName": "Carol"}' "${ADMIN_URL}/users/$(subject_of carol)")"
-[ "$(status_of "${update}")" = "403" ] || fail "workspace-sync changed a user (HTTP $(status_of "${update}")), expected 403"
-log "workspace-sync is refused a user change (403)"
-
-if ! alice_token="$(user_token alice)"; then
-  fail "alice has no token; ${STALE_REALM_HINT}"
-fi
-own="$(http_call -H "Authorization: Bearer ${alice_token}" \
-  "${ADMIN_URL}/organizations/members/$(subject_of alice)/organizations")"
-[ "$(status_of "${own}")" = "401" ] || fail "a user's own token read the Admin API (HTTP $(status_of "${own}")), expected 401"
-log "a user's own token is refused on the Admin API (401)"

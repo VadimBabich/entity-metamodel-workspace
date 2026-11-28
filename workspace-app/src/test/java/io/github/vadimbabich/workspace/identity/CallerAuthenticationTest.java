@@ -19,7 +19,7 @@ class CallerAuthenticationTest {
       .build();
   private final JwtAuthenticationToken tokenAuthentication =
       new JwtAuthenticationToken(token, List.of(new SimpleGrantedAuthority("SCOPE_workspace-api")));
-  private final Caller caller = new Caller(1L, 7L, "sub-alice", false);
+  private final Caller caller = new Caller(1L, 7L, "sub-alice");
 
   @Test
   void theCallerIsThePrincipalAndTheSubjectItsName() {

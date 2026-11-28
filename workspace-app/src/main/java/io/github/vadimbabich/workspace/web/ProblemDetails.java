@@ -22,10 +22,10 @@ class ProblemDetails {
     this.messages = messages;
   }
 
-  ProblemDetail unauthenticated(ServerWebExchange exchange) {
-    ProblemDetail problem = ProblemDetail.forStatus(ProblemCondition.UNAUTHENTICATED.status());
+  ProblemDetail of(ProblemCondition condition, ServerWebExchange exchange) {
+    ProblemDetail problem = ProblemDetail.forStatus(condition.status());
 
-    describeCondition(problem, ProblemCondition.UNAUTHENTICATED, exchange);
+    describeCondition(problem, condition, exchange);
     identifyOccurrence(problem, exchange);
 
     return problem;

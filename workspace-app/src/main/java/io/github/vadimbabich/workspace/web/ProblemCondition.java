@@ -10,6 +10,7 @@ public enum ProblemCondition {
   INVALID_CURSOR("invalid-cursor", HttpStatus.BAD_REQUEST),
   CURSOR_OF_ANOTHER_QUERY("cursor-of-another-query", HttpStatus.BAD_REQUEST),
   UNAUTHENTICATED("unauthenticated", HttpStatus.UNAUTHORIZED),
+  PERMISSION_DENIED("permission-denied", HttpStatus.FORBIDDEN),
   ITEM_NOT_FOUND("item-not-found", HttpStatus.NOT_FOUND),
   IDENTITY_PROVIDER_UNAVAILABLE("identity-provider-unavailable", HttpStatus.SERVICE_UNAVAILABLE);
 

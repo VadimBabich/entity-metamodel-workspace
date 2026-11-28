@@ -18,7 +18,8 @@ public record Node(
     @Column("kind_rank") Short kindRank,
     @Column("name") String name,
     @Column("size_bytes") Long sizeBytes,
-    @Column("created_by") String createdBy,
+    @Column("created_by") @Nullable String createdBy,
+    @Column("owner") @Nullable String owner,
     @Column("created_at") @Nullable Instant createdAt,
     @Column("deleted_at") @Nullable Instant deletedAt) {
 

@@ -14,10 +14,8 @@ import org.springframework.r2dbc.core.DatabaseClient;
 @Configuration(proxyBeanMethods = false)
 class QueryConfiguration {
 
-  /**
-   * A bean of its own so that a preview is rendered by the renderer the executor runs with. The executor adds a
-   * paged query's window after that, so a page's preview has no {@code LIMIT} or {@code OFFSET}.
-   */
+  // A bean of its own so a preview is rendered by the executor's renderer. The executor adds a paged query's
+  // window afterwards, so a page's preview has no LIMIT or OFFSET.
   @Bean
   QueryRenderer queryRenderer(RelationalMappingContext mappingContext, ConnectionFactory connectionFactory) {
     R2dbcDialect dialect = DialectResolver.getDialect(connectionFactory);
@@ -25,10 +23,7 @@ class QueryConfiguration {
     return new QueryRenderer(mappingContext, dialect);
   }
 
-  /**
-   * The library registers nothing on its own; the executor is an ordinary bean. Renderer and
-   * converter must share one mapping context, or projected columns are read back under other names.
-   */
+  // Renderer and converter must share one mapping context, or projected columns are read back under other names.
   @Bean
   MetamodelQueryExecutor metamodelQueryExecutor(
       DatabaseClient databaseClient,

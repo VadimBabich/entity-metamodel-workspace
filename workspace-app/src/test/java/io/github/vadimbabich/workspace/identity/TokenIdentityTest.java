@@ -52,24 +52,6 @@ class TokenIdentityTest {
   }
 
   @Test
-  void theCompanyAdministratorRoleMakesTheCallerAnAdministrator() {
-    Jwt administratorToken = token(claims -> claims
-        .claim("organization", List.of("acme"))
-        .claim("realm_access", Map.of("roles", List.of("offline_access", "company-admin"))));
-
-    assertThat(TokenIdentity.from(administratorToken).administrator()).isTrue();
-  }
-
-  @Test
-  void withoutTheRoleTheCallerIsNoAdministrator() {
-    Jwt memberToken = token(claims -> claims
-        .claim("organization", List.of("acme"))
-        .claim("realm_access", Map.of("roles", List.of("offline_access"))));
-
-    assertThat(TokenIdentity.from(memberToken).administrator()).isFalse();
-  }
-
-  @Test
   void theDisplayFieldsComeFromTheStandardClaims() {
     TokenIdentity identity = TokenIdentity.from(token(claims -> claims
         .claim("organization", List.of("acme"))

@@ -7,11 +7,13 @@ import static io.github.vadimbabich.workspace.support.TestTokens.signedToken;
 import static io.github.vadimbabich.workspace.support.TestTokens.trustedSigningKey;
 
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.ListingRequests;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
 import io.github.vadimbabich.workspace.support.TestTokens;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.security.PrivateKey;
 import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,7 +25,6 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 @WorkspaceIntegrationTest
 class SignedTokenIT {
 
-  private static final String TOP_LEVEL_FOLDERS = "/api/v1/top-level-folders";
   private static final String SUBJECT = "6f1c2b4e-0000-4000-8000-00000000a11c";
 
   @Autowired
@@ -41,6 +42,37 @@ class SignedTokenIT {
   @Test
   void aTokenSignedByTheTrustedKeyIsAccepted() {
     String token = signedToken(SUBJECT, inAMinute());
+
+    callWith(token).expectStatus().isOk();
+  }
+
+  @Test
+  void aTokenCarryingOnlyTheRoleTheListingRequiresIsServed() {
+    String token = TestTokens.signedTokenWithRoles(List.of("list"), List.of(), SUBJECT);
+
+    callWith(token).expectStatus().isOk();
+  }
+
+  @Test
+  void aTokenCarryingOnlyARealmRoleIsForbidden() {
+    String token = TestTokens.signedTokenWithRoles(List.of(), List.of("realm-manager"), SUBJECT);
+
+    callWith(token)
+        .expectStatus().isForbidden()
+        .expectBody()
+        .jsonPath("$.type").isEqualTo(ProblemTypes.PERMISSION_DENIED);
+  }
+
+  @Test
+  void aTokenIssuedToAnotherClientOfTheRealmIsRefused() {
+    String token = TestTokens.signedTokenIssuedTo("other-app", SUBJECT);
+
+    callWith(token).expectStatus().isUnauthorized();
+  }
+
+  @Test
+  void theSameTokenIssuedToANamedClientIsServed() {
+    String token = TestTokens.signedTokenIssuedTo("workspace-dev-cli", SUBJECT);
 
     callWith(token).expectStatus().isOk();
   }
@@ -82,7 +114,7 @@ class SignedTokenIT {
 
   private WebTestClient.ResponseSpec callWith(String token) {
     return client.get()
-        .uri(TOP_LEVEL_FOLDERS)
+        .uri(ListingRequests.TOP_LEVEL)
         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
         .exchange();
   }

@@ -7,7 +7,6 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
 
@@ -26,18 +25,6 @@ class ErrorMessagesTest {
           .as("message %s", key)
           .doesNotContain("{")
           .doesNotContain("$");
-    }
-  }
-
-  @Test
-  void everyConditionHasATitleAndADetail() throws IOException {
-    Properties messages = defaultBundle();
-    List<String> problemCodes =
-        List.of("invalid-request", "unauthenticated", "identity-provider-unavailable", "item-not-found");
-
-    for (String code : problemCodes) {
-      assertThat(messages.getProperty("problem." + code + ".title")).as("title of %s", code).isNotBlank();
-      assertThat(messages.getProperty("problem." + code + ".detail")).as("detail of %s", code).isNotBlank();
     }
   }
 

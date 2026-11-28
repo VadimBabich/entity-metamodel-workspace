@@ -16,8 +16,9 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 ```
 
 `smoke-test.sh` starts everything, seeds the demonstration data and checks the stack end to end:
-each demonstration user lists exactly the folders their groups are granted, another company's folders
-answer 404, a folder is paged with its cursor, and Prometheus scrapes the application. `perf-smoke.sh` then runs k6 against that stack, with the load
+each demonstration user lists exactly the folders the policies show them, with the capabilities their
+role allows; a user without a role is answered 403; another company's folders and a hidden one answer
+404; a folder is paged with its cursor; and Prometheus scrapes the application. `perf-smoke.sh` then runs k6 against that stack, with the load
 and the failure threshold set in `perf/smoke.js`. It prints the 95th-percentile response time but
 never fails on it. CI runs both on every push.
 
@@ -26,25 +27,40 @@ never fails on it. CI runs both on every push.
 The realm `workspace` is imported at start-up from `keycloak/import/workspace-realm.json`. Its
 clients:
 
+- `workspace-api`: bearer-only; nothing signs in through it, it holds the API's roles;
 - `workspace-ui`: public client, authorization code with PKCE, for the future UI;
-- `workspace-dev-cli`: password grant, for `curl` against the local stack only;
-- `workspace-sync`: a service account that reads users and organization memberships (`view-users`
-  and `view-organizations`, nothing that writes). Its secret is the variable `KEYCLOAK_SYNC_SECRET`,
-  with a development default in `compose.yaml`.
+- `workspace-dev-cli`: password grant, for `curl` against the local stack only.
+
+No client has a secret or a service account: the application never calls the Admin API, and Guards
+refuses a realm file that adds either.
 
 A user's access token carries `sub`, `preferred_username`, `email`, the audience `workspace-api`,
-exactly one `organization` alias and, for an administrator, the realm role `company-admin`.
+`azp` naming the client it was issued to, exactly one `organization` alias and the API's roles under
+`resource_access.workspace-api.roles`. It carries no realm role: the application reads none.
 
-| User | Organization | Organization group | Administrator |
-|---|---|---|---|
-| `alice` | `acme` | `managers` | yes |
-| `ivan` | `acme` | none | yes |
-| `carol` | `acme` | `listers` | |
-| `dave` | `acme` | `viewers` | |
-| `erin` | `acme` | `contributors` | |
-| `frank` | `acme` | `editors` | |
-| `heidi` | `acme` | none | |
-| `bob` | `globex` | `editors` | |
+The API's roles are `list`, `read`, `write`, `delete` and `assign`, roles of the bearer-only client
+`workspace-api`; each includes the ones before it. Keycloak expands them into the token, and the
+application reads only what the token lists: it never expands a role itself, so a user given `assign`
+holds all five because the token carries all five (`check-identity.sh` asserts the expansion). Every
+operation requires one of them: both listings require `list`, and a caller without it is answered 403.
+A stack whose Keycloak volume predates these roles answers every user 403: its realm issues no API
+role. Re-import the realm once, as [Applying an edit to the realm file](#applying-an-edit-to-the-realm-file)
+describes.
+`workspace-ui` and `workspace-dev-cli` have full scope off and map exactly those five roles. The application accepts tokens issued to those two clients only
+(`workspace.identity.tokens.authorized-parties`). That stops other clients of the realm; it does not
+stop a program that holds a user's password and uses `workspace-dev-cli`, which is why that client
+exists for the local stack only.
+
+| User | Organization | API role |
+|---|---|---|
+| `alice` | `acme` | `assign` |
+| `ivan` | `acme` | `list` |
+| `carol` | `acme` | `list` |
+| `dave` | `acme` | `read` |
+| `erin` | `acme` | `write` |
+| `frank` | `acme` | `delete` |
+| `heidi` | `acme` | none |
+| `bob` | `globex` | `write` |
 
 Every password equals the user name, and every address is `<user>@example.org`.
 `check-identity.sh` asserts all of this against a running Keycloak.
@@ -115,25 +131,26 @@ docker compose -f deploy/compose/compose.yaml --profile seed run --rm seed-compa
 ```
 
 `seed/companies.sql` waits up to two minutes for the application's migrations, runs as the migration
-role, and can be run again without effect. Then seed the folders:
+role, and can be run again without effect. Each company gets its root folder when it is created, and the
+seed writes every company's default policy (everyone, up to delete) if it has none. A database kept
+from before the access model has its companies' roots but no defaults, and lists nothing until this seed
+runs again. Then seed the folders:
 
 ```bash
 docker compose -f deploy/compose/compose.yaml --profile seed run --rm seed-content
 ```
 
-`seed/content.sql` gives acme one top-level folder per group (`listers`, `viewers`, `contributors`,
-`editors`, `managers`), each granted to that group with the matching role, plus `unshared`, granted to
-nobody; globex gets `editors`, granted to its editors. Each folder holds a subfolder and two files, and
-its creator is a member of the group it is granted to. A grant names a group row, which the
-application creates on its group pass once the company exists, so the seed waits up to three minutes
-for the six groups. In compose the pass runs every 5 seconds
-(`WORKSPACE_MIRROR_GROUP_PASS_INTERVAL`); under `java -jar` it runs every minute by default. The seed
-runs as the migration role, creates no user row, and can be run again without effect. `smoke-test.sh`
-runs both seeds.
+`seed/content.sql` gives acme three top-level folders: `projects`, owned by alice, under the default
+alone; `handbook`, owned by frank, which he made list-only for everyone else, with a `brief.txt` inside
+that has a policy of its own readable by all; and `unshared`, owned by carol and hidden from everyone
+else. globex gets `globex-projects`, owned by bob. Each folder holds a subfolder and two files. The
+seed runs as the migration role, creates no user row, and can be run again without effect.
+`smoke-test.sh` runs both seeds.
 
-Until the scheduled membership pass arrives, the mirror has two known gaps. A user who sends no
-request keeps the memberships the application last loaded; an active user's are reloaded after five
-minutes. A group deleted in Keycloak keeps its row and its grants.
+A database volume seeded before the access model keeps its old folders: the migration moves them under the
+root with no policy, so the default opens every one of them to the whole company, and the content seed refuses
+to run beside them. Remove the application's database volume (`docker volume rm workspace_postgres-data`, the
+Keycloak volume stays) and seed again.
 
 ## Ports
 
