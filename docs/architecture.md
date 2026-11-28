@@ -39,6 +39,17 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 Every table carries `company_id`, and each foreign key includes it, so a row cannot point into
 another company. Trashing a node sets `deleted_at`; a node is never deleted.
 
+`node` and `acl.access_policy` also have row security: the application role reads only the rows of
+the company its transaction sets, and nothing without one. It guards against a statement that
+forgets the company predicate, which every statement still carries. It does not guard against code
+that can run arbitrary SQL, because such code can set the company itself. Without the setting a
+statement reads nothing rather than failing, so a forgotten setting shows as missing data.
+
+`company` and `app_user` stay outside it, because the caller's company and user are looked up before
+the company is known; a statement on `app_user` must carry the company predicate itself. A new
+company's root folder is inserted by a trigger with the inserting role's rights, so only the
+migration role, which the policies do not bind, can create a company today.
+
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` serves
 requests: it reads `company`, `node`, `acl.access_policy` and the views `acl.caller` and
 `acl.node_permission`, and writes only `app_user`. Neither is a superuser.
