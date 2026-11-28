@@ -10,7 +10,11 @@ import io.github.vadimbabich.workspace.web.ProblemConditionException;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.Arrays;
 import java.util.Base64;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
@@ -22,6 +26,7 @@ class ListingCursorsTest {
   private static final long CALLER = 0x1234_5678_9AL;
   private static final long ANCHOR = 42;
   private static final int CONTRACT_MAXIMUM_LENGTH = 76;
+  private static final int SIGNED_PAYLOAD_BYTES = 1 + Long.BYTES + 16;
   private static final ListingQuery CHILDREN = new ListingQuery(COMPANY, CALLER, new ChildrenOf(7));
 
   private final ListingCursors cursors = new ListingCursors(new ListingProperties(KEY));
@@ -46,7 +51,7 @@ class ListingCursorsTest {
     String decodedText = new String(decoded, StandardCharsets.ISO_8859_1);
 
     assertThat(decodedText)
-        .doesNotContain(new String(bytesOf(CALLER), StandardCharsets.ISO_8859_1))
+        .doesNotContain(new String(callerBytes(), StandardCharsets.ISO_8859_1))
         .doesNotContain(Long.toString(CALLER))
         .doesNotContain("folder");
   }
@@ -76,10 +81,16 @@ class ListingCursorsTest {
   }
 
   @Test
-  void aCursorOfAnUnknownVersionIsInvalid() {
+  void aCursorOfAnUnknownVersionIsInvalidEvenWhenItsSignatureHolds() throws GeneralSecurityException {
     byte[] decoded = Base64.getUrlDecoder().decode(cursors.cursorAfter(CHILDREN, ANCHOR));
-    decoded[0] = 2;
-    String laterVersion = Base64.getUrlEncoder().withoutPadding().encodeToString(decoded);
+    byte[] laterVersionPayload = Arrays.copyOf(decoded, SIGNED_PAYLOAD_BYTES);
+    laterVersionPayload[0] = 2;
+
+    byte[] resigned = ByteBuffer.allocate(decoded.length)
+        .put(laterVersionPayload)
+        .put(signatureOf(laterVersionPayload))
+        .array();
+    String laterVersion = Base64.getUrlEncoder().withoutPadding().encodeToString(resigned);
 
     expectRefusal(() -> cursors.anchorOf(CHILDREN, laterVersion), "invalid-cursor");
   }
@@ -101,14 +112,18 @@ class ListingCursorsTest {
 
   @Test
   void aMissingKeyIsRefusedAtStartUp() {
-    assertThatThrownBy(() -> new ListingCursors(new ListingProperties(null)))
+    ListingProperties withoutKey = new ListingProperties(null);
+
+    assertThatThrownBy(() -> new ListingCursors(withoutKey))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("workspace.listing.cursor-key");
   }
 
   @Test
   void aKeyShorterThanThirtyTwoBytesIsRefusedAtStartUp() {
-    assertThatThrownBy(() -> new ListingCursors(new ListingProperties("too-short-a-key")))
+    ListingProperties withShortKey = new ListingProperties("too-short-a-key");
+
+    assertThatThrownBy(() -> new ListingCursors(withShortKey))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("32 bytes");
   }
@@ -120,7 +135,14 @@ class ListingCursorsTest {
         .isEqualTo(URI.create(ProblemTypes.BASE + code));
   }
 
-  private static byte[] bytesOf(long number) {
-    return ByteBuffer.allocate(Long.BYTES).putLong(number).array();
+  private static byte[] signatureOf(byte[] payload) throws GeneralSecurityException {
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(KEY.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+
+    return mac.doFinal(payload);
+  }
+
+  private static byte[] callerBytes() {
+    return ByteBuffer.allocate(Long.BYTES).putLong(CALLER).array();
   }
 }

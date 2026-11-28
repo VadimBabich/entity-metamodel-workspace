@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.stereotype.Component;
 import org.springframework.web.ErrorResponse;
@@ -42,6 +43,11 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
 
   private Mono<Void> writeErrorResponse(ServerWebExchange exchange, ErrorResponse errorResponse) {
     ProblemDetail problem = problems.completed(errorResponse.getBody(), exchange);
+    HttpStatusCode status = errorResponse.getStatusCode();
+
+    if (status.is5xxServerError()) {
+      LOG.warn("Request {} answered {} {}", exchange.getRequest().getId(), status.value(), problem.getType());
+    }
 
     exchange.getResponse().getHeaders().addAll(errorResponse.getHeaders());
 

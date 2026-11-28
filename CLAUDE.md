@@ -4,7 +4,7 @@ Committed and public. Maintainer-local notes live in the uncommitted `CLAUDE.loc
 
 **This repository** is the reference application for
 [entity-metamodel](https://github.com/VadimBabich/entity-metamodel): a reactive document workspace
-(folders, files, versions, tags, grants) on Spring Boot 4.1, WebFlux, R2DBC and PostgreSQL 18. It
+(folders, files, versions, tags, access policies) on Spring Boot 4.1, WebFlux, R2DBC and PostgreSQL 18. It
 exists to show the library in a realistic setting. It is **not published** to Maven Central or any
 registry.
 
@@ -70,7 +70,7 @@ Optimise for scanning, not compactness.
   `Optional` chains, no conditional embedded in a return expression. A stream pipeline is fine while
   it reads as one idea; once it carries branching it becomes a loop.
 - Blank lines between logical steps. One responsibility per method, no boolean flag parameters.
-- Names carry domain meaning (`visibleChildren`, `grantedFolder`), never `data`, `value`, `obj`,
+- Names carry domain meaning (`visibleChildren`, `listedFolder`), never `data`, `value`, `obj`,
   `result`. Never return `null`; prefer immutable collections.
 - Constructor injection, never field injection. **Java 25**, explicit types, no `var` in main code.
 - **Tests** are JUnit 6 (Jupiter) + AssertJ. Unit tests end in `Test` and load no Spring context.

@@ -79,7 +79,7 @@ ever runs.
   `flatMap` is the callback pyramid reactive code was meant to remove. Two levels is a smell; three
   is a defect. Extract each level into a private method that takes the value it needs and returns a
   publisher.
-- **Name publishers for the value they will carry**: `visibleChildren`, `grantedFolder`. Never
+- **Name publishers for the value they will carry**: `visibleChildren`, `listedFolder`. Never
   `mono1`, `result`, `data`, and never the type (`nodeFlux` says nothing the type does not).
 - **No conditional embedded in a return expression**, even with publishers on both sides. Use an
   `if` with an early return, or `filter(...).switchIfEmpty(...)` when the shape really is "absent →

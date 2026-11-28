@@ -156,8 +156,12 @@ class NimbusSigningKeysTest {
 
   private void awaitRelease() {
     try {
-      slowProviderReleased.await(5, TimeUnit.SECONDS);
-    } catch (InterruptedException interrupted) {
+      boolean released = slowProviderReleased.await(5, TimeUnit.SECONDS);
+
+      if (!released) {
+        throw new IllegalStateException("the test never released the slow key provider");
+      }
+    } catch (InterruptedException _) {
       Thread.currentThread().interrupt();
     }
   }

@@ -1,7 +1,6 @@
-# Runs a jar built beforehand on the host (./mvnw package). Build context: the repository root.
-# Layers are extracted so that dependencies, which change rarely, cache apart from application code.
-# Base images are pinned by the digest of their multi-platform index; Dependabot updates tag and digest
-# together.
+# Runs the jar ./mvnw package built on the host; the build context is the repository root.
+# The layers are copied one by one so dependencies, which change rarely, cache apart from the application.
+# Base images are pinned by the digest of their multi-platform index; Dependabot updates tag and digest together.
 
 FROM eclipse-temurin:25-jre-alpine@sha256:e1898fd6a11fc965a994d8ace186fd3585aeb636cf8f05f47a723fcfee0b0918 AS extract
 WORKDIR /build
