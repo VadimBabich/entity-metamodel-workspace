@@ -2,12 +2,12 @@
 # The layers are copied one by one so dependencies, which change rarely, cache apart from the application.
 # Base images are pinned by the digest of their multi-platform index; Dependabot updates tag and digest together.
 
-FROM eclipse-temurin:25-jre-alpine@sha256:e1898fd6a11fc965a994d8ace186fd3585aeb636cf8f05f47a723fcfee0b0918 AS extract
+FROM eclipse-temurin:25-jre-alpine@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89 AS extract
 WORKDIR /build
 COPY workspace-app/target/workspace-app-*.jar application.jar
 RUN java -Djarmode=tools -jar application.jar extract --layers --launcher --destination extracted
 
-FROM eclipse-temurin:25-jre-alpine@sha256:e1898fd6a11fc965a994d8ace186fd3585aeb636cf8f05f47a723fcfee0b0918
+FROM eclipse-temurin:25-jre-alpine@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89
 RUN addgroup -S -g 10001 workspace && adduser -S -u 10001 -G workspace workspace
 WORKDIR /application
 COPY --from=extract /build/extracted/dependencies/ ./
