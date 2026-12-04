@@ -136,7 +136,32 @@ class FolderListingIT {
   }
 
   @Test
-  @DisplayName("R87: a restriction on the owner's own folder never lowers its owner")
+  @DisplayName("an owner lists their folder inside a hidden one and sees only what they own, at list")
+  void anOwnerListsTheirFolderInsideAHiddenFolderAndSeesOnlyWhatTheyOwn() {
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %d, 0, 'Heidi''s', '%2$s', '%2$s')
+        """.formatted(hidden, HEIDI));
+    long heidisFolder = fixtures.idOf(ACME, "Heidi's");
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %1$d, 0, 'Drafts', '%2$s', '%2$s'),
+          (1, %1$d, 1, 'mine.txt', '%2$s', '%2$s'),
+          (1, %1$d, 1, 'theirs.txt', 'seed', 'seed')
+        """.formatted(heidisFolder, HEIDI));
+    JwtMutator heidiWithoutAssign = holdingOnly(heidi(), "list", "read", "write", "delete");
+
+    List<Node> heidisChildren = childrenOf(heidisFolder, heidiWithoutAssign);
+
+    assertThat(heidisChildren).extracting(Node::getName).containsExactly("Drafts", "mine.txt");
+    assertThat(heidisChildren).extracting(Node::getCapabilities).containsExactly(
+        new Capabilities(true, false, false, false, false),
+        new Capabilities(false, false, false, false, false));
+    expectNotFound(hidden, heidiWithoutAssign);
+  }
+
+  @Test
+  @DisplayName("a restriction on the owner's own folder never lowers its owner")
   void aRestrictionOnTheOwnersOwnFolderDoesNotLowerTheOwner() {
     restrict(projects, "{}", 0);
 
@@ -195,7 +220,7 @@ class FolderListingIT {
   }
 
   @Test
-  @DisplayName("criterion 304: each listed item carries exactly its own permission row, read for the same caller")
+  @DisplayName("each listed item carries exactly its own permission row, read for the same caller")
   void theListingAgreesWithEachItemsPermissionRow() {
     restrict(projects, "{}", 2);
     restrict(plans, "{}", 1);

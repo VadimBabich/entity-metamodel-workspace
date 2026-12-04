@@ -54,7 +54,7 @@ class AccessDefinitionIT {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("ownersScenarios")
-  @DisplayName("the owner's scenarios (R87): a restriction never grants, and never lowers an owner")
+  @DisplayName("the owner's scenarios: a restriction never grants, and never lowers an owner")
   void theOwnersScenariosGiveTheRuledLevel(String description, Scenario scenario) {
     AccessTree company = AccessTree.createdIn(fixtures, "acme");
     company.addPolicy(company.root(), Map.of(), 4);
