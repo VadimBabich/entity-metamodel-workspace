@@ -120,6 +120,16 @@ class ListingCursorsTest {
   }
 
   @Test
+  void aKeyOfExactlyThirtyTwoBytesIsAccepted() {
+    String thirtyTwoBytes = "k".repeat(32);
+    ListingCursors withTheShortestKey = new ListingCursors(new ListingProperties(thirtyTwoBytes));
+
+    String cursor = withTheShortestKey.cursorAfter(CHILDREN, ANCHOR);
+
+    assertThat(withTheShortestKey.anchorOf(CHILDREN, cursor)).isEqualTo(ANCHOR);
+  }
+
+  @Test
   void aKeyShorterThanThirtyTwoBytesIsRefusedAtStartUp() {
     ListingProperties withShortKey = new ListingProperties("too-short-a-key");
 
