@@ -11,7 +11,7 @@ of the library are kept small and optional.
 | Block | Technology | Notes |
 |---|---|---|
 | API | OpenAPI 3.1 document → generated Spring WebFlux interfaces | contract first; the document is the source |
-| Application | Spring Boot 4.1, WebFlux, Java 25 | reactive end to end |
+| Application | Spring Boot 4.2, WebFlux, Java 25 | reactive end to end |
 | Queries | entity-metamodel 2.0.0-RC1 from Maven Central | typed `FluentSelect` over generated metamodels |
 | Persistence | PostgreSQL 18, Spring Data R2DBC; Flyway over JDBC for migrations only | one `node` table for folders and files |
 | File bytes | an S3-compatible store (Versity Gateway locally) | metadata in PostgreSQL, bytes in S3 |

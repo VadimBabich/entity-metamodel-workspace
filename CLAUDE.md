@@ -4,7 +4,7 @@ Committed and public. Maintainer-local notes live in the uncommitted `CLAUDE.loc
 
 **This repository** is the reference application for
 [entity-metamodel](https://github.com/VadimBabich/entity-metamodel): a reactive document workspace
-(folders, files, versions, tags, access policies) on Spring Boot 4.1, WebFlux, R2DBC and PostgreSQL 18. It
+(folders, files, versions, tags, access policies) on Spring Boot 4.2, WebFlux, R2DBC and PostgreSQL 18. It
 exists to show the library in a realistic setting. It is **not published** to Maven Central or any
 registry.
 
