@@ -9,6 +9,8 @@ public final class ProblemTypes {
   public static final String INVALID_CURSOR = BASE + "invalid-cursor";
   public static final String CURSOR_OF_ANOTHER_QUERY = BASE + "cursor-of-another-query";
   public static final String UNSUPPORTED_SORT = BASE + "unsupported-sort";
+  public static final String TOO_MANY_SUBTREE_READS = BASE + "too-many-subtree-reads";
+  public static final String SUBTREE_READS_AT_CAPACITY = BASE + "subtree-reads-at-capacity";
 
   private ProblemTypes() {
   }

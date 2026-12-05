@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.access;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
 import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
 import static io.github.vadimbabich.workspace.support.TestCallers.attributesOf;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.support.CallerDatabase;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
@@ -14,6 +15,7 @@ import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
@@ -24,7 +26,9 @@ import reactor.test.StepVerifier;
 @DisplayName("Two folders that are each other's parent do not keep a statement running")
 class ParentCycleIT {
 
-  private static final String STATEMENT_TIMEOUT_MILLIS = "20000";
+  // Above the walk down's cost on a cycle: a thousand levels, each walking a thousand folders up, took 7 s on a
+  // workstation after a large test and more than 15 s on a CI runner.
+  private static final String STATEMENT_TIMEOUT_MILLIS = "60000";
 
   @Autowired
   FixtureDatabase fixtures;
@@ -60,6 +64,19 @@ class ParentCycleIT {
         row -> row.get(0, Boolean.class));
 
     StepVerifier.create(visibility).expectNextCount(1).verifyComplete();
+  }
+
+  @Test
+  @Timeout(90)
+  @DisplayName("the walk down from a folder on the cycle is refused, naming the depth it gave up at")
+  void theWalkDownFromAFolderOnTheCycleIsRefused() {
+    Flux<Long> itemsBelow = readAsAlice(
+        "select count(*) from acl.subtree_permission_of(" + loopA + ")",
+        row -> row.get(0, Long.class));
+
+    StepVerifier.create(itemsBelow)
+        .expectErrorSatisfies(refusal -> assertThat(refusal).hasMessageContaining("levels deep"))
+        .verify();
   }
 
   private <T> Flux<T> readAsAlice(String query, Function<Readable, T> rowMapping) {

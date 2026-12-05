@@ -7,4 +7,7 @@ sealed interface ListingScope {
 
   record ChildrenOf(long folderId) implements ListingScope {
   }
+
+  record SubtreeOf(long folderId) implements ListingScope {
+  }
 }

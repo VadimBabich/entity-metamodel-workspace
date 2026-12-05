@@ -22,6 +22,10 @@ public final class ListingRequests {
     return "/api/v1/folders/" + folderId + "/children";
   }
 
+  public static String descendantsPath(long folderId) {
+    return "/api/v1/folders/" + folderId + "/descendants";
+  }
+
   public static NodePage pageAt(WebTestClient client, String pathAndQuery, JwtMutator caller) {
     NodePage page = client.mutateWith(caller).get().uri(pathAndQuery).exchange()
         .expectStatus().isOk()

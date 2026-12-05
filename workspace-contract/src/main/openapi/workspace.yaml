@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.17.0
+  version: 0.18.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application. Server interfaces are generated from this document;
@@ -126,6 +126,69 @@ paths:
           $ref: '#/components/responses/ItemNotFound'
         '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/folders/{folderId}/descendants:
+    get:
+      tags: [folders]
+      operationId: listFolderDescendants
+      security:
+        - bearerAuth: [list]
+      x-spring-security-pre-authorize: "hasAuthority('list')"
+      summary: List everything below a folder, at every depth.
+      description: >
+        Returns a page of the live items below a folder at every depth that the caller can reach by browsing:
+        the children of the folder and of every folder below it that the caller may list. An item below a folder
+        the caller may not list is not returned, nor is anything below a trashed folder. Folders come before
+        files across the whole subtree, each group in the order the sort parameter names, by name when it is
+        absent; each item carries its parentId. The sort, search and filter parameters work as on a folder's
+        children. Every page reads the whole subtree, so its cost grows with the number of items below the
+        folder. The page carries nextCursor when more items follow; an item renamed or moved between pages may
+        be skipped or listed twice.
+        For that cost, a caller runs a limited number of these reads at once and so does the service; one more
+        is refused at once with 429 or 503 and a Retry-After header.
+        Requires the `list` role.
+      parameters:
+        - name: folderId
+          in: path
+          required: true
+          description: The folder whose subtree is listed.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/SearchText'
+        - $ref: '#/components/parameters/SizeGte'
+        - $ref: '#/components/parameters/SizeLte'
+        - $ref: '#/components/parameters/CreatedFrom'
+        - $ref: '#/components/parameters/CreatedBefore'
+        - $ref: '#/components/parameters/ModifiedFrom'
+        - $ref: '#/components/parameters/ModifiedBefore'
+        - $ref: '#/components/parameters/MediaKindFilter'
+        - $ref: '#/components/parameters/ContentTypeFilter'
+        - $ref: '#/components/parameters/ContentTypePrefix'
+        - $ref: '#/components/parameters/MetadataFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the items below the folder.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodePage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '429':
+          $ref: '#/components/responses/TooManySubtreeReads'
+        '503':
+          $ref: '#/components/responses/SubtreeReadUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
 
@@ -327,6 +390,16 @@ components:
         identity-provider-unavailable: the keys that verify the bearer token cannot be obtained from
         the identity provider now. The response carries a Retry-After header; the same request may
         succeed after it.
+    TooManySubtreeReads:
+      description: >
+        too-many-subtree-reads: the caller already has as many subtree reads running as one caller may. The
+        response carries a Retry-After header; the same request may succeed after it.
+    SubtreeReadUnavailable:
+      description: >
+        subtree-reads-at-capacity: the service is running as many subtree reads as it allows at once.
+        identity-provider-unavailable: the keys that verify the bearer token cannot be obtained from the
+        identity provider now. Either response carries a Retry-After header; the same request may succeed
+        after it.
     UnexpectedError:
       description: >
         An error the request did not cause. The response names no detail of it; retrying later may

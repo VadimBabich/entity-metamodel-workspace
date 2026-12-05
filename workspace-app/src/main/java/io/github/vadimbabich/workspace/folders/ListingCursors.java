@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.folders;
 
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
+import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
@@ -146,6 +147,7 @@ class ListingCursors {
     return switch (scope) {
       case TopLevel _ -> "top-level";
       case ChildrenOf(long folderId) -> "children-of-" + folderId;
+      case SubtreeOf(long folderId) -> "subtree-of-" + folderId;
     };
   }
 }

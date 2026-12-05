@@ -273,6 +273,23 @@ check_unauthenticated_calls() {
   log_info "a call without a token is refused (401)"
 }
 
+check_subtree() {
+  local handbook_id
+  local frank_token
+  local page
+  local items
+
+  handbook_id="$(acme_folder_id handbook)"
+  frank_token="$(token_for frank)"
+
+  page="$(page_at frank "${frank_token}" "/api/v1/folders/${handbook_id}/descendants")"
+  items="$(read_page "frank's handbook subtree" "${ITEMS_IN_ORDER}" "${page}")"
+  if [ "${items}" != "FOLDER:drafts,FILE:brief.txt,FILE:budget.txt" ]; then
+    fail "frank's handbook subtree lists [${items}], expected its subfolder first, then its two files by name"
+  fi
+  log_info "frank lists everything below the handbook"
+}
+
 # Reads the top level twice and prints its folder ids, one per line.
 check_top_level() {
   local username="$1"
@@ -579,6 +596,7 @@ main() {
   check_refused_without_role
   check_hidden_folder
   check_children
+  check_subtree
   check_wider_policy_inside
   check_stored_subject
   check_refusals
