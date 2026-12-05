@@ -155,11 +155,12 @@ leakproof. Pairs travel in the URL, so metadata is not for confidential data.
 Metadata needs `read`. A caller who may only list an item sees an empty map, and a metadata search
 finds only items the caller can read. Creator and last modifier need only `list`.
 
-## The subtree
+## The subtree and the tree
 
-`GET /folders/{id}/descendants` pages through everything below a folder that browsing reaches: the
-children of the folder and of every live folder below it that the caller may list. An item below a
-folder the caller may not list is not in it, just as it is in no children listing. The tests use the folder-by-folder
+`GET /folders/{id}/descendants` pages through everything below a folder. `GET /folders/{id}/tree`
+returns the folders below it as a bounded tree. Both hold what browsing reaches: the children of the
+folder and of every live folder below it that the caller may list. An item below a folder the caller
+may not list is in neither, just as it is in no children listing. The tests use the folder-by-folder
 walk of children listings as their oracle.
 
 ### The walk
@@ -174,7 +175,7 @@ Both walks end even on a folder that is its own ancestor. No operation creates o
 does not forbid it, so the walk up stops after 1,000 folders and the walk down refuses beyond 1,000
 levels. Otherwise such a row would keep every statement that met it running.
 
-### Cost and limits
+### The subtree
 
 The subtree takes the same `sort`, filters, `q` and `metadata` as a children listing, folders first
 across the whole subtree, and each item carries its `parentId`. A page after the first checks its
@@ -213,6 +214,20 @@ timeout and 1.4 s on the largest subtree measured.
 after a failover without a reset, would hold its slot until a restart, and the driver has no read
 timeout. So the read has a last bound, `workspace.subtree.read-timeout`, 70 s: longer than a page's
 three statements can take, so it never abandons a statement the server is still running.
+
+### The tree
+
+The tree holds folders only, nearest level first and each level by name, to a `depth` of 1 to 10
+(default 2) and up to `workspace.tree.folder-limit` folders (1,000). It holds whole levels: if the
+next level would pass the limit, it is left out and `truncated` is true. A folder with more
+subfolders than the limit therefore has an empty, truncated tree; its children listing pages through
+them.
+
+The walk goes one level at a time and stops at the limit, so whole levels and the cost bound hold by
+construction. A recursive query would not guarantee them: its level-by-level output is an
+implementation detail. Measured: 22 ms for 110 folders, about 150 ms at the limit, at depth 4 and 10
+alike. Each folder says whether it has subfolders the caller may list (`acl.folder_branch`), so a
+client shows an expander only where needed and loads a deeper part as that folder's tree.
 
 ## Operating notes
 

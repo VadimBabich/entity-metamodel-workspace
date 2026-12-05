@@ -49,7 +49,8 @@ class ContractTest {
     assertThat(operations).containsExactlyInAnyOrder(
         "get /api/v1/top-level-folders",
         "get /api/v1/folders/{folderId}/children",
-        "get /api/v1/folders/{folderId}/descendants");
+        "get /api/v1/folders/{folderId}/descendants",
+        "get /api/v1/folders/{folderId}/tree");
   }
 
   @Test

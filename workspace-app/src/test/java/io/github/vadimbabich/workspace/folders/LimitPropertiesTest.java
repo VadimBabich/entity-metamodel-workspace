@@ -7,11 +7,20 @@ import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-@DisplayName("The configured limits of subtree reads refuse values that would disable them")
+@DisplayName("The configured limits of the tree and of subtree reads refuse values that would disable them")
 class LimitPropertiesTest {
 
   private static final Duration RETRY_AFTER = Duration.ofSeconds(5);
   private static final Duration READ_TIMEOUT = Duration.ofSeconds(70);
+
+  @Test
+  @DisplayName("a tree holds at least one folder")
+  void aTreeHoldsAtLeastOneFolder() {
+    assertThat(new TreeProperties(1).folderLimit()).isEqualTo(1);
+    assertThatThrownBy(() -> new TreeProperties(0))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.tree.folder-limit");
+  }
 
   @Test
   @DisplayName("a caller runs at least one subtree read, and the instance at least as many as one caller")

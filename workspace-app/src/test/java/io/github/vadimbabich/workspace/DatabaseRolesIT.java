@@ -121,6 +121,7 @@ class DatabaseRolesIT {
         .assertNext(privileges -> assertThat(privileges).containsExactly(
             "acl.access_policy SELECT",
             "acl.caller SELECT",
+            "acl.folder_branch SELECT",
             "acl.node_permission SELECT",
             "acl.subtree_permission SELECT",
             "public.app_user INSERT",
