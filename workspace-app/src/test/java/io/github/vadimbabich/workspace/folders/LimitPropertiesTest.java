@@ -1,0 +1,44 @@
+package io.github.vadimbabich.workspace.folders;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Duration;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("The configured limits of subtree reads refuse values that would disable them")
+class LimitPropertiesTest {
+
+  private static final Duration RETRY_AFTER = Duration.ofSeconds(5);
+  private static final Duration READ_TIMEOUT = Duration.ofSeconds(70);
+
+  @Test
+  @DisplayName("a caller runs at least one subtree read, and the instance at least as many as one caller")
+  void aCallerRunsAtLeastOneSubtreeReadAndTheInstanceAtLeastAsMany() {
+    assertThat(new SubtreeProperties(1, 1, RETRY_AFTER, READ_TIMEOUT).readsPerInstance()).isEqualTo(1);
+    assertThatThrownBy(() -> new SubtreeProperties(0, 3, RETRY_AFTER, READ_TIMEOUT))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.subtree.reads-per-caller");
+    assertThatThrownBy(() -> new SubtreeProperties(2, 1, RETRY_AFTER, READ_TIMEOUT))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("reads-per-instance");
+  }
+
+  @Test
+  @DisplayName("a refused subtree read is told to wait at least a second, never Retry-After: 0")
+  void aRefusedSubtreeReadIsToldToWaitAtLeastASecond() {
+    assertThat(new SubtreeProperties(1, 3, Duration.ofSeconds(1), READ_TIMEOUT).retryAfter()).hasSeconds(1);
+    assertThatThrownBy(() -> new SubtreeProperties(1, 3, Duration.ofMillis(500), READ_TIMEOUT))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.subtree.retry-after");
+  }
+
+  @Test
+  @DisplayName("a subtree read's own timeout is longer than zero")
+  void aSubtreeReadsOwnTimeoutIsLongerThanZero() {
+    assertThatThrownBy(() -> new SubtreeProperties(1, 3, RETRY_AFTER, Duration.ZERO))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.subtree.read-timeout");
+  }
+}

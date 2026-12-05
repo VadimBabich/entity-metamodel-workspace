@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.query;
 import io.github.vadimbabich.entitymetamodel.runtime.Condition;
 import io.github.vadimbabich.workspace.domain.NodePermission__;
 import io.github.vadimbabich.workspace.domain.Node__;
+import io.github.vadimbabich.workspace.domain.SubtreePermission__;
 
 /** How a listed item meets the row that says what the caller may do with it. */
 public final class PermissionConditions {
@@ -20,5 +21,16 @@ public final class PermissionConditions {
     Condition sameCompany = NodePermission__.COMPANY_ID.eq(Node__.COMPANY_ID);
 
     return sameItem.and(sameParent).and(sameCompany);
+  }
+
+  /**
+   * How an item meets its permission row in one folder's subtree. The root is part of the join: the view offers every
+   * folder as a root, and read without one it would walk the subtree of each.
+   */
+  public static Condition permissionOfTheItemBelow(long rootId) {
+    Condition belowTheRoot = SubtreePermission__.ROOT_ID.is(rootId);
+    Condition sameItem = SubtreePermission__.NODE_ID.eq(Node__.ID);
+
+    return belowTheRoot.and(sameItem);
   }
 }

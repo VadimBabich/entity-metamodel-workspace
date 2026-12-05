@@ -19,5 +19,5 @@ public record NodePermission(
     @Column("can_read") Boolean canRead,
     @Column("can_write") Boolean canWrite,
     @Column("can_delete") Boolean canDelete,
-    @Column("can_assign") Boolean canAssign) {
+    @Column("can_assign") Boolean canAssign) implements CallerCapabilities {
 }

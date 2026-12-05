@@ -10,10 +10,13 @@ import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.ProjectedRow;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.QueryRenderer;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.AppUser__;
+import io.github.vadimbabich.workspace.domain.CallerCapabilities;
 import io.github.vadimbabich.workspace.domain.Node;
 import io.github.vadimbabich.workspace.domain.NodePermission__;
 import io.github.vadimbabich.workspace.domain.Node__;
+import io.github.vadimbabich.workspace.domain.SubtreePermission__;
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
+import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.query.ListingFilterConditions;
 import io.github.vadimbabich.workspace.query.ListingFilters;
@@ -44,6 +47,8 @@ interface NodeQueries {
   Mono<Slice<VisibleNode>> pageAfter(ListedFolder folder, ListingOrder order, long anchorId, int limit);
 
   Mono<Boolean> isVisibleChildIn(ListedFolder folder, long nodeId);
+
+  Mono<Boolean> isVisibleItem(long companyId, long nodeId);
 }
 
 @Component
@@ -109,7 +114,24 @@ class NodeQueriesImpl implements NodeQueries {
     return exists("isVisibleChildIn", folder.scope(), visibleChild);
   }
 
+  @Override
+  public Mono<Boolean> isVisibleItem(long companyId, long nodeId) {
+    Condition liveItem = liveIn(companyId)
+        .and(Node__.ID.is(nodeId));
+    FluentSelect<Node> visibleItem = withPermissions()
+        .where(liveItem.and(NodePermission__.VISIBLE.is(true)));
+
+    return exists("isVisibleItem", nodeId, visibleItem);
+  }
+
   private static FluentSelect<Node> visibleIn(ListedFolder folder) {
+    return switch (folder.scope()) {
+      case TopLevel _, ChildrenOf _ -> matchingChildrenIn(folder);
+      case SubtreeOf _ -> visibleBelow(folder);
+    };
+  }
+
+  private static FluentSelect<Node> matchingChildrenIn(ListedFolder folder) {
     return matchingTheFilters(visibleChildrenIn(folder), folder.filters(), NodePermission__.CAN_READ.is(true));
   }
 
@@ -121,8 +143,18 @@ class NodeQueriesImpl implements NodeQueries {
 
     return switch (folder.scope()) {
       case TopLevel _ -> visibleChildren.where(Node__.KIND_RANK.is(Node.FOLDER));
-      case ChildrenOf _ -> visibleChildren;
+      case ChildrenOf _, SubtreeOf _ -> visibleChildren;
     };
+  }
+
+  private static FluentSelect<Node> visibleBelow(ListedFolder folder) {
+    Condition liveItemsBelow = liveIn(folder.companyId());
+    FluentSelect<Node> visibleDescendants = FluentSelect.from(Node__.ENTITY)
+        .join(SubtreePermission__.ENTITY).on(PermissionConditions.permissionOfTheItemBelow(folder.folderId()))
+        .alsoSelect(SubtreePermission__.ENTITY)
+        .where(liveItemsBelow.and(SubtreePermission__.VISIBLE.is(true)));
+
+    return matchingTheFilters(visibleDescendants, folder.filters(), SubtreePermission__.CAN_READ.is(true));
   }
 
   private static FluentSelect<Node> matchingTheFilters(
@@ -184,14 +216,21 @@ class NodeQueriesImpl implements NodeQueries {
         .addArgument(() -> renderer.render(inListingOrder).preview())
         .log("{} {}, page of {} rows: {}");
 
-    return executor.slice(inListingOrder, PageRequest.of(0, limit), NodeQueriesImpl::visibleNodeOf);
+    return executor.slice(inListingOrder, PageRequest.of(0, limit), row -> visibleNodeOf(row, folder.scope()));
   }
 
-  private static VisibleNode visibleNodeOf(ProjectedRow row) {
+  private static VisibleNode visibleNodeOf(ProjectedRow row, ListingScope scope) {
     Node node = row.read(Node__.ENTITY);
     Optional<ActorName> creator = row.readProjectionOptional(CREATOR, ActorName.class);
     Optional<ActorName> modifier = row.readProjectionOptional(MODIFIER, ActorName.class);
 
-    return new VisibleNode(node, row.read(NodePermission__.ENTITY), creator, modifier);
+    return new VisibleNode(node, capabilitiesReadIn(row, scope), creator, modifier);
+  }
+
+  private static CallerCapabilities capabilitiesReadIn(ProjectedRow row, ListingScope scope) {
+    return switch (scope) {
+      case TopLevel _, ChildrenOf _ -> row.read(NodePermission__.ENTITY);
+      case SubtreeOf _ -> row.read(SubtreePermission__.ENTITY);
+    };
   }
 }

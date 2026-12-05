@@ -10,10 +10,10 @@ PostgreSQL 18, an OpenAPI contract, Keycloak for identity.
 
 It is a demonstration, not a product, and it is not published to any package registry.
 
-**Status:** walking skeleton. Two endpoints read the top-level folders and a folder's children through
-typed queries, showing a user only their company's items that their role and the access policies
-allow; the listings page with a signed keyset cursor. The build, the tests, the local stack and CI
-are in place. The features follow;
+**Status:** walking skeleton. Three endpoints read the top-level folders, a folder's children and
+everything below a folder through typed queries, showing a user only their company's items that
+their role and the access policies allow; the listings page with a signed keyset cursor. The build,
+the tests, the local stack and CI are in place. The features follow;
 [what it does not do yet](#what-it-does-not-do-yet) lists the gaps.
 
 ## Run it
@@ -105,7 +105,7 @@ What the walking skeleton shows of the library, each named by a test:
 
 | Capability | Where |
 |---|---|
-| `slice`: a page and whether another follows, with no count statement | the listings |
+| `slice`: a page and whether another follows, with no count statement | the listings and the subtree |
 | Keyset paging, the row comparison a raw fragment, in fourteen orders each on its own index | `ListingOrder`, `ListingKeyset`, `NodeQueriesImpl.pageAfter`, `SortedListingIT` |
 | A row-comparison keyset over stored reversed columns, so an order of mixed directions seeks under row security | `OrderColumn`, `ListingPlanIT` |
 | The raw door with bound values: fuzzy name search by pg_trgm, the distance as an `ExpressionSort` and in the keyset | `NameSearch`, `OrderColumn.DISTANCE_TO_SEARCH`, `FuzzySearchIT` |
@@ -115,6 +115,7 @@ What the walking skeleton shows of the library, each named by a test:
 | A join that also selects the joined entity | each item with its permission row, `NodeQueriesImpl` |
 | One table joined twice by left outer join, read as an optional interface projection the library checks against the entity | an item's creator and last modifier named from `app_user`, absent for a user never seen, `NodeQueriesImpl.withActorNames`, `FolderListingIT` |
 | A schema-qualified view as an entity | `acl.node_permission`, mapped by `NodePermission` |
+| A view over a recursive walk, read for one root through an ordinary join | the paged subtree: `acl.subtree_permission`, mapped by `SubtreePermission`, `SubtreeListingIT` |
 | `RenderedStatement.preview()` | every fragment's `DEBUG` line |
 
 Each fragment logs its typed queries as the library renders them, with bound values withheld. The
@@ -148,6 +149,9 @@ docs/                 documentation and code styles
   demonstration folders and policies come from the compose seed.
 - **Paging gives no snapshot.** An item renamed or moved between pages may be skipped or listed
   twice, and a cursor whose item was trashed answers `invalid-cursor`.
+- **A subtree page reads the whole subtree.** Sorting across folders has no index to seek on, so
+  its cost grows with the number of items below the folder. One caller runs one such read at a time
+  and an instance three; the next is refused with 429 or 503 and `Retry-After`.
 - **No browser UI.**
 
 [docs/architecture.md](docs/architecture.md) describes the data model, who sees what and the

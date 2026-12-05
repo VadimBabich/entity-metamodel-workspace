@@ -122,6 +122,7 @@ class DatabaseRolesIT {
             "acl.access_policy SELECT",
             "acl.caller SELECT",
             "acl.node_permission SELECT",
+            "acl.subtree_permission SELECT",
             "public.app_user INSERT",
             "public.app_user SELECT",
             "public.app_user UPDATE",

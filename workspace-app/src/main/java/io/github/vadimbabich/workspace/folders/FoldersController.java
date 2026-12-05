@@ -8,8 +8,9 @@ import io.github.vadimbabich.workspace.contract.model.MediaKind;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
-import io.github.vadimbabich.workspace.domain.NodePermission;
+import io.github.vadimbabich.workspace.domain.CallerCapabilities;
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
+import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.query.ListingFilters;
@@ -33,9 +34,11 @@ import reactor.core.publisher.Mono;
 class FoldersController implements FoldersApi {
 
   private final FolderListingService listing;
+  private final SubtreeReadLimits subtreeReads;
 
-  FoldersController(FolderListingService listing) {
+  FoldersController(FolderListingService listing, SubtreeReadLimits subtreeReads) {
     this.listing = listing;
+    this.subtreeReads = subtreeReads;
   }
 
   @InitBinder("metadata")
@@ -84,6 +87,34 @@ class FoldersController implements FoldersApi {
         .map(FoldersController::pageOf);
   }
 
+  @Override
+  public Mono<NodePage> listFolderDescendants(
+      Long folderId,
+      @Nullable List<@Nullable ListingSortKey> sort, @Nullable String q,
+      @Nullable Long sizeGte, @Nullable Long sizeLte,
+      @Nullable OffsetDateTime createdFrom, @Nullable OffsetDateTime createdBefore,
+      @Nullable OffsetDateTime modifiedFrom, @Nullable OffsetDateTime modifiedBefore,
+      @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
+      @Nullable String contentTypePrefix, @Nullable List<@Nullable String> metadata,
+      Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+    ListingOrder order = RequestedOrders.orderOf(sort, q);
+    ListingFilters filters = new RequestedFilters(
+        q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
+        contentTypePrefix, metadata)
+        .toListingFilters();
+
+    return Caller.current()
+        .flatMap(caller -> admittedDescendants(caller, folderId, order, filters, limit, cursor))
+        .map(FoldersController::pageOf);
+  }
+
+  private Mono<VisibleNodePage> admittedDescendants(
+      Caller caller, long folderId, ListingOrder order, ListingFilters filters, int limit, @Nullable String cursor) {
+    Mono<VisibleNodePage> subtreePage = listing.descendants(caller, folderId, order, filters, limit, cursor);
+
+    return subtreeReads.admitted(caller.appUserId(), subtreePage);
+  }
+
   private static NodePage pageOf(VisibleNodePage visiblePage) {
     List<Node> items = new ArrayList<>();
 
@@ -104,14 +135,14 @@ class FoldersController implements FoldersApi {
   private static Optional<Long> parentIdShownIn(ListingScope scope, VisibleNode visibleNode) {
     return switch (scope) {
       case TopLevel _ -> Optional.empty();
-      case ChildrenOf _ -> Optional.ofNullable(visibleNode.node().parentId());
+      case ChildrenOf _, SubtreeOf _ -> Optional.ofNullable(visibleNode.node().parentId());
     };
   }
 
   private static Node toContract(VisibleNode visibleNode) {
     io.github.vadimbabich.workspace.domain.Node node = visibleNode.node();
     NodeKind kind = kindOf(node);
-    Capabilities capabilities = capabilitiesOf(visibleNode.permission());
+    Capabilities capabilities = capabilitiesOf(visibleNode.capabilities());
     OffsetDateTime createdAt = utcOf(node.createdAt());
     OffsetDateTime modifiedAt = utcOf(node.modifiedAt());
     Actor creator = actorOf(node.createdBy(), visibleNode.creator());
@@ -139,7 +170,7 @@ class FoldersController implements FoldersApi {
     return NodeKind.FILE;
   }
 
-  private static Capabilities capabilitiesOf(NodePermission granted) {
+  private static Capabilities capabilitiesOf(CallerCapabilities granted) {
     return new Capabilities(
         granted.canList(), granted.canRead(), granted.canWrite(), granted.canDelete(), granted.canAssign());
   }
@@ -157,7 +188,7 @@ class FoldersController implements FoldersApi {
   }
 
   private static Map<String, String> metadataShownTo(VisibleNode visibleNode) {
-    if (!visibleNode.permission().canRead()) {
+    if (!visibleNode.capabilities().canRead()) {
       return Map.of();
     }
 

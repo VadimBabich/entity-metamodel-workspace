@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.folders;
 
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
+import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.query.ListingFilters;
@@ -46,6 +47,14 @@ class FolderListingService {
     return pageInListableFolder(children, folderId, cursor, limit);
   }
 
+  @Transactional(readOnly = true)
+  Mono<VisibleNodePage> descendants(
+      Caller caller, long folderId, ListingOrder order, ListingFilters filters, int limit, @Nullable String cursor) {
+    ListingQuery subtree = ListingQuery.of(caller, new SubtreeOf(folderId), order, filters);
+
+    return pageInListableFolder(subtree, folderId, cursor, limit);
+  }
+
   private Mono<VisibleNodePage> pageInListableFolder(
       ListingQuery query, long folderId, @Nullable String cursor, int limit) {
     Mono<Void> folderIsListable = confirmedOr(
@@ -74,9 +83,18 @@ class FolderListingService {
 
   private Mono<Slice<VisibleNode>> pageAfterVisibleAnchor(
       ListedFolder folder, ListingOrder order, long anchorId, int limit) {
-    Mono<Void> anchorIsVisible = confirmedOr(nodes.isVisibleChildIn(folder, anchorId), ProblemCondition.INVALID_CURSOR);
+    Mono<Void> anchorIsVisible = confirmedOr(anchorIsStillVisible(folder, anchorId), ProblemCondition.INVALID_CURSOR);
 
     return anchorIsVisible.then(Mono.defer(() -> nodes.pageAfter(folder, order, anchorId, limit)));
+  }
+
+  // A subtree's anchor is checked by its id: asking whether it is still in the subtree would walk the subtree a
+  // second time for every page after the first. The cursor is already bound to the caller, the folder and the query.
+  private Mono<Boolean> anchorIsStillVisible(ListedFolder folder, long anchorId) {
+    return switch (folder.scope()) {
+      case TopLevel _, ChildrenOf _ -> nodes.isVisibleChildIn(folder, anchorId);
+      case SubtreeOf _ -> nodes.isVisibleItem(folder.companyId(), anchorId);
+    };
   }
 
   private static Mono<Void> confirmedOr(Mono<Boolean> check, ProblemCondition refusal) {

@@ -75,10 +75,6 @@ The permission view is joined into each listing statement, not applied afterward
 never shorten a page. The application reads no groups or memberships and calls no Keycloak Admin
 API.
 
-The walk up a folder's path stops after 1,000 folders. No operation makes a folder its own ancestor,
-but the schema does not forbid it; without the bound, such a row would keep every statement that met
-it running.
-
 ## Listings
 
 ### Order and paging
@@ -159,12 +155,76 @@ leakproof. Pairs travel in the URL, so metadata is not for confidential data.
 Metadata needs `read`. A caller who may only list an item sees an empty map, and a metadata search
 finds only items the caller can read. Creator and last modifier need only `list`.
 
+## The subtree
+
+`GET /folders/{id}/descendants` pages through everything below a folder that browsing reaches: the
+children of the folder and of every live folder below it that the caller may list. An item below a
+folder the caller may not list is not in it, just as it is in no children listing. The tests use the folder-by-folder
+walk of children listings as their oracle.
+
+### The walk
+
+The walk is a database function, `acl.listable_folders`, next to the permission view it must agree
+with. It reads each listable folder's path once and passes that access down to the children. The
+permission view would read the path again for every item, which measured ten times slower on a
+subtree. A view cannot take an argument, so `acl.subtree_permission` offers every folder as
+`root_id`; a query names one root and the walk runs once, as a plan test checks.
+
+Both walks end even on a folder that is its own ancestor. No operation creates one, but the schema
+does not forbid it, so the walk up stops after 1,000 folders and the walk down refuses beyond 1,000
+levels. Otherwise such a row would keep every statement that met it running.
+
+### Cost and limits
+
+The subtree takes the same `sort`, filters, `q` and `metadata` as a children listing, folders first
+across the whole subtree, and each item carries its `parentId`. A page after the first checks its
+cursor's item by id only, that it is live and visible. Checking it is still in the subtree would
+walk the subtree again on every page, and the cursor is already bound to caller, folder and query.
+
+No index can order across folders, so every page reads and sorts the whole subtree: about 6 µs an
+item as the application role, 140 ms a page over 22,000 items and 1.4 s over 222,000. Nothing caps a
+subtree's size. If larger ones are needed, the fix is to store each item's deciding scope.
+
+**Read limits.** Such a read holds a connection that long, and all companies share one pool of ten.
+`SubtreeReadLimits` admits one subtree read per caller and three per instance
+(`workspace.subtree.reads-per-caller`, `reads-per-instance`). The next is refused before it takes a
+connection: 429 `too-many-subtree-reads` for the caller, 503 `subtree-reads-at-capacity` for the
+instance, each with `Retry-After: 2`, the slowest measured read rounded up
+(`workspace.subtree.retry-after`). On 222,000 files, a 14 ms listing took 2.0 s behind ten
+concurrent subtree reads without the limits, and 21 ms with them. The counts are per instance. A
+statement timeout would not have helped: each of those reads ends within 1.4 s.
+
+**Statement timeout.** Every application connection starts with `statement_timeout=20s`
+(`spring.r2dbc.properties.options`), ten times the slowest measured read. It covers a read that does
+not end, such as one stuck behind a lock or over a far larger subtree: the server cancels it, and
+the connection and slot come back together. The request gets 500, because PostgreSQL's code 57014
+does not say whether a retry would help. The bound is per statement; a page runs up to three, and
+only the last reads the subtree. The driver sends the setting as a startup parameter, which a pooler
+such as PgBouncer refuses unless told to track it.
+
+**Cancellation.** A read keeps its slot until it ends, not until its client leaves. PostgreSQL runs
+an abandoned statement to the end (measured: still active a second after the client gave up). When
+slots were freed on cancellation, one caller aborting each request ran ten statements at once, the
+whole pool. `SubtreeReadLimits` therefore shields the read from the client's cancellation. The cost:
+a caller who abandons a subtree read waits for it to end before the next, at most the statement
+timeout and 1.4 s on the largest subtree measured.
+
+**Read timeout.** The server can only cancel what it can reach. A connection that goes silent, as
+after a failover without a reset, would hold its slot until a restart, and the driver has no read
+timeout. So the read has a last bound, `workspace.subtree.read-timeout`, 70 s: longer than a page's
+three statements can take, so it never abandons a statement the server is still running.
+
 ## Operating notes
 
 **Migrations.** The migrations that add these columns and indexes rewrite `node` and build each
 index in one transaction, holding the table throughout. That is fine for an empty or small database,
 which is all this application has. Before upgrading a populated one, move the index builds to
 non-transactional migrations with `create index concurrently`.
+
+There is no `lock_timeout`: the application writes no item, so only a migration locks `node`. A read
+waits for it up to the statement timeout and then gets 500. A migration holding the lock longer
+breaks listings on the instances still running until it ends, so on a real-sized table it belongs
+outside application start-up. Migrations use their own connection and have no timeout.
 
 **Index cost.** Every index slows writes to `node`, so each order must earn its index. Two numbers
 decide it: `workspace_listings_total{order="…"}` counts pages served per order (a key alone and the

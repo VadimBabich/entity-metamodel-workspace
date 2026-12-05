@@ -7,7 +7,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpHeaders;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -88,13 +87,9 @@ class TokenDecoder implements ReactiveJwtDecoder {
     return Optional.empty();
   }
 
-  private static ProblemConditionException identityProviderUnavailable(SigningKeysUnavailableException unavailableKeys) {
-    String retryAfterSeconds = String.valueOf(unavailableKeys.retryAfter().toSeconds());
-    ProblemConditionException unavailable =
-        new ProblemConditionException(ProblemCondition.IDENTITY_PROVIDER_UNAVAILABLE);
-
-    unavailable.getHeaders().set(HttpHeaders.RETRY_AFTER, retryAfterSeconds);
-
-    return unavailable;
+  private static ProblemConditionException identityProviderUnavailable(
+      SigningKeysUnavailableException unavailableKeys) {
+    return ProblemConditionException.retryableAfter(
+        ProblemCondition.IDENTITY_PROVIDER_UNAVAILABLE, unavailableKeys.retryAfter());
   }
 }

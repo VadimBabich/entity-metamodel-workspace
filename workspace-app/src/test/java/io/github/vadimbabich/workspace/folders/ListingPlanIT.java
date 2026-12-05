@@ -2,6 +2,7 @@ package io.github.vadimbabich.workspace.folders;
 
 import static io.github.vadimbabich.workspace.support.ListingRequests.TOP_LEVEL;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.descendantsPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
 import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
@@ -224,6 +225,26 @@ class ListingPlanIT {
 
           assertThat(nodeTypesOf(plan)).as("plan %s", plan).doesNotContain("Sort", "Incremental Sort");
           assertThat(orderScan.path("Index Cond").asString()).as("plan %s", plan).contains("ROW(");
+        })
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a subtree page walks the subtree once: the root is found by its id and feeds one function scan")
+  void aSubtreePageWalksTheSubtreeOnce() {
+    String subtreePageStatement;
+
+    try (StatementLog statementLog = StatementLog.open()) {
+      pageAt(client, descendantsPath(bigFolder), alice());
+      subtreePageStatement = listingStatementOf(statementLog);
+    }
+
+    StepVerifier.create(planOf(subtreePageStatement))
+        .assertNext(plan -> {
+          assertThat(scanAliased(plan, "start").path("Index Cond").asString())
+              .as("plan %s", plan)
+              .contains("node_id = ");
+          assertThat(nodeTypesOf(plan)).as("plan %s", plan).containsOnlyOnce("Function Scan");
         })
         .verifyComplete();
   }

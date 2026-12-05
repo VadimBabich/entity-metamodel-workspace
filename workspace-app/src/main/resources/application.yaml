@@ -10,7 +10,7 @@ spring:
     # Sent as a startup parameter of every connection. Fuzzy name search matches at this word similarity or above;
     # PostgreSQL's own default is 0.6, which finds fewer misspellings.
     properties:
-      options: pg_trgm.word_similarity_threshold=0.4
+      options: pg_trgm.word_similarity_threshold=0.4;statement_timeout=20s
   flyway:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:15432}/${DB_NAME:workspace}
     user: ${DB_MIGRATION_USER:workspace_migrator}
