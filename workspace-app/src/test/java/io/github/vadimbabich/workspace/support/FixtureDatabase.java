@@ -53,6 +53,13 @@ public final class FixtureDatabase {
     run("select acl.write_default_policy(company_id) from company where alias = '%s'".formatted(companyAlias));
   }
 
+  public void writePolicy(long nodeId, String attributesJson, int level) {
+    run("""
+        insert into acl.access_policy (company_id, node_id, attributes, level)
+        select company_id, node_id, '%s', %d from node where node_id = %d
+        """.formatted(attributesJson, level, nodeId));
+  }
+
   public void run(String statement) {
     migrationRoleClient.sql(statement).then().block();
   }

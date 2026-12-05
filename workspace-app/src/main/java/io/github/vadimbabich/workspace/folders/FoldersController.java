@@ -1,17 +1,20 @@
 package io.github.vadimbabich.workspace.folders;
 
 import io.github.vadimbabich.workspace.contract.api.FoldersApi;
+import io.github.vadimbabich.workspace.contract.model.Actor;
 import io.github.vadimbabich.workspace.contract.model.Capabilities;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
 import io.github.vadimbabich.workspace.domain.NodePermission;
 import io.github.vadimbabich.workspace.identity.Caller;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
@@ -45,7 +48,7 @@ class FoldersController implements FoldersApi {
     List<Node> items = new ArrayList<>();
 
     for (VisibleNode visibleNode : visiblePage.nodes()) {
-      Node item = toContract(visibleNode.node(), visibleNode.permission());
+      Node item = toContract(visibleNode);
       visiblePage.parentIdShown().ifPresent(item::parentId);
 
       items.add(item);
@@ -57,12 +60,16 @@ class FoldersController implements FoldersApi {
     return page;
   }
 
-  private static Node toContract(io.github.vadimbabich.workspace.domain.Node node, NodePermission permission) {
+  private static Node toContract(VisibleNode visibleNode) {
+    io.github.vadimbabich.workspace.domain.Node node = visibleNode.node();
     NodeKind kind = kindOf(node);
-    Capabilities capabilities = capabilitiesOf(permission);
-    OffsetDateTime createdAt = Objects.requireNonNull(node.createdAt()).atOffset(ZoneOffset.UTC);
+    Capabilities capabilities = capabilitiesOf(visibleNode.permission());
+    OffsetDateTime createdAt = utcOf(node.createdAt());
+    OffsetDateTime modifiedAt = utcOf(node.modifiedAt());
+    Actor creator = actorOf(node.createdBy(), visibleNode.creator());
+    Actor modifier = actorOf(node.modifiedBy(), visibleNode.modifier());
 
-    return new Node(node.id(), kind, node.name(), createdAt, capabilities)
+    return new Node(node.id(), kind, node.name(), createdAt, creator, modifiedAt, modifier, capabilities)
         .sizeBytes(node.sizeBytes());
   }
 
@@ -78,5 +85,17 @@ class FoldersController implements FoldersApi {
     }
 
     return NodeKind.FILE;
+  }
+
+  private static OffsetDateTime utcOf(@Nullable Instant instant) {
+    return Objects.requireNonNull(instant).atOffset(ZoneOffset.UTC);
+  }
+
+  private static Actor actorOf(@Nullable String subject, Optional<ActorName> knownUser) {
+    Actor actor = new Actor(Objects.requireNonNull(subject));
+
+    knownUser.map(ActorName::getDisplayName).ifPresent(actor::displayName);
+
+    return actor;
   }
 }

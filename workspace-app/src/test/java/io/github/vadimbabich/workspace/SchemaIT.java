@@ -196,6 +196,62 @@ class SchemaIT {
         .verifyComplete();
   }
 
+  @Test
+  void anItemNeverChangedWasModifiedByItsCreatorWhenItWasCreated() {
+    Mono<List<String>> unchangedItem = namesOf("""
+        select (modified_by = created_by and modified_at = created_at)::text from node where name = 'acme-child'
+        """);
+
+    StepVerifier.create(unchangedItem)
+        .assertNext(answers -> assertThat(answers).containsExactly("true"))
+        .verifyComplete();
+  }
+
+  @Test
+  void anItemInsertedWithItsModifierKeepsIt() {
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner, modified_by, modified_at)
+        values (1, %d, 1, 'imported.txt', 'seed', 'seed', 'editor', now() + interval '1 minute')
+        """.formatted(acmeTop));
+
+    Mono<List<String>> importedItem = namesOf("""
+        select modified_by || ' ' || (modified_at > created_at)::text from node where name = 'imported.txt'
+        """);
+
+    StepVerifier.create(importedItem)
+        .assertNext(answers -> assertThat(answers).containsExactly("editor true"))
+        .verifyComplete();
+  }
+
+  @Test
+  void theRootFolderHasNoModifier() {
+    Mono<List<String>> rootModifiers = namesOf("""
+        select coalesce(modified_by, '-') from node where parent_id is null order by company_id
+        """);
+
+    StepVerifier.create(rootModifiers)
+        .assertNext(modifiers -> assertThat(modifiers).containsExactly("-", "-"))
+        .verifyComplete();
+  }
+
+  @Test
+  void onlyTheRootFolderHasNoModifier() {
+    StepVerifier.create(statement("update node set modified_by = null where name = 'acme-child'"))
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  void anItemIsNotModifiedBeforeItWasCreated() {
+    Mono<Void> modifiedTooEarly = statement("""
+        update node set modified_at = created_at - interval '1 second' where name = 'acme-child'
+        """);
+
+    StepVerifier.create(modifiedTooEarly)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
 
 
   @Test

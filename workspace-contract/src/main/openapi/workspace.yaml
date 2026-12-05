@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.8.0
+  version: 0.9.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application. Server interfaces are generated from this document;
@@ -179,6 +179,20 @@ components:
       type: string
       enum: [FOLDER, FILE]
 
+    Actor:
+      type: object
+      description: A user who acted on an item.
+      required: [subject]
+      properties:
+        subject:
+          type: string
+          description: The user's subject at the identity provider.
+        displayName:
+          type: string
+          description: >
+            The user's name as the identity provider gives it. Absent while the user has not used this service
+            in the item's company, or when the identity provider holds no name.
+
     Capabilities:
       type: object
       description: >
@@ -205,7 +219,7 @@ components:
 
     Node:
       type: object
-      required: [id, kind, name, createdAt, capabilities]
+      required: [id, kind, name, createdAt, createdBy, modifiedAt, modifiedBy, capabilities]
       properties:
         id:
           $ref: '#/components/schemas/Identifier'
@@ -221,6 +235,15 @@ components:
         createdAt:
           type: string
           format: date-time
+        createdBy:
+          $ref: '#/components/schemas/Actor'
+        modifiedAt:
+          type: string
+          format: date-time
+          description: When the item was last modified. An item never changed shows its creation time.
+        modifiedBy:
+          $ref: '#/components/schemas/Actor'
+          description: Who last modified the item. An item never changed shows its creator.
         capabilities:
           $ref: '#/components/schemas/Capabilities'
 
