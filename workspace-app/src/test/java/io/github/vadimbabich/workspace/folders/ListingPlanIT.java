@@ -4,20 +4,29 @@ import static io.github.vadimbabich.workspace.support.ListingRequests.TOP_LEVEL;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
+import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
+import static io.github.vadimbabich.workspace.support.TestCallers.attributesOf;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.vadimbabich.workspace.config.CallerSettings;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
+import io.github.vadimbabich.workspace.query.ListingOrder;
+import io.github.vadimbabich.workspace.support.CallerDatabase;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.StatementLog;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
@@ -34,7 +43,7 @@ class ListingPlanIT {
   private static final int TOP_LEVEL_FOLDERS = 5_000;
   private static final String POLICY_INDEX = "access_policy_node_id_attributes_key";
   private static final int CHILDREN = 20_000;
-  private static final String LISTING_INDEX = "node_listing";
+  private static final String LISTING_INDEX = ListingOrder.NAME_ASCENDING.indexName().orElseThrow();
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String GENERIC_PLAN_FUNCTION = """
       create or replace function generic_plan_of(statement text) returns json language plpgsql as $$
@@ -53,14 +62,15 @@ class ListingPlanIT {
   @Autowired
   FixtureDatabase fixtures;
 
+  @Autowired
+  CallerDatabase callers;
+
   private long bigFolder;
   private String bigFolderChildren;
 
   @BeforeEach
   void seedThousandsOfTopLevelFoldersAndChildren() {
-    fixtures.deleteAllRows().block();
-    fixtures.run("insert into company (alias, name) values ('acme', 'Acme')");
-    fixtures.writeDefaultPolicy(ACME);
+    fixtures.seedAcme();
     fixtures.run("""
         insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
         select 1, %d, 0, 'top-' || lpad(top::text, 5, '0'), 'seed', 'seed'
@@ -139,27 +149,108 @@ class ListingPlanIT {
 
     StepVerifier.create(planOf(sparsePageStatement))
         .assertNext(plan -> {
-          assertThat(nodeTypesOf(plan)).as("plan %s", plan).doesNotContain("Sort", "Seq Scan");
+          assertThat(nodeTypesOf(plan)).as("plan %s", plan).doesNotContain("Sort");
+          assertThat(sequentiallyScannedTablesOf(plan)).as("plan %s", plan).isSubsetOf("app_user");
           assertThat(indexNamesOf(plan)).as("plan %s", plan).contains(LISTING_INDEX, POLICY_INDEX);
         })
         .verifyComplete();
   }
 
-  private String secondPageStatementAfter(String path, NodePage firstPage) {
-    assertThat(firstPage.getNextCursor()).as("the first page of %s has a next cursor", path).isNotBlank();
+  @Test
+  @DisplayName("keyset: a filtered second page still seeks on its order's index, unsorted, the filter applied to the rows")
+  void aFilteredSecondPageStillSeeksOnItsOrdersIndex() {
+    String filteredChildren = bigFolderChildren + "?sizeLte=0";
+    NodePage firstPage = pageAt(client, filteredChildren, alice());
+    String secondPageStatement = secondPageStatementAfter(filteredChildren, firstPage);
+
+    StepVerifier.create(planOf(secondPageStatement))
+        .assertNext(plan -> {
+          assertThat(nodeTypesOf(plan)).as("plan %s", plan).doesNotContain("Sort", "Incremental Sort");
+          assertThat(listingIndexScanOf(plan).path("Index Cond").asString()).as("plan %s", plan).contains("ROW(");
+        })
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("search: as the application role under row security, the name match filters the folder's rows")
+  void asTheApplicationRoleTheNameMatchFiltersTheFoldersRows() {
+    String searchStatement;
 
     try (StatementLog statementLog = StatementLog.open()) {
-      pageAt(client, path + "?cursor=" + firstPage.getNextCursor(), alice());
+      pageAt(client, bigFolderChildren + "?q=child-00042", alice());
+      searchStatement = listingStatementOf(statementLog);
+    }
+
+    StepVerifier.create(planOf(searchStatement))
+        .assertNext(plan -> {
+          JsonNode listedRows = scanAliased(plan, "node");
+          String rowConditions = listedRows.path("Index Cond").asString("") + listedRows.path("Filter").asString("");
+
+          assertThat(rowConditions).as("plan %s", plan).contains("parent_id = $2");
+          assertThat(listedRows.path("Filter").asString("")).as("plan %s", plan).contains("<% name");
+          assertThat(ListingOrder.CLOSEST_MATCH.indexName()).isEmpty();
+        })
+        .verifyComplete();
+  }
+
+  static Stream<Arguments> everyOrderBesidesTheDefault() {
+    return Stream.of(
+        Arguments.of("-name", ListingOrder.NAME_DESCENDING),
+        Arguments.of("size", ListingOrder.SIZE_ASCENDING),
+        Arguments.of("-size", ListingOrder.SIZE_DESCENDING),
+        Arguments.of("size,-name", ListingOrder.SIZE_ASCENDING_NAME_DESCENDING),
+        Arguments.of("-size,-name", ListingOrder.SIZE_DESCENDING_NAME_DESCENDING),
+        Arguments.of("modified", ListingOrder.MODIFIED_ASCENDING),
+        Arguments.of("-modified", ListingOrder.MODIFIED_DESCENDING),
+        Arguments.of("modified,-name", ListingOrder.MODIFIED_ASCENDING_NAME_DESCENDING),
+        Arguments.of("-modified,-name", ListingOrder.MODIFIED_DESCENDING_NAME_DESCENDING),
+        Arguments.of("type", ListingOrder.TYPE_ASCENDING),
+        Arguments.of("-type", ListingOrder.TYPE_DESCENDING),
+        Arguments.of("type,-name", ListingOrder.TYPE_ASCENDING_NAME_DESCENDING),
+        Arguments.of("-type,-name", ListingOrder.TYPE_DESCENDING_NAME_DESCENDING));
+  }
+
+  @ParameterizedTest(name = "sort={0}")
+  @MethodSource("everyOrderBesidesTheDefault")
+  @DisplayName("keyset: each offered order's second page seeks on its own index, unsorted")
+  void eachOfferedOrdersSecondPageSeeksOnItsOwnIndex(String sort, ListingOrder order) {
+    String sortedChildren = bigFolderChildren + "?sort=" + sort;
+    NodePage firstPage = pageAt(client, sortedChildren, alice());
+    String secondPageStatement = secondPageStatementAfter(sortedChildren, firstPage);
+
+    StepVerifier.create(planOf(secondPageStatement))
+        .assertNext(plan -> {
+          JsonNode orderScan = indexScanOf(plan, order.indexName().orElseThrow());
+
+          assertThat(nodeTypesOf(plan)).as("plan %s", plan).doesNotContain("Sort", "Incremental Sort");
+          assertThat(orderScan.path("Index Cond").asString()).as("plan %s", plan).contains("ROW(");
+        })
+        .verifyComplete();
+  }
+
+  private String secondPageStatementAfter(String pathAndQuery, NodePage firstPage) {
+    assertThat(firstPage.getNextCursor()).as("the first page of %s has a next cursor", pathAndQuery).isNotBlank();
+
+    String cursorSeparator = "?";
+    if (pathAndQuery.contains("?")) {
+      cursorSeparator = "&";
+    }
+
+    try (StatementLog statementLog = StatementLog.open()) {
+      pageAt(client, pathAndQuery + cursorSeparator + "cursor=" + firstPage.getNextCursor(), alice());
       return listingStatementOf(statementLog);
     }
   }
 
+  // Planned as the application role with a caller's settings: the tables' owner bypasses row security, and its
+  // plans can use what the application's cannot.
   private Mono<JsonNode> planOf(String statement) {
     String statementLiteral = "'" + statement.replace("'", "''") + "'";
+    CallerSettings aliceOfAcme = new CallerSettings(ALICE, 1, attributesOf(ALICE), 5);
 
-    return fixtures.sql("select generic_plan_of(" + statementLiteral + ")::text")
-        .map(row -> Objects.requireNonNull(row.get(0, String.class)))
-        .one()
+    return callers.readAs(aliceOfAcme, "select generic_plan_of(" + statementLiteral + ")::text",
+            row -> Objects.requireNonNull(row.get(0, String.class)))
+        .single()
         .map(planJson -> JSON.readTree(planJson).get(0).get("Plan"));
   }
 
@@ -167,7 +258,7 @@ class ListingPlanIT {
     List<String> listingStatements = new ArrayList<>();
 
     for (String statement : statementLog.selects()) {
-      if (statement.contains("node_permission") && statement.contains("ORDER BY")) {
+      if (statement.contains("_permission") && statement.contains("ORDER BY")) {
         listingStatements.add(statement);
       }
     }
@@ -177,13 +268,27 @@ class ListingPlanIT {
   }
 
   private static JsonNode listingIndexScanOf(JsonNode plan) {
+    return indexScanOf(plan, LISTING_INDEX);
+  }
+
+  private static JsonNode scanAliased(JsonNode plan, String alias) {
     for (JsonNode planNode : planNodesOf(plan)) {
-      if (planNode.path("Index Name").asString("").equals(LISTING_INDEX)) {
+      if (planNode.path("Alias").asString("").equals(alias)) {
         return planNode;
       }
     }
 
-    throw new AssertionError("no scan of " + LISTING_INDEX + " in " + plan);
+    throw new AssertionError("no scan aliased " + alias + " in " + plan);
+  }
+
+  private static JsonNode indexScanOf(JsonNode plan, String indexName) {
+    for (JsonNode planNode : planNodesOf(plan)) {
+      if (planNode.path("Index Name").asString("").equals(indexName)) {
+        return planNode;
+      }
+    }
+
+    throw new AssertionError("no scan of " + indexName + " in " + plan);
   }
 
   private static List<String> nodeTypesOf(JsonNode plan) {
@@ -194,6 +299,19 @@ class ListingPlanIT {
     }
 
     return nodeTypes;
+  }
+
+  // The few rows of app_user are rightly read by a sequential scan; no other table may be.
+  private static List<String> sequentiallyScannedTablesOf(JsonNode plan) {
+    List<String> scannedTables = new ArrayList<>();
+
+    for (JsonNode planNode : planNodesOf(plan)) {
+      if (planNode.path("Node Type").asString().equals("Seq Scan")) {
+        scannedTables.add(planNode.path("Relation Name").asString());
+      }
+    }
+
+    return scannedTables;
   }
 
   private static List<String> indexNamesOf(JsonNode plan) {

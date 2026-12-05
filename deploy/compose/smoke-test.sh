@@ -24,6 +24,7 @@ readonly COMPOSE=(docker compose -f "${COMPOSE_FILE}" --profile app --profile ob
 readonly PACKAGED_JAR_PATTERN='workspace-app/target/workspace-app-*.jar'
 readonly API_URL='http://localhost:8080'
 readonly PROMETHEUS_URL='http://localhost:9090'
+readonly MANAGEMENT_URL='http://localhost:9091'
 readonly GRAFANA_URL='http://localhost:3000'
 readonly TOP_LEVEL_PATH='/api/v1/top-level-folders'
 readonly ATTEMPTS=60
@@ -546,6 +547,16 @@ check_prometheus_scrapes_the_application() {
   fail "Prometheus's target for the application is ${target_health} after ${ATTEMPTS} attempts"
 }
 
+# The management port is published only to the compose network, so the request is made from inside the container.
+check_management_endpoint_takes_its_own_parameters() {
+  local filtered_scrape="${MANAGEMENT_URL}/actuator/prometheus?includedNames=jvm_memory_used_bytes"
+
+  if ! "${COMPOSE[@]}" exec -T app wget -q -O /dev/null "${filtered_scrape}"; then
+    fail "the management port refused a scrape filtered by includedNames"
+  fi
+  log_info "the management port serves a scrape filtered by includedNames"
+}
+
 check_identities() {
   if ! "${SCRIPT_DIR}/check-identity.sh"; then
     fail "the demonstration identities are not as expected"
@@ -571,6 +582,7 @@ main() {
   check_wider_policy_inside
   check_stored_subject
   check_refusals
+  check_management_endpoint_takes_its_own_parameters
   check_prometheus_scrapes_the_application
   wait_for "Grafana" "${GRAFANA_URL}/api/health"
 

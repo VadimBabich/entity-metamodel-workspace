@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.folders;
 import io.github.vadimbabich.entitymetamodel.runtime.Condition;
 import io.github.vadimbabich.entitymetamodel.runtime.EntityRef;
 import io.github.vadimbabich.entitymetamodel.runtime.PropertyRef;
+import io.github.vadimbabich.entitymetamodel.runtime.SortOrder;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.FluentSelect;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.MetamodelQueryExecutor;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.ProjectedRow;
@@ -14,6 +15,9 @@ import io.github.vadimbabich.workspace.domain.NodePermission__;
 import io.github.vadimbabich.workspace.domain.Node__;
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
+import io.github.vadimbabich.workspace.query.ListingFilterConditions;
+import io.github.vadimbabich.workspace.query.ListingFilters;
+import io.github.vadimbabich.workspace.query.ListingKeyset;
 import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.query.PermissionConditions;
 import java.util.Objects;
@@ -35,11 +39,11 @@ interface NodeQueries {
 
   Mono<Boolean> isListableFolder(long companyId, long folderId);
 
-  Mono<Slice<VisibleNode>> firstPageIn(ListedFolder folder, int limit);
+  Mono<Slice<VisibleNode>> firstPageIn(ListedFolder folder, ListingOrder order, int limit);
 
-  Mono<Slice<VisibleNode>> pageAfter(ListedFolder folder, long anchorId, int limit);
+  Mono<Slice<VisibleNode>> pageAfter(ListedFolder folder, ListingOrder order, long anchorId, int limit);
 
-  Mono<Boolean> isListedIn(ListedFolder folder, long nodeId);
+  Mono<Boolean> isVisibleChildIn(ListedFolder folder, long nodeId);
 }
 
 @Component
@@ -51,12 +55,12 @@ class NodeQueriesImpl implements NodeQueries {
 
   private final MetamodelQueryExecutor executor;
   private final QueryRenderer renderer;
-  private final ListingOrder listingOrder;
+  private final ListingKeyset listingKeyset;
 
-  NodeQueriesImpl(MetamodelQueryExecutor executor, QueryRenderer renderer, ListingOrder listingOrder) {
+  NodeQueriesImpl(MetamodelQueryExecutor executor, QueryRenderer renderer, ListingKeyset listingKeyset) {
     this.executor = executor;
     this.renderer = renderer;
-    this.listingOrder = listingOrder;
+    this.listingKeyset = listingKeyset;
   }
 
   @Override
@@ -75,51 +79,43 @@ class NodeQueriesImpl implements NodeQueries {
 
   @Override
   public Mono<Boolean> isListableFolder(long companyId, long folderId) {
-    Condition liveFolder = Node__.COMPANY_ID.is(companyId)
+    Condition liveFolder = liveIn(companyId)
         .and(Node__.ID.is(folderId))
-        .and(Node__.KIND_RANK.is(Node.FOLDER))
-        .and(Node__.DELETED_AT.isNull());
+        .and(Node__.KIND_RANK.is(Node.FOLDER));
     FluentSelect<Node> listableFolder = withPermissions()
         .where(liveFolder.and(NodePermission__.CAN_LIST.is(true)));
 
-    LOG.atDebug()
-        .addArgument(folderId)
-        .addArgument(() -> renderer.renderExistsProbe(listableFolder).preview())
-        .log("isListableFolder {}: {}");
-
-    return executor.exists(listableFolder);
+    return exists("isListableFolder", folderId, listableFolder);
   }
 
   @Override
-  public Mono<Slice<VisibleNode>> firstPageIn(ListedFolder folder, int limit) {
-    return pageOf("firstPageIn", folder, visibleIn(folder), limit);
+  public Mono<Slice<VisibleNode>> firstPageIn(ListedFolder folder, ListingOrder order, int limit) {
+    return pageOf("firstPageIn", folder, order, visibleIn(folder), limit);
   }
 
   @Override
-  public Mono<Slice<VisibleNode>> pageAfter(ListedFolder folder, long anchorId, int limit) {
+  public Mono<Slice<VisibleNode>> pageAfter(ListedFolder folder, ListingOrder order, long anchorId, int limit) {
     FluentSelect<Node> visibleAfterTheAnchor = visibleIn(folder)
-        .where(listingOrder.after(anchorId));
+        .where(listingKeyset.after(order, anchorId, folder.filters().searchText()));
 
-    return pageOf("pageAfter", folder, visibleAfterTheAnchor, limit);
+    return pageOf("pageAfter", folder, order, visibleAfterTheAnchor, limit);
   }
 
   @Override
-  public Mono<Boolean> isListedIn(ListedFolder folder, long nodeId) {
-    FluentSelect<Node> visibleNode = visibleIn(folder)
+  public Mono<Boolean> isVisibleChildIn(ListedFolder folder, long nodeId) {
+    FluentSelect<Node> visibleChild = visibleChildrenIn(folder)
         .where(Node__.ID.is(nodeId));
 
-    LOG.atDebug()
-        .addArgument(folder.scope())
-        .addArgument(() -> renderer.renderExistsProbe(visibleNode).preview())
-        .log("isListedIn {}: {}");
-
-    return executor.exists(visibleNode);
+    return exists("isVisibleChildIn", folder.scope(), visibleChild);
   }
 
-  private FluentSelect<Node> visibleIn(ListedFolder folder) {
-    Condition liveChildren = Node__.COMPANY_ID.is(folder.companyId())
-        .and(Node__.PARENT_ID.is(folder.folderId()))
-        .and(Node__.DELETED_AT.isNull());
+  private static FluentSelect<Node> visibleIn(ListedFolder folder) {
+    return matchingTheFilters(visibleChildrenIn(folder), folder.filters(), NodePermission__.CAN_READ.is(true));
+  }
+
+  private static FluentSelect<Node> visibleChildrenIn(ListedFolder folder) {
+    Condition liveChildren = liveIn(folder.companyId())
+        .and(Node__.PARENT_ID.is(folder.folderId()));
     FluentSelect<Node> visibleChildren = withPermissions()
         .where(liveChildren.and(NodePermission__.VISIBLE.is(true)));
 
@@ -127,6 +123,17 @@ class NodeQueriesImpl implements NodeQueries {
       case TopLevel _ -> visibleChildren.where(Node__.KIND_RANK.is(Node.FOLDER));
       case ChildrenOf _ -> visibleChildren;
     };
+  }
+
+  private static FluentSelect<Node> matchingTheFilters(
+      FluentSelect<Node> items, ListingFilters filters, Condition readableByTheCaller) {
+    FluentSelect<Node> matchingItems = items;
+
+    for (Condition filterCondition : ListingFilterConditions.matching(filters, readableByTheCaller)) {
+      matchingItems = matchingItems.where(filterCondition);
+    }
+
+    return matchingItems;
   }
 
   private static FluentSelect<Node> withPermissions() {
@@ -143,6 +150,11 @@ class NodeQueriesImpl implements NodeQueries {
         .alsoSelect(MODIFIER);
   }
 
+  private static Condition liveIn(long companyId) {
+    return Node__.COMPANY_ID.is(companyId)
+        .and(Node__.DELETED_AT.isNull());
+  }
+
   private static Condition isTheUserIn(EntityRef<AppUser> user, PropertyRef<Node, String> actor) {
     Condition sameSubject = AppUser__.SUB.of(user).eq(actor);
     Condition sameCompany = AppUser__.COMPANY_ID.of(user).eq(Node__.COMPANY_ID);
@@ -150,9 +162,20 @@ class NodeQueriesImpl implements NodeQueries {
     return sameSubject.and(sameCompany);
   }
 
+  private Mono<Boolean> exists(String queryName, Object subject, FluentSelect<Node> probe) {
+    LOG.atDebug()
+        .addArgument(queryName)
+        .addArgument(subject)
+        .addArgument(() -> renderer.renderExistsProbe(probe).preview())
+        .log("{} {}: {}");
+
+    return executor.exists(probe);
+  }
+
   private Mono<Slice<VisibleNode>> pageOf(
-      String queryName, ListedFolder folder, FluentSelect<Node> visibleNodes, int limit) {
-    FluentSelect<Node> inListingOrder = withActorNames(visibleNodes).orderBy(listingOrder.sortOrders());
+      String queryName, ListedFolder folder, ListingOrder order, FluentSelect<Node> visibleNodes, int limit) {
+    SortOrder[] listingOrder = order.sortOrders(folder.filters().searchText());
+    FluentSelect<Node> inListingOrder = withActorNames(visibleNodes).orderBy(listingOrder);
 
     LOG.atDebug()
         .addArgument(queryName)

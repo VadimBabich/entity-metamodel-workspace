@@ -5,10 +5,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.support.ContractDocument;
 import io.github.vadimbabich.workspace.support.ContractDocument.Operation;
+import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -19,8 +26,10 @@ class ContractTest {
   private static final long LARGEST_EXACT_JSON_INTEGER = 9007199254740991L;
   private static final Pattern LOWER_CAMEL_CASE = Pattern.compile("[a-z][a-zA-Z0-9]*");
   private static final Pattern UPPER_SNAKE_CASE = Pattern.compile("[A-Z][A-Z0-9]*(_[A-Z0-9]+)*");
+  private static final Pattern SORT_KEY = Pattern.compile("-?[a-z][a-zA-Z0-9]*");
   private static final Pattern KEBAB_CASE_SEGMENT = Pattern.compile("[a-z0-9]+(-[a-z0-9]+)*");
   private static final Pattern IDENTIFIER_SEGMENT = Pattern.compile("\\{[a-z][a-zA-Z0-9]*Id}");
+  private static final Path MESSAGES = Path.of("src/main/resources/messages.properties");
   private static final String SHARED_RESPONSE = "#/components/responses/";
   private static final String SHARED_SCHEMA = "#/components/schemas/";
   private static final String SHARED_PARAMETER = "#/components/parameters/";
@@ -30,7 +39,7 @@ class ContractTest {
   private static final Map<?, ?> CONTRACT_DOCUMENT = ContractDocument.document();
 
   @Test
-  void theFirstCutOnlyReadsFoldersAndTheirChildren() {
+  void theFirstCutOnlyReadsFoldersAndWhatIsBelowThem() {
     List<String> operations = new ArrayList<>();
 
     for (Operation operation : ContractDocument.operations()) {
@@ -57,9 +66,9 @@ class ContractTest {
     for (Operation operation : ContractDocument.operations()) {
       String requiredRole = operation.requiredRoles().getFirst();
 
-      assertThat(operation.definition().get("x-spring-security-pre-authorize"))
+      assertThat(entriesOf(operation.definition()))
           .as("%s %s", operation.method(), operation.path())
-          .isEqualTo("hasAuthority('" + requiredRole + "')");
+          .containsEntry("x-spring-security-pre-authorize", "hasAuthority('" + requiredRole + "')");
     }
   }
 
@@ -79,9 +88,9 @@ class ContractTest {
     for (Operation operation : ContractDocument.operations()) {
       Map<?, ?> responses = mapOf(operation.definition().get("responses"));
 
-      assertThat(mapOf(responses.get("403")).get("$ref"))
+      assertThat(entriesOf(mapOf(responses.get("403"))))
           .as("%s %s", operation.method(), operation.path())
-          .isEqualTo(SHARED_RESPONSE + "PermissionDenied");
+          .containsEntry("$ref", SHARED_RESPONSE + "PermissionDenied");
     }
   }
 
@@ -182,7 +191,7 @@ class ContractTest {
 
         Map<?, ?> schema = resolved(mapOf(parameter.get("schema")));
 
-        assertThat(schema.get("type")).as("path parameter %s", parameter.get("name")).isEqualTo("integer");
+        assertThat(entriesOf(schema)).as("path parameter %s", parameter.get("name")).containsEntry("type", "integer");
       }
     }
   }
@@ -201,24 +210,71 @@ class ContractTest {
 
     identifierSchemas.addAll(propertiesNamed(ContractTest::isIdentifierName));
 
-    assertThat(identifierSchemas).isNotEmpty().allSatisfy(schema -> {
-      assertThat(schema.get("type")).isEqualTo("integer");
-      assertThat(schema.get("format")).isEqualTo("int64");
-      assertThat(schema.get("minimum")).isEqualTo(1);
-      assertThat(schema.get("maximum")).isEqualTo(LARGEST_EXACT_JSON_INTEGER);
-    });
+    assertThat(identifierSchemas).isNotEmpty().allSatisfy(schema -> assertThat(entriesOf(schema))
+        .containsEntry("type", "integer")
+        .containsEntry("format", "int64")
+        .containsEntry("minimum", 1)
+        .containsEntry("maximum", LARGEST_EXACT_JSON_INTEGER));
   }
 
   @Test
-  void everyEnumConstantIsUpperSnakeCase() {
+  void everyEnumConstantOfABodyIsUpperSnakeCase() {
+    Set<String> sortKeySchemas = sortKeySchemaNames();
+
     for (Map.Entry<?, ?> schema : schemas().entrySet()) {
       Map<?, ?> definition = mapOf(schema.getValue());
+      boolean bodyEnum = definition.containsKey("enum") && !sortKeySchemas.contains(textOf(schema.getKey()));
 
-      if (definition.containsKey("enum")) {
+      if (bodyEnum) {
         assertThat(listOf(definition.get("enum"))).as("%s", schema.getKey())
             .allSatisfy(constant -> assertThat(String.valueOf(constant)).matches(UPPER_SNAKE_CASE));
       }
     }
+  }
+
+  @Test
+  void everySortKeyIsAPropertyNameWithAnOptionalMinus() {
+    Set<String> sortKeySchemas = sortKeySchemaNames();
+
+    assertThat(sortKeySchemas).isNotEmpty();
+
+    for (String sortKeySchema : sortKeySchemas) {
+      Map<?, ?> definition = mapOf(schemas().get(sortKeySchema));
+
+      assertThat(listOf(definition.get("enum"))).as("%s", sortKeySchema)
+          .allSatisfy(constant -> assertThat(String.valueOf(constant)).matches(SORT_KEY));
+    }
+  }
+
+  @Test
+  void theUnsupportedSortDetailNamesEverySortKey() throws IOException {
+    Properties messages = new Properties();
+
+    try (Reader bundle = Files.newBufferedReader(MESSAGES, StandardCharsets.UTF_8)) {
+      messages.load(bundle);
+    }
+
+    String detail = messages.getProperty("problem.unsupported-sort.detail");
+
+    for (String sortKeySchema : sortKeySchemaNames()) {
+      Map<?, ?> definition = mapOf(schemas().get(sortKeySchema));
+
+      for (Object sortKey : listOf(definition.get("enum"))) {
+        String quotedKey = Pattern.quote(String.valueOf(sortKey));
+        Pattern namedAsAWholeKey = Pattern.compile("(?<![-\\w])" + quotedKey + "(?![-\\w])");
+
+        assertThat(detail).as("%s", sortKey).containsPattern(namedAsAWholeKey);
+      }
+    }
+  }
+
+  @Test
+  void theSearchTextParameterSaysItTravelsInTheRequestUrl() {
+    Map<?, ?> sharedParameters = mapOf(mapOf(CONTRACT_DOCUMENT.get("components")).get("parameters"));
+    Map<?, ?> searchText = mapOf(sharedParameters.get("SearchText"));
+
+    assertThat(entriesOf(searchText)).containsEntry("name", "q");
+    assertThat(textOf(searchText.get("description"))).contains("request URL");
   }
 
   @Test
@@ -242,6 +298,24 @@ class ContractTest {
     }
 
     return parameters;
+  }
+
+  private static Set<String> sortKeySchemaNames() {
+    Set<String> sortKeySchemas = new HashSet<>();
+
+    for (Operation operation : ContractDocument.operations()) {
+      for (Map<?, ?> parameter : parametersOf(operation)) {
+        Map<?, ?> parameterSchema = mapOf(parameter.get("schema"));
+        boolean sortParameter = "sort".equals(parameter.get("name")) && parameterSchema.containsKey("items");
+
+        if (sortParameter) {
+          String itemsReference = textOf(mapOf(parameterSchema.get("items")).get("$ref"));
+          sortKeySchemas.add(itemsReference.substring(SHARED_SCHEMA.length()));
+        }
+      }
+    }
+
+    return sortKeySchemas;
   }
 
   private static Map<?, ?> schemas() {
@@ -306,6 +380,10 @@ class ContractTest {
 
   private static boolean isIdentifierName(String name) {
     return name.equals("id") || name.endsWith("Id");
+  }
+
+  private static Map<Object, Object> entriesOf(Map<?, ?> node) {
+    return new LinkedHashMap<>(node);
   }
 
   private static Map<?, ?> mapOf(Object node) {

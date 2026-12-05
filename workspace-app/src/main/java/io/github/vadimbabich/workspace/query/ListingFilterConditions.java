@@ -1,0 +1,136 @@
+package io.github.vadimbabich.workspace.query;
+
+import io.github.vadimbabich.entitymetamodel.runtime.Condition;
+import io.github.vadimbabich.workspace.domain.Node;
+import io.github.vadimbabich.workspace.domain.Node__;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * A listing's filters as conditions on an item. Two of them carry a rule of their own: a size bound also limits the
+ * listing to files, since a folder has no size, and a metadata pair also requires that the caller may read the item.
+ */
+public final class ListingFilterConditions {
+
+  private ListingFilterConditions() {
+  }
+
+  /**
+   * The conditions an item must meet, always in the same order, so one set of filters is one statement.
+   * {@code readableByTheCaller} is used only with a metadata pair.
+   */
+  public static List<Condition> matching(ListingFilters filters, Condition readableByTheCaller) {
+    List<Condition> conditions = new ArrayList<>();
+
+    conditions.addAll(sizeConditions(filters));
+    conditions.addAll(timeConditions(filters));
+    conditions.addAll(kindAndTypeConditions(filters));
+    conditions.addAll(nameConditions(filters));
+    conditions.addAll(metadataConditions(filters, readableByTheCaller));
+
+    return List.copyOf(conditions);
+  }
+
+  private static List<Condition> sizeConditions(ListingFilters filters) {
+    List<Condition> conditions = new ArrayList<>();
+
+    if (filters.limitsSize()) {
+      conditions.add(Node__.KIND_RANK.is(Node.FILE));
+    }
+
+    Long sizeAtLeast = filters.sizeAtLeast();
+    if (sizeAtLeast != null) {
+      conditions.add(Node__.SIZE_BYTES.gte(sizeAtLeast));
+    }
+
+    Long sizeAtMost = filters.sizeAtMost();
+    if (sizeAtMost != null) {
+      conditions.add(Node__.SIZE_BYTES.lte(sizeAtMost));
+    }
+
+    return conditions;
+  }
+
+  private static List<Condition> timeConditions(ListingFilters filters) {
+    List<Condition> conditions = new ArrayList<>();
+
+    Instant createdFrom = filters.createdFrom();
+    if (createdFrom != null) {
+      conditions.add(Node__.CREATED_AT.gte(createdFrom));
+    }
+
+    Instant createdBefore = filters.createdBefore();
+    if (createdBefore != null) {
+      conditions.add(Node__.CREATED_AT.lt(createdBefore));
+    }
+
+    Instant modifiedFrom = filters.modifiedFrom();
+    if (modifiedFrom != null) {
+      conditions.add(Node__.MODIFIED_AT.gte(modifiedFrom));
+    }
+
+    Instant modifiedBefore = filters.modifiedBefore();
+    if (modifiedBefore != null) {
+      conditions.add(Node__.MODIFIED_AT.lt(modifiedBefore));
+    }
+
+    return conditions;
+  }
+
+  private static List<Condition> kindAndTypeConditions(ListingFilters filters) {
+    List<Condition> conditions = new ArrayList<>();
+
+    if (!filters.mediaKindCodes().isEmpty()) {
+      conditions.add(Node__.MEDIA_KIND.in(filters.mediaKindCodes()));
+    }
+
+    if (!filters.contentTypes().isEmpty()) {
+      conditions.add(Node__.CONTENT_TYPE.in(filters.contentTypes()));
+    }
+
+    String contentTypePrefix = filters.contentTypePrefix();
+    if (contentTypePrefix != null) {
+      conditions.add(Node__.CONTENT_TYPE.like(likePrefixOf(contentTypePrefix)));
+    }
+
+    return conditions;
+  }
+
+  private static List<Condition> nameConditions(ListingFilters filters) {
+    String searchText = filters.searchText();
+
+    if (searchText == null) {
+      return List.of();
+    }
+
+    Condition nameResemblesTheSearchText = NameSearch.nameResembles(searchText);
+
+    return List.of(nameResemblesTheSearchText);
+  }
+
+  private static List<Condition> metadataConditions(ListingFilters filters, Condition readableByTheCaller) {
+    if (filters.metadataPairs().isEmpty()) {
+      return List.of();
+    }
+
+    List<Condition> conditions = new ArrayList<>();
+    conditions.add(readableByTheCaller);
+
+    for (MetadataPair pair : filters.metadataPairs()) {
+      conditions.add(MetadataSearch.holdsPair(pair));
+    }
+
+    return conditions;
+  }
+
+  // The backslash is escaped first: escaped after them, the backslashes just put before % and _ would be doubled.
+  private static String likePrefixOf(String literalPrefix) {
+    String escapedPrefix = literalPrefix
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_");
+
+    return escapedPrefix + "%";
+  }
+}

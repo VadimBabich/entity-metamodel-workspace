@@ -40,10 +40,11 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-data-r2dbc</artifactId>
     </dependency>
+    <!-- Compile scope for one type: the driver hands a jsonb column over as its own Json, which the metadata
+         converter in the config package reads. -->
     <dependency>
       <groupId>org.postgresql</groupId>
       <artifactId>r2dbc-postgresql</artifactId>
-      <scope>runtime</scope>
     </dependency>
 
     <!-- Flyway runs over JDBC beside the R2DBC pool; it is the only JDBC user. -->
@@ -178,8 +179,7 @@
   </build>
 
   <profiles>
-    <!-- Mutation testing, outside verify: ./mvnw -Ppit verify, run weekly by the mutation workflow. No mutation
-         threshold until that workflow has reports to set one from. -->
+    <!-- No mutation threshold until the weekly mutation workflow has reports to set one from. -->
     <profile>
       <id>pit</id>
       <build>
