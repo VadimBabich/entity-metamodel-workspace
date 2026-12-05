@@ -18,7 +18,7 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 `smoke-test.sh` starts everything, seeds the demonstration data and checks the stack end to end:
 each demonstration user lists exactly the folders the policies show them, with the capabilities their
 role allows; a user without a role is answered 403; another company's folders and a hidden one answer
-404; a folder is paged with its cursor; its subtree is read; the management
+404; a folder is paged with its cursor; its subtree and its folder tree are read; the management
 port serves a scrape filtered by `includedNames`; and Prometheus scrapes the application.
 `perf-smoke.sh` then runs k6 against that stack, with the load and the failure threshold set in
 `perf/smoke.js`. It prints the 95th-percentile response time but

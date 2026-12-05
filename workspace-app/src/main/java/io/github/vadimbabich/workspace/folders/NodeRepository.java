@@ -11,6 +11,8 @@ import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.QueryRenderer;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.AppUser__;
 import io.github.vadimbabich.workspace.domain.CallerCapabilities;
+import io.github.vadimbabich.workspace.domain.FolderBranch;
+import io.github.vadimbabich.workspace.domain.FolderBranch__;
 import io.github.vadimbabich.workspace.domain.Node;
 import io.github.vadimbabich.workspace.domain.NodePermission__;
 import io.github.vadimbabich.workspace.domain.Node__;
@@ -23,6 +25,8 @@ import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.ListingKeyset;
 import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.query.PermissionConditions;
+import io.github.vadimbabich.workspace.query.TreeMembership;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -49,6 +53,8 @@ interface NodeQueries {
   Mono<Boolean> isVisibleChildIn(ListedFolder folder, long nodeId);
 
   Mono<Boolean> isVisibleItem(long companyId, long nodeId);
+
+  Mono<List<BranchFolder>> listableFoldersBelow(long companyId, long folderId, int depth, int foldersSought);
 }
 
 @Component
@@ -122,6 +128,25 @@ class NodeQueriesImpl implements NodeQueries {
         .where(liveItem.and(NodePermission__.VISIBLE.is(true)));
 
     return exists("isVisibleItem", nodeId, visibleItem);
+  }
+
+  @Override
+  public Mono<List<BranchFolder>> listableFoldersBelow(long companyId, long folderId, int depth, int foldersSought) {
+    Condition inTheTree = Node__.COMPANY_ID.is(companyId)
+        .and(TreeMembership.isAListableFolderBelow(folderId, depth, foldersSought));
+    FluentSelect<Node> foldersByName = FluentSelect.from(Node__.ENTITY)
+        .join(FolderBranch__.ENTITY).on(FolderBranch__.NODE_ID.eq(Node__.ID))
+        .alsoSelect(FolderBranch__.ENTITY)
+        .where(inTheTree)
+        .orderBy(Node__.NAME.asc(), Node__.ID.asc());
+
+    LOG.atDebug()
+        .addArgument(folderId)
+        .addArgument(depth)
+        .addArgument(() -> renderer.render(foldersByName).preview())
+        .log("listableFoldersBelow {}, {} levels: {}");
+
+    return executor.list(foldersByName, NodeQueriesImpl::branchFolderOf);
   }
 
   private static FluentSelect<Node> visibleIn(ListedFolder folder) {
@@ -232,5 +257,12 @@ class NodeQueriesImpl implements NodeQueries {
       case TopLevel _, ChildrenOf _ -> row.read(NodePermission__.ENTITY);
       case SubtreeOf _ -> row.read(SubtreePermission__.ENTITY);
     };
+  }
+
+  private static BranchFolder branchFolderOf(ProjectedRow row) {
+    FolderInTree folder = row.readProjection(Node__.ENTITY, FolderInTree.class);
+    FolderBranch branch = row.read(FolderBranch__.ENTITY);
+
+    return new BranchFolder(folder.id(), folder.parentId(), folder.name(), branch.hasSubfolders());
   }
 }

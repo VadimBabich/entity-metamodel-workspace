@@ -56,6 +56,13 @@ import json, sys
 print(",".join(item["kind"] + ":" + item["name"] for item in json.load(sys.stdin)["items"]))
 '
 
+readonly TREE_FOLDERS='
+import json, sys
+tree = json.load(sys.stdin)
+folders = ",".join(folder["name"] + "@" + str(folder["depth"]) for folder in tree["folders"])
+print(folders + " truncated=" + str(tree["truncated"]).lower())
+'
+
 readonly ITEM_IDS='
 import json, sys
 for item in json.load(sys.stdin)["items"]:
@@ -273,11 +280,12 @@ check_unauthenticated_calls() {
   log_info "a call without a token is refused (401)"
 }
 
-check_subtree() {
+check_subtree_and_tree() {
   local handbook_id
   local frank_token
   local page
   local items
+  local tree
 
   handbook_id="$(acme_folder_id handbook)"
   frank_token="$(token_for frank)"
@@ -288,6 +296,13 @@ check_subtree() {
     fail "frank's handbook subtree lists [${items}], expected its subfolder first, then its two files by name"
   fi
   log_info "frank lists everything below the handbook"
+
+  page="$(page_at frank "${frank_token}" "/api/v1/folders/${handbook_id}/tree")"
+  tree="$(read_page "frank's handbook tree" "${TREE_FOLDERS}" "${page}")"
+  if [ "${tree}" != "drafts@1 truncated=false" ]; then
+    fail "frank's handbook tree is [${tree}], expected its one subfolder at level 1, not truncated"
+  fi
+  log_info "frank reads the handbook's folder tree"
 }
 
 # Reads the top level twice and prints its folder ids, one per line.
@@ -596,7 +611,7 @@ main() {
   check_refused_without_role
   check_hidden_folder
   check_children
-  check_subtree
+  check_subtree_and_tree
   check_wider_policy_inside
   check_stored_subject
   check_refusals

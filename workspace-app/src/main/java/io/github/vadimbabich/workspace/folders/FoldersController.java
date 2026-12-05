@@ -3,11 +3,13 @@ package io.github.vadimbabich.workspace.folders;
 import io.github.vadimbabich.workspace.contract.api.FoldersApi;
 import io.github.vadimbabich.workspace.contract.model.Actor;
 import io.github.vadimbabich.workspace.contract.model.Capabilities;
+import io.github.vadimbabich.workspace.contract.model.FolderTree;
 import io.github.vadimbabich.workspace.contract.model.ListingSortKey;
 import io.github.vadimbabich.workspace.contract.model.MediaKind;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
+import io.github.vadimbabich.workspace.contract.model.TreeFolder;
 import io.github.vadimbabich.workspace.domain.CallerCapabilities;
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
@@ -34,10 +36,12 @@ import reactor.core.publisher.Mono;
 class FoldersController implements FoldersApi {
 
   private final FolderListingService listing;
+  private final FolderTreeService trees;
   private final SubtreeReadLimits subtreeReads;
 
-  FoldersController(FolderListingService listing, SubtreeReadLimits subtreeReads) {
+  FoldersController(FolderListingService listing, FolderTreeService trees, SubtreeReadLimits subtreeReads) {
     this.listing = listing;
+    this.trees = trees;
     this.subtreeReads = subtreeReads;
   }
 
@@ -106,6 +110,13 @@ class FoldersController implements FoldersApi {
     return Caller.current()
         .flatMap(caller -> admittedDescendants(caller, folderId, order, filters, limit, cursor))
         .map(FoldersController::pageOf);
+  }
+
+  @Override
+  public Mono<FolderTree> getFolderTree(Long folderId, Integer depth, ServerWebExchange exchange) {
+    return Caller.current()
+        .flatMap(caller -> trees.treeBelow(caller, folderId, depth))
+        .map(FoldersController::treeOf);
   }
 
   private Mono<VisibleNodePage> admittedDescendants(
@@ -195,4 +206,16 @@ class FoldersController implements FoldersApi {
     return visibleNode.node().userMetadata().pairs();
   }
 
+  private static FolderTree treeOf(BoundedTree boundedTree) {
+    List<TreeFolder> folders = new ArrayList<>();
+
+    for (BoundedTree.Entry entry : boundedTree.entries()) {
+      BranchFolder folder = entry.folder();
+
+      folders.add(new TreeFolder(
+          folder.id(), folder.parentId(), folder.name(), entry.depth(), folder.hasSubfolders()));
+    }
+
+    return new FolderTree(folders, boundedTree.truncated());
+  }
 }

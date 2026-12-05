@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.18.0
+  version: 0.19.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application. Server interfaces are generated from this document;
@@ -189,6 +189,61 @@ paths:
           $ref: '#/components/responses/TooManySubtreeReads'
         '503':
           $ref: '#/components/responses/SubtreeReadUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/folders/{folderId}/tree:
+    get:
+      tags: [folders]
+      operationId: getFolderTree
+      security:
+        - bearerAuth: [list]
+      x-spring-security-pre-authorize: "hasAuthority('list')"
+      summary: Read the folders below a folder as a bounded tree.
+      description: >
+        Returns the live folders below a folder that the caller can reach by browsing, down to the given depth:
+        folders only, nearest level first, each level by name. A folder below one the caller may not list is not
+        returned, nor is anything below a trashed folder. The tree is bounded twice: by depth, and by a number
+        of folders the service sets. It holds whole levels only; when the next level within the depth would
+        exceed that number, the level is left out and truncated is true. A folder with more subfolders than that
+        number therefore has an empty, truncated tree; page through its children instead. Each folder says whether it has
+        subfolders the caller may list, whether or not the tree holds them; read a deeper part as the tree of
+        one of its folders. The folder must be one the caller may list.
+        Requires the `list` role.
+      parameters:
+        - name: folderId
+          in: path
+          required: true
+          description: The folder whose tree is read.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - name: depth
+          in: query
+          required: false
+          description: How many levels below the folder the tree holds at most; 1 is its subfolders only.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 10
+            default: 2
+      responses:
+        '200':
+          description: The folders below the folder.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FolderTree'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
 
@@ -518,6 +573,40 @@ components:
         capabilities:
           $ref: '#/components/schemas/Capabilities'
 
+    FolderTree:
+      type: object
+      required: [folders, truncated]
+      properties:
+        folders:
+          type: array
+          description: The folders of the tree, nearest level first, each level by name.
+          items:
+            $ref: '#/components/schemas/TreeFolder'
+        truncated:
+          type: boolean
+          description: >
+            True when a level within the requested depth was left out because the tree would have held more
+            folders than the service allows.
+    TreeFolder:
+      type: object
+      required: [id, parentId, name, depth, hasSubfolders]
+      properties:
+        id:
+          $ref: '#/components/schemas/Identifier'
+        parentId:
+          $ref: '#/components/schemas/Identifier'
+          description: The folder this one is in; for the first level, the folder whose tree was read.
+        name:
+          type: string
+        depth:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The level below the folder whose tree was read; its subfolders are at 1.
+        hasSubfolders:
+          type: boolean
+          description: >
+            Whether the folder has live subfolders the caller may list, whether or not this tree holds them.
     NodePage:
       type: object
       required: [items]

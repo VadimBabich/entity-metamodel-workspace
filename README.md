@@ -10,10 +10,10 @@ PostgreSQL 18, an OpenAPI contract, Keycloak for identity.
 
 It is a demonstration, not a product, and it is not published to any package registry.
 
-**Status:** walking skeleton. Three endpoints read the top-level folders, a folder's children and
-everything below a folder through typed queries, showing a user only their company's items that
-their role and the access policies allow; the listings page with a signed keyset cursor. The build,
-the tests, the local stack and CI are in place. The features follow;
+**Status:** walking skeleton. Four endpoints read the top-level folders, a folder's children,
+everything below a folder and its folder tree through typed queries, showing a user only their
+company's items that their role and the access policies allow; the listings page with a signed
+keyset cursor. The build, the tests, the local stack and CI are in place. The features follow;
 [what it does not do yet](#what-it-does-not-do-yet) lists the gaps.
 
 ## Run it
@@ -115,7 +115,9 @@ What the walking skeleton shows of the library, each named by a test:
 | A join that also selects the joined entity | each item with its permission row, `NodeQueriesImpl` |
 | One table joined twice by left outer join, read as an optional interface projection the library checks against the entity | an item's creator and last modifier named from `app_user`, absent for a user never seen, `NodeQueriesImpl.withActorNames`, `FolderListingIT` |
 | A schema-qualified view as an entity | `acl.node_permission`, mapped by `NodePermission` |
+| A record as a DTO projection of the selected entity | a tree's folder read as `FolderInTree`, `FolderTreeIT` |
 | A view over a recursive walk, read for one root through an ordinary join | the paged subtree: `acl.subtree_permission`, mapped by `SubtreePermission`, `SubtreeListingIT` |
+| The raw door calling a database function with bound arguments, as an `in` condition | the bounded tree's membership, `TreeMembership`, `FolderTreeIT` |
 | `RenderedStatement.preview()` | every fragment's `DEBUG` line |
 
 Each fragment logs its typed queries as the library renders them, with bound values withheld. The
