@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -36,5 +37,41 @@ class CallerAuthenticationTest {
 
     assertThat(authentication.getCredentials()).isEqualTo(token);
     assertThat(authentication.getAuthorities()).extracting(Object::toString).containsExactly("SCOPE_workspace-api");
+  }
+
+  @Test
+  void twoAuthenticationsOfOneCallerAndTokenAreEqual() {
+    CallerAuthentication authentication = new CallerAuthentication(caller, tokenAuthentication);
+    CallerAuthentication sameAgain = new CallerAuthentication(caller, tokenAuthentication);
+
+    assertThat(authentication).isEqualTo(sameAgain).hasSameHashCodeAs(sameAgain);
+  }
+
+  @Test
+  void authenticationsOfDifferentCallersDiffer() {
+    CallerAuthentication authentication = new CallerAuthentication(caller, tokenAuthentication);
+    CallerAuthentication ofAnotherCaller = new CallerAuthentication(new Caller(1L, 8L, "sub-bob"), tokenAuthentication);
+
+    assertThat(authentication).isNotEqualTo(ofAnotherCaller);
+  }
+
+  @Test
+  void anotherKindOfAuthenticationWithTheSamePrincipalAndCredentialsIsNotEqual() {
+    CallerAuthentication authentication = new CallerAuthentication(caller, tokenAuthentication);
+    AbstractAuthenticationToken anotherKind = new AbstractAuthenticationToken(tokenAuthentication.getAuthorities()) {
+
+      @Override
+      public Object getPrincipal() {
+        return caller;
+      }
+
+      @Override
+      public Object getCredentials() {
+        return token;
+      }
+    };
+    anotherKind.setAuthenticated(true);
+
+    assertThat(authentication).isNotEqualTo(anotherKind);
   }
 }

@@ -17,7 +17,7 @@ class CallerSettingsTransactionManager extends R2dbcTransactionManager {
              set_config('workspace.role_level', $4, true)
       """;
 
-  private final CallerSettingsSource callers;
+  private final transient CallerSettingsSource callers;
 
   CallerSettingsTransactionManager(ConnectionFactory connectionFactory, CallerSettingsSource callers) {
     super(connectionFactory);
