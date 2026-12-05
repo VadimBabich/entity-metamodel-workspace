@@ -2,12 +2,17 @@ package io.github.vadimbabich.workspace.folders;
 
 import static io.github.vadimbabich.workspace.support.ListingRequests.TOP_LEVEL;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.expectRefusal;
+import static io.github.vadimbabich.workspace.support.ListingRequests.namesOf;
+import static io.github.vadimbabich.workspace.support.ListingRequests.namesWalking;
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
+import static io.github.vadimbabich.workspace.support.ProblemTypes.CURSOR_OF_ANOTHER_QUERY;
+import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_CURSOR;
+import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_REQUEST;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
@@ -20,8 +25,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.JwtMutator;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
@@ -30,10 +33,8 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 class FolderPagingIT {
 
   private static final String FRANK = "sub-frank";
-  private static final String INVALID_CURSOR = ProblemTypes.BASE + "invalid-cursor";
-  private static final String CURSOR_OF_ANOTHER_QUERY = ProblemTypes.BASE + "cursor-of-another-query";
-  private static final String INVALID_REQUEST = ProblemTypes.BASE + "invalid-request";
   private static final int WALKING_PAGE_SIZE = 2;
+  private static final int PAGE_SIZE_ACROSS_A_WRITE = 3;
   private static final List<String> PROJECTS_IN_ORDER =
       List.of("alpha", "beta", "gamma", "a.txt", "b.txt", "c.txt", "d.txt");
   private static final List<String> TOP_LEVEL_IN_ORDER = List.of("Archive", "Budget", "Clients", "Designs", "Projects");
@@ -82,13 +83,17 @@ class FolderPagingIT {
   @Test
   @DisplayName("keyset: walking a folder page by page returns every child once, in the listing order")
   void walkingAFolderPageByPageReturnsEveryChildOnceInOrder() {
-    assertThat(namesWalking(projectsChildren, alice())).containsExactlyElementsOf(PROJECTS_IN_ORDER);
+    List<String> walkedNames = namesWalking(client, projectsChildren + "?limit=" + WALKING_PAGE_SIZE, alice());
+
+    assertThat(walkedNames).containsExactlyElementsOf(PROJECTS_IN_ORDER);
   }
 
   @Test
   @DisplayName("keyset: walking the top level page by page returns every folder once, by name")
   void walkingTheTopLevelPageByPageReturnsEveryFolderOnceInOrder() {
-    assertThat(namesWalking(TOP_LEVEL, alice())).containsExactlyElementsOf(TOP_LEVEL_IN_ORDER);
+    List<String> walkedNames = namesWalking(client, TOP_LEVEL + "?limit=" + WALKING_PAGE_SIZE, alice());
+
+    assertThat(walkedNames).containsExactlyElementsOf(TOP_LEVEL_IN_ORDER);
   }
 
   @Test
@@ -116,7 +121,7 @@ class FolderPagingIT {
   @Test
   @DisplayName("keyset: a child added between pages is never listed twice")
   void aChildAddedBetweenPagesIsNeverListedTwice() {
-    NodePage firstPage = pageAt(client, projectsChildren + "?limit=3", alice());
+    NodePage firstPage = pageAt(client, projectsChildren + "?limit=" + PAGE_SIZE_ACROSS_A_WRITE, alice());
     fixtures.run("""
         insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
           (1, %1$d, 0, 'aardvark', 'seed', 'seed'),
@@ -124,7 +129,7 @@ class FolderPagingIT {
         """.formatted(projects));
 
     List<String> names = new ArrayList<>(namesOf(firstPage));
-    names.addAll(namesWalkingFrom(projectsChildren, 3, firstPage.getNextCursor(), alice()));
+    names.addAll(namesWalkingFrom(projectsChildren, firstPage.getNextCursor(), alice()));
 
     assertThat(names).doesNotHaveDuplicates().contains("e.txt").doesNotContain("aardvark");
   }
@@ -134,7 +139,7 @@ class FolderPagingIT {
   void aCursorReusedByAnotherCallerBelongsToAnotherQuery() {
     String alicesCursor = pageAt(client, projectsChildren + "?limit=2", alice()).getNextCursor();
 
-    expectRefusal(projectsChildren + "?limit=2&cursor=" + alicesCursor, frank(), CURSOR_OF_ANOTHER_QUERY);
+    expectRefusal(client, projectsChildren + "?limit=2&cursor=" + alicesCursor, frank(), CURSOR_OF_ANOTHER_QUERY);
   }
 
   @Test
@@ -143,9 +148,9 @@ class FolderPagingIT {
     String projectsCursor = pageAt(client, projectsChildren + "?limit=2", alice()).getNextCursor();
     String topLevelCursor = pageAt(client, TOP_LEVEL + "?limit=2", alice()).getNextCursor();
 
-    expectRefusal(designsChildren + "?cursor=" + projectsCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
-    expectRefusal(TOP_LEVEL + "?cursor=" + projectsCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
-    expectRefusal(projectsChildren + "?cursor=" + topLevelCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
+    expectRefusal(client, designsChildren + "?cursor=" + projectsCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
+    expectRefusal(client, TOP_LEVEL + "?cursor=" + projectsCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
+    expectRefusal(client, projectsChildren + "?cursor=" + topLevelCursor, alice(), CURSOR_OF_ANOTHER_QUERY);
   }
 
   @Test
@@ -154,7 +159,7 @@ class FolderPagingIT {
     NodePage firstPage = pageAt(client, projectsChildren + "?limit=2", alice());
     fixtures.run("update node set deleted_at = now() where name = 'beta'");
 
-    expectRefusal(projectsChildren + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
+    expectRefusal(client, projectsChildren + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
   }
 
   @Test
@@ -163,7 +168,7 @@ class FolderPagingIT {
     NodePage firstPage = pageAt(client, projectsChildren + "?limit=2", alice());
     fixtures.run("update node set parent_id = %d where name = 'beta'".formatted(designs));
 
-    expectRefusal(projectsChildren + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
+    expectRefusal(client, projectsChildren + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
   }
 
   @Test
@@ -183,7 +188,7 @@ class FolderPagingIT {
     NodePage firstPage = pageAt(client, TOP_LEVEL + "?limit=2", alice());
     hideFromEveryone(fixtures.idOf(ACME, "Budget"));
 
-    expectRefusal(TOP_LEVEL + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
+    expectRefusal(client, TOP_LEVEL + "?limit=2&cursor=" + firstPage.getNextCursor(), alice(), INVALID_CURSOR);
   }
 
   @Test
@@ -194,9 +199,9 @@ class FolderPagingIT {
 
     String tampered = cursor.substring(0, 10) + flipped(cursor.charAt(10)) + cursor.substring(11);
 
-    expectRefusal(projectsChildren + "?cursor=" + tampered, alice(), INVALID_CURSOR);
-    expectRefusal(projectsChildren + "?cursor=", alice(), INVALID_CURSOR);
-    expectRefusal(projectsChildren + "?cursor=" + cursor + "A", alice(), INVALID_REQUEST);
+    expectRefusal(client, projectsChildren + "?cursor=" + tampered, alice(), INVALID_CURSOR);
+    expectRefusal(client, projectsChildren + "?cursor=", alice(), INVALID_CURSOR);
+    expectRefusal(client, projectsChildren + "?cursor=" + cursor + "A", alice(), INVALID_REQUEST);
   }
 
   private void hideFromEveryone(long nodeId) {
@@ -205,39 +210,14 @@ class FolderPagingIT {
         """.formatted(nodeId));
   }
 
-  private List<String> namesWalking(String path, JwtMutator caller) {
-    NodePage firstPage = pageAt(client, path + "?limit=" + WALKING_PAGE_SIZE, caller);
-    List<String> names = new ArrayList<>(namesOf(firstPage));
-
-    names.addAll(namesWalkingFrom(path, WALKING_PAGE_SIZE, firstPage.getNextCursor(), caller));
-    return names;
-  }
-
-  private List<String> namesWalkingFrom(String path, int limit, @Nullable String firstCursor, JwtMutator caller) {
+  private List<String> namesWalkingFrom(String path, @Nullable String firstCursor, JwtMutator caller) {
     List<String> names = new ArrayList<>();
     String cursor = firstCursor;
 
     while (cursor != null) {
-      NodePage page = pageAt(client, path + "?limit=" + limit + "&cursor=" + cursor, caller);
+      NodePage page = pageAt(client, path + "?limit=" + PAGE_SIZE_ACROSS_A_WRITE + "&cursor=" + cursor, caller);
       names.addAll(namesOf(page));
       cursor = page.getNextCursor();
-    }
-
-    return names;
-  }
-
-  private void expectRefusal(String pathAndQuery, JwtMutator caller, String problemType) {
-    client.mutateWith(caller).get().uri(pathAndQuery).exchange()
-        .expectStatus().isEqualTo(HttpStatus.BAD_REQUEST)
-        .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
-        .expectBody().jsonPath("$.type").isEqualTo(problemType);
-  }
-
-  private static List<String> namesOf(NodePage page) {
-    List<String> names = new ArrayList<>();
-
-    for (Node item : page.getItems()) {
-      names.add(item.getName());
     }
 
     return names;

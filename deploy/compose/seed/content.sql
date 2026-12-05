@@ -7,10 +7,11 @@ begin
   values (company, parent, 0, folder_name, owner_sub, owner_sub)
   returning node_id into folder_id;
 
-  insert into node (company_id, parent_id, kind_rank, name, size_bytes, created_by, owner) values
-    (company, folder_id, 0, 'drafts', 0, owner_sub, owner_sub),
-    (company, folder_id, 1, 'brief.txt', 2048, owner_sub, owner_sub),
-    (company, folder_id, 1, 'budget.txt', 4096, owner_sub, owner_sub);
+  insert into node (company_id, parent_id, kind_rank, name, size_bytes, media_kind, content_type, created_by, owner)
+  values
+    (company, folder_id, 0, 'drafts', 0, 0, null, owner_sub, owner_sub),
+    (company, folder_id, 1, 'brief.txt', 2048, 5, 'text/plain', owner_sub, owner_sub),
+    (company, folder_id, 1, 'budget.txt', 4096, 5, 'text/plain', owner_sub, owner_sub);
 
   return folder_id;
 end

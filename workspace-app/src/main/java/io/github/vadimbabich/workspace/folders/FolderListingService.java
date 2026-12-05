@@ -3,6 +3,8 @@ package io.github.vadimbabich.workspace.folders;
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.identity.Caller;
+import io.github.vadimbabich.workspace.query.ListingFilters;
+import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.util.Objects;
@@ -18,15 +20,18 @@ class FolderListingService {
 
   private final NodeRepository nodes;
   private final ListingCursors cursors;
+  private final ListingOrderMeter orderMeter;
 
-  FolderListingService(NodeRepository nodes, ListingCursors cursors) {
+  FolderListingService(NodeRepository nodes, ListingCursors cursors, ListingOrderMeter orderMeter) {
     this.nodes = nodes;
     this.cursors = cursors;
+    this.orderMeter = orderMeter;
   }
 
   @Transactional(readOnly = true)
-  Mono<VisibleNodePage> topLevelFolders(Caller caller, int limit, @Nullable String cursor) {
-    ListingQuery topLevel = ListingQuery.of(caller, new TopLevel());
+  Mono<VisibleNodePage> topLevelFolders(
+      Caller caller, ListingOrder order, ListingFilters filters, int limit, @Nullable String cursor) {
+    ListingQuery topLevel = ListingQuery.of(caller, new TopLevel(), order, filters);
 
     return nodes.rootOf(caller.companyId())
         .switchIfEmpty(Mono.error(() -> new IllegalStateException("the caller's company has no root folder")))
@@ -34,45 +39,57 @@ class FolderListingService {
   }
 
   @Transactional(readOnly = true)
-  Mono<VisibleNodePage> children(Caller caller, long folderId, int limit, @Nullable String cursor) {
-    ListingQuery children = ListingQuery.of(caller, new ChildrenOf(folderId));
+  Mono<VisibleNodePage> children(
+      Caller caller, long folderId, ListingOrder order, ListingFilters filters, int limit, @Nullable String cursor) {
+    ListingQuery children = ListingQuery.of(caller, new ChildrenOf(folderId), order, filters);
 
-    return nodes.isListableFolder(caller.companyId(), folderId)
-        .filter(Boolean::booleanValue)
-        .switchIfEmpty(Mono.error(() -> new ProblemConditionException(ProblemCondition.ITEM_NOT_FOUND)))
-        .flatMap(_ -> visiblePage(children, folderId, cursor, limit));
+    return pageInListableFolder(children, folderId, cursor, limit);
+  }
+
+  private Mono<VisibleNodePage> pageInListableFolder(
+      ListingQuery query, long folderId, @Nullable String cursor, int limit) {
+    Mono<Void> folderIsListable = confirmedOr(
+        nodes.isListableFolder(query.companyId(), folderId), ProblemCondition.ITEM_NOT_FOUND);
+
+    return folderIsListable.then(Mono.defer(() -> visiblePage(query, folderId, cursor, limit)));
   }
 
   private Mono<VisibleNodePage> visiblePage(ListingQuery query, long folderId, @Nullable String cursor, int limit) {
-    ListedFolder folder = new ListedFolder(query.companyId(), folderId, query.scope());
-    Optional<Long> parentIdShown = parentIdShownFor(query.scope());
+    ListedFolder folder = new ListedFolder(query.companyId(), folderId, query.scope(), query.filters());
 
     return pageOfNodes(query, folder, cursor, limit)
-        .map(page -> new VisibleNodePage(page.getContent(), nextCursorOf(query, page), parentIdShown));
-  }
-
-  private static Optional<Long> parentIdShownFor(ListingScope scope) {
-    return switch (scope) {
-      case TopLevel _ -> Optional.empty();
-      case ChildrenOf(long folderId) -> Optional.of(folderId);
-    };
+        .doOnNext(_ -> orderMeter.countListingIn(query.order()))
+        .map(page -> visibleNodePageOf(query, page));
   }
 
   private Mono<Slice<VisibleNode>> pageOfNodes(
       ListingQuery query, ListedFolder folder, @Nullable String cursor, int limit) {
     if (cursor == null) {
-      return nodes.firstPageIn(folder, limit);
+      return nodes.firstPageIn(folder, query.order(), limit);
     }
 
     return Mono.fromCallable(() -> cursors.anchorOf(query, cursor))
-        .flatMap(anchorId -> pageAfterListedAnchor(folder, anchorId, limit));
+        .flatMap(anchorId -> pageAfterVisibleAnchor(folder, query.order(), anchorId, limit));
   }
 
-  private Mono<Slice<VisibleNode>> pageAfterListedAnchor(ListedFolder folder, long anchorId, int limit) {
-    return nodes.isListedIn(folder, anchorId)
+  private Mono<Slice<VisibleNode>> pageAfterVisibleAnchor(
+      ListedFolder folder, ListingOrder order, long anchorId, int limit) {
+    Mono<Void> anchorIsVisible = confirmedOr(nodes.isVisibleChildIn(folder, anchorId), ProblemCondition.INVALID_CURSOR);
+
+    return anchorIsVisible.then(Mono.defer(() -> nodes.pageAfter(folder, order, anchorId, limit)));
+  }
+
+  private static Mono<Void> confirmedOr(Mono<Boolean> check, ProblemCondition refusal) {
+    return check
         .filter(Boolean::booleanValue)
-        .switchIfEmpty(Mono.error(() -> new ProblemConditionException(ProblemCondition.INVALID_CURSOR)))
-        .flatMap(_ -> nodes.pageAfter(folder, anchorId, limit));
+        .switchIfEmpty(Mono.error(() -> new ProblemConditionException(refusal)))
+        .then();
+  }
+
+  private VisibleNodePage visibleNodePageOf(ListingQuery query, Slice<VisibleNode> page) {
+    Optional<String> nextCursor = nextCursorOf(query, page);
+
+    return new VisibleNodePage(page.getContent(), nextCursor, query.scope());
   }
 
   private Optional<String> nextCursorOf(ListingQuery query, Slice<VisibleNode> page) {

@@ -59,6 +59,22 @@ public final class FixtureDatabase {
     writeDefaultPolicy(TestCallers.ACME);
   }
 
+  /** Acme alone, with its default policy and one top-level folder; answers the folder's id. */
+  public long seedAcmeWithFolder(String folderName) {
+    seedAcme();
+    insertChildren(rootOf(TestCallers.ACME), "kind_rank, name", "(0, '%s')".formatted(folderName));
+
+    return idOf(TestCallers.ACME, folderName);
+  }
+
+  /** Children of a folder of the first company; each row is written from its kind on, as the columns name it. */
+  public void insertChildren(long parentId, String columnsFromKindRank, String rowsFromKindRank) {
+    String rows = rowsFromKindRank.strip()
+        .replaceAll("\\((?=[01],)", "(1, %d, 'seed', 'seed', ".formatted(parentId));
+
+    run("insert into node (company_id, parent_id, created_by, owner, " + columnsFromKindRank + ") values " + rows);
+  }
+
   public void writePolicy(long nodeId, String attributesJson, int level) {
     run("""
         insert into acl.access_policy (company_id, node_id, attributes, level)

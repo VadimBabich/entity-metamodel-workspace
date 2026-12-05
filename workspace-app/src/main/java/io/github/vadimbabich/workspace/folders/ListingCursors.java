@@ -2,7 +2,6 @@ package io.github.vadimbabich.workspace.folders;
 
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
-import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.nio.ByteBuffer;
@@ -67,7 +66,7 @@ class ListingCursors {
 
     byte version = payloadReader.get();
     if (version != FORMAT_VERSION) {
-      throw new ProblemConditionException(ProblemCondition.INVALID_CURSOR);
+      throw invalidCursor();
     }
 
     long anchorId = payloadReader.getLong();
@@ -87,7 +86,7 @@ class ListingCursors {
     byte[] signature = Arrays.copyOfRange(signedPayload, PAYLOAD_BYTES, CURSOR_BYTES);
 
     if (!MessageDigest.isEqual(signature, macOf(payload))) {
-      throw new ProblemConditionException(ProblemCondition.INVALID_CURSOR);
+      throw invalidCursor();
     }
 
     return payload;
@@ -99,19 +98,24 @@ class ListingCursors {
     try {
       signedPayload = Base64.getUrlDecoder().decode(cursor);
     } catch (IllegalArgumentException _) {
-      throw new ProblemConditionException(ProblemCondition.INVALID_CURSOR);
+      throw invalidCursor();
     }
 
     if (signedPayload.length != CURSOR_BYTES) {
-      throw new ProblemConditionException(ProblemCondition.INVALID_CURSOR);
+      throw invalidCursor();
     }
 
     return signedPayload;
   }
 
+  private static ProblemConditionException invalidCursor() {
+    return new ProblemConditionException(ProblemCondition.INVALID_CURSOR);
+  }
+
   private byte[] bindingOf(ListingQuery query) {
     String queryDescription = "listing-query|" + query.companyId() + "|" + query.appUserId()
-        + "|" + scopeOf(query.scope()) + "|" + ListingOrder.IDENTIFIER;
+        + "|" + scopeOf(query.scope()) + "|" + query.order().identifier()
+        + filtersOf(query);
     byte[] fullBinding = macOf(queryDescription.getBytes(StandardCharsets.UTF_8));
 
     return Arrays.copyOf(fullBinding, BINDING_BYTES);
@@ -126,6 +130,16 @@ class ListingCursors {
     } catch (GeneralSecurityException unavailable) {
       throw new IllegalStateException(MAC_ALGORITHM + " is unavailable", unavailable);
     }
+  }
+
+  private static String filtersOf(ListingQuery query) {
+    String filterDescription = query.filters().canonicalForm();
+
+    if (filterDescription.isEmpty()) {
+      return "";
+    }
+
+    return "|" + filterDescription;
   }
 
   private static String scopeOf(ListingScope scope) {

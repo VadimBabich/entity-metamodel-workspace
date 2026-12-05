@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
+import io.github.vadimbabich.workspace.query.ListingFilters;
+import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.net.URI;
@@ -13,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -27,7 +30,8 @@ class ListingCursorsTest {
   private static final long ANCHOR = 42;
   private static final int CONTRACT_MAXIMUM_LENGTH = 76;
   private static final int SIGNED_PAYLOAD_BYTES = 1 + Long.BYTES + 16;
-  private static final ListingQuery CHILDREN = new ListingQuery(COMPANY, CALLER, new ChildrenOf(7));
+  private static final ListingOrder BY_NAME = ListingOrder.NAME_ASCENDING;
+  private static final ListingQuery CHILDREN = new ListingQuery(COMPANY, CALLER, new ChildrenOf(7), BY_NAME, ListingFilters.NONE);
 
   private final ListingCursors cursors = new ListingCursors(new ListingProperties(KEY));
 
@@ -60,13 +64,19 @@ class ListingCursorsTest {
   void aCursorReusedForAnotherQueryIsRefusedAsSuch() {
     String cursor = cursors.cursorAfter(CHILDREN, ANCHOR);
 
-    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY, CALLER + 1, new ChildrenOf(7)), cursor),
+    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY, CALLER + 1, new ChildrenOf(7), BY_NAME, ListingFilters.NONE), cursor),
         "cursor-of-another-query");
-    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY + 1, CALLER, new ChildrenOf(7)), cursor),
+    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY + 1, CALLER, new ChildrenOf(7), BY_NAME, ListingFilters.NONE), cursor),
         "cursor-of-another-query");
-    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY, CALLER, new ChildrenOf(8)), cursor),
+    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY, CALLER, new ChildrenOf(8), BY_NAME, ListingFilters.NONE), cursor),
         "cursor-of-another-query");
-    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY, CALLER, new TopLevel()), cursor),
+    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY, CALLER, new TopLevel(), BY_NAME, ListingFilters.NONE), cursor),
+        "cursor-of-another-query");
+    expectRefusal(() -> cursors.anchorOf(
+            new ListingQuery(COMPANY, CALLER, new ChildrenOf(7), ListingOrder.SIZE_ASCENDING, ListingFilters.NONE), cursor),
+        "cursor-of-another-query");
+    expectRefusal(() -> cursors.anchorOf(
+            new ListingQuery(COMPANY, CALLER, new ChildrenOf(7), BY_NAME, onlyFilesOfAtLeastTenBytes()), cursor),
         "cursor-of-another-query");
   }
 
@@ -108,6 +118,24 @@ class ListingCursorsTest {
     for (String notACursor : new String[] {"", "not a cursor", "AAAA", "%%%%"}) {
       expectRefusal(() -> cursors.anchorOf(CHILDREN, notACursor), "invalid-cursor");
     }
+  }
+
+  @Test
+  void aCursorIssuedForAnUnfilteredNameListingBeforeFiltersExistedIsStillAccepted() throws GeneralSecurityException {
+    String bindingBeforeFilters = "listing-query|" + COMPANY + "|" + CALLER + "|children-of-7|FOLDERS_FIRST_BY_NAME";
+    byte[] binding = Arrays.copyOf(signatureOf(bindingBeforeFilters.getBytes(StandardCharsets.UTF_8)), 16);
+    byte[] payload = ByteBuffer.allocate(Byte.BYTES + Long.BYTES + binding.length)
+        .put((byte) 1)
+        .putLong(ANCHOR)
+        .put(binding)
+        .array();
+    byte[] signedPayload = ByteBuffer.allocate(payload.length + 32)
+        .put(payload)
+        .put(signatureOf(payload))
+        .array();
+    String earlierCursor = Base64.getUrlEncoder().withoutPadding().encodeToString(signedPayload);
+
+    assertThat(cursors.anchorOf(CHILDREN, earlierCursor)).isEqualTo(ANCHOR);
   }
 
   @Test
@@ -154,5 +182,9 @@ class ListingCursorsTest {
 
   private static byte[] callerBytes() {
     return ByteBuffer.allocate(Long.BYTES).putLong(CALLER).array();
+  }
+
+  private static ListingFilters onlyFilesOfAtLeastTenBytes() {
+    return new ListingFilters(10L, null, null, null, null, null, List.of(), List.of(), null, null, List.of());
   }
 }

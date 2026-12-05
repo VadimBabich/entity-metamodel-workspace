@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.reactive.result.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Mono;
 
 @RestControllerAdvice
@@ -17,6 +18,28 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
   ApiExceptionHandler(ProblemDetails problems) {
     this.problems = problems;
+  }
+
+  // A converter's refusal, such as an unknown sort key, arrives wrapped as a binding failure; answered with its own
+  // problem rather than the generic invalid-request it would otherwise become.
+  @Override
+  protected Mono<ResponseEntity<Object>> handleServerWebInputException(
+      ServerWebInputException exception,
+      HttpHeaders headers,
+      HttpStatusCode status,
+      ServerWebExchange exchange) {
+
+    Throwable cause = exception.getCause();
+
+    while (cause != null) {
+      if (cause instanceof ProblemConditionException refusal) {
+        return answeredWith(refusal, headers, exchange);
+      }
+
+      cause = cause.getCause();
+    }
+
+    return super.handleServerWebInputException(exception, headers, status, exchange);
   }
 
   @Override
@@ -33,5 +56,10 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     return super.createResponseEntity(body, headers, status, exchange);
+  }
+
+  private Mono<ResponseEntity<Object>> answeredWith(
+      ProblemConditionException refusal, HttpHeaders headers, ServerWebExchange exchange) {
+    return handleExceptionInternal(refusal, refusal.getBody(), headers, refusal.getStatusCode(), exchange);
   }
 }

@@ -1,11 +1,13 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.9.0
+  version: 0.17.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application. Server interfaces are generated from this document;
     the document, not the code, is the source of the API.
+    A query parameter an operation does not document is refused with 400, never ignored: a client or an
+    intermediary that appends one, a cache-busting parameter for example, must stop doing so.
   contact:
     name: entity-metamodel-workspace
     url: https://github.com/VadimBabich/entity-metamodel-workspace
@@ -31,13 +33,26 @@ paths:
       security:
         - bearerAuth: [list]
       x-spring-security-pre-authorize: "hasAuthority('list')"
-      summary: List the top-level folders the caller may see, by name.
+      summary: List the top-level folders the caller may see.
       description: >
         Returns a page of the live top-level folders of the caller's company that the caller may see,
-        ordered by name. Each item names what the caller may do with it. The page carries nextCursor when
+        in the order the sort parameter names, by name when it is absent. The size, media kind and content type
+        filters match files only, so they leave the top level empty. Each item names what the caller may do with it. The page carries nextCursor when
         more folders follow; a folder renamed between pages may be skipped or listed twice.
         Requires the `list` role.
       parameters:
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/SearchText'
+        - $ref: '#/components/parameters/SizeGte'
+        - $ref: '#/components/parameters/SizeLte'
+        - $ref: '#/components/parameters/CreatedFrom'
+        - $ref: '#/components/parameters/CreatedBefore'
+        - $ref: '#/components/parameters/ModifiedFrom'
+        - $ref: '#/components/parameters/ModifiedBefore'
+        - $ref: '#/components/parameters/MediaKindFilter'
+        - $ref: '#/components/parameters/ContentTypeFilter'
+        - $ref: '#/components/parameters/ContentTypePrefix'
+        - $ref: '#/components/parameters/MetadataFilter'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -65,9 +80,10 @@ paths:
       security:
         - bearerAuth: [list]
       x-spring-security-pre-authorize: "hasAuthority('list')"
-      summary: List a folder's children, folders first, then by name.
+      summary: List a folder's children, folders first.
       description: >
-        Returns a page of a folder's live children: folders before files, each group ordered by name.
+        Returns a page of a folder's live children: folders before files, each group in the order the sort
+        parameter names, by name when it is absent.
         Trashed items are not listed. The folder must be one the caller may list; each item names what the
         caller may do with it. The page carries nextCursor when more children follow; a child renamed or
         moved between pages may be skipped or listed twice.
@@ -79,6 +95,18 @@ paths:
           description: The folder whose children are listed.
           schema:
             $ref: '#/components/schemas/Identifier'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/SearchText'
+        - $ref: '#/components/parameters/SizeGte'
+        - $ref: '#/components/parameters/SizeLte'
+        - $ref: '#/components/parameters/CreatedFrom'
+        - $ref: '#/components/parameters/CreatedBefore'
+        - $ref: '#/components/parameters/ModifiedFrom'
+        - $ref: '#/components/parameters/ModifiedBefore'
+        - $ref: '#/components/parameters/MediaKindFilter'
+        - $ref: '#/components/parameters/ContentTypeFilter'
+        - $ref: '#/components/parameters/ContentTypePrefix'
+        - $ref: '#/components/parameters/MetadataFilter'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -123,23 +151,163 @@ components:
         minimum: 1
         maximum: 100
         default: 50
+    Sort:
+      name: sort
+      in: query
+      required: false
+      description: >
+        The order of the page: one key, or a key and then name. Folders always come before files. Under one
+        key, items that compare equal are ordered by name. A second key is name or -name and may follow
+        size, -size, modified, -modified, type or -type. Any other value or pair answers unsupported-sort, more than two
+        keys invalid-request. Two keys are given as one comma-separated value or as the parameter repeated.
+      style: form
+      explode: false
+      schema:
+        type: array
+        maxItems: 2
+        items:
+          $ref: '#/components/schemas/ListingSortKey'
+    SearchText:
+      name: q
+      in: query
+      required: false
+      description: >
+        Lists only items whose name resembles this text, misspellings included. Without a sort the closest
+        match comes first, folders still first; with a sort the matches follow the sort. A text holding no
+        letter or digit resembles no name and lists nothing. The text travels in the request URL, where
+        proxies and logs can see it. It holds no NUL character.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: '^[^\u0000]+$'
+    SizeGte:
+      name: sizeGte
+      in: query
+      required: false
+      description: Lists only files of at least this many bytes; a folder has no size of its own and is not listed.
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+        maximum: 9007199254740991
+    SizeLte:
+      name: sizeLte
+      in: query
+      required: false
+      description: Lists only files of at most this many bytes; a folder has no size of its own and is not listed.
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+        maximum: 9007199254740991
+    CreatedFrom:
+      name: createdFrom
+      in: query
+      required: false
+      description: >
+        Lists only items created at or after this instant. Give the offset, encoded: Z or %2B01:00.
+      schema:
+        type: string
+        format: date-time
+    CreatedBefore:
+      name: createdBefore
+      in: query
+      required: false
+      description: >
+        Lists only items created before this instant. Give the offset, encoded: Z or %2B01:00.
+      schema:
+        type: string
+        format: date-time
+    ModifiedFrom:
+      name: modifiedFrom
+      in: query
+      required: false
+      description: >
+        Lists only items last modified at or after this instant. Give the offset, encoded: Z or %2B01:00.
+      schema:
+        type: string
+        format: date-time
+    ModifiedBefore:
+      name: modifiedBefore
+      in: query
+      required: false
+      description: >
+        Lists only items last modified before this instant. Give the offset, encoded: Z or %2B01:00.
+      schema:
+        type: string
+        format: date-time
+    MediaKindFilter:
+      name: mediaKind
+      in: query
+      required: false
+      description: Lists only files of one of these media kinds. Folders have none, so none is listed.
+      schema:
+        type: array
+        maxItems: 6
+        items:
+          $ref: '#/components/schemas/MediaKind'
+    ContentTypeFilter:
+      name: contentType
+      in: query
+      required: false
+      description: Lists only files of exactly one of these media types, such as image/png, in either case.
+      schema:
+        type: array
+        maxItems: 20
+        items:
+          type: string
+          maxLength: 255
+          pattern: '^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$'
+    ContentTypePrefix:
+      name: contentTypePrefix
+      in: query
+      required: false
+      description: >
+        Lists only files whose media type starts with this text, such as image/. Letters match in either case;
+        every other character is matched as written.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: '^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}(/([A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126})?)?$'
+    MetadataFilter:
+      name: metadata
+      in: query
+      required: false
+      description: >
+        Lists only items whose metadata holds each of these pairs, given as key:value; the first colon ends
+        the key. The pairs travel in the request URL, where proxies and logs can see them; metadata is not for
+        confidential data. A pair holds no NUL character.
+      schema:
+        type: array
+        maxItems: 5
+        items:
+          type: string
+          # The pattern is the bound: 128 + 1 + 256 characters, as the database counts them. The server counts
+          # maxLength in UTF-16 units, two for a character outside the Basic Multilingual Plane, so it is twice that.
+          maxLength: 769
+          pattern: '^[^:\u0000]{1,128}:[^\u0000]{0,256}$'
     Cursor:
       name: cursor
       in: query
       required: false
       description: >
         The nextCursor of the previous page; absent for the first page. A cursor belongs to the caller,
-        the folder or the top level, and the order it was issued for. The limit may change between pages.
+        the folder or the top level, the order and the filters it was issued for. The limit may change between pages.
       schema:
         $ref: '#/components/schemas/Cursor'
 
   responses:
     InvalidRequest:
       description: >
-        invalid-request: a parameter is missing, of the wrong type, or outside its documented range.
+        invalid-request: a parameter is missing, of the wrong type, outside its documented range, or not one
+        this operation documents; an unknown parameter is refused, never ignored, and the body's parameter member
+        names the first one sent.
         invalid-cursor: the cursor was not issued by this service, or the item it points after is gone or
         no longer visible; request the first page again. cursor-of-another-query: the cursor was issued for
-        another caller, folder or order; request the first page again.
+        another caller, folder, order or filter; request the first page again. unsupported-sort: the sort names a key
+        or a pair of keys this listing does not offer; the detail lists the offered ones.
     Unauthenticated:
       description: >
         unauthenticated: the request carries no bearer token, or one that is expired, not signed by
@@ -174,6 +342,19 @@ components:
     Cursor:
       type: string
       maxLength: 76
+
+    ListingSortKey:
+      type: string
+      description: >
+        A listing's sort key. modified is the time of the last modification; type is the media kind, in the
+        order audio, document, image, other, text, video, with folders equal. A leading minus sorts in
+        descending order.
+      enum: [name, -name, size, -size, modified, -modified, type, -type]
+
+    MediaKind:
+      type: string
+      description: What a file holds, as detected when it was stored.
+      enum: [AUDIO, DOCUMENT, IMAGE, OTHER, TEXT, VIDEO]
 
     NodeKind:
       type: string
@@ -219,7 +400,7 @@ components:
 
     Node:
       type: object
-      required: [id, kind, name, createdAt, createdBy, modifiedAt, modifiedBy, capabilities]
+      required: [id, kind, name, createdAt, createdBy, modifiedAt, modifiedBy, metadata, capabilities]
       properties:
         id:
           $ref: '#/components/schemas/Identifier'
@@ -232,6 +413,13 @@ components:
         sizeBytes:
           type: integer
           format: int64
+          description: Present for a file; a folder has no size of its own.
+        mediaKind:
+          $ref: '#/components/schemas/MediaKind'
+          description: Present for a file.
+        contentType:
+          type: string
+          description: The file's detected media type, such as text/plain. Present for a file whose type was detected.
         createdAt:
           type: string
           format: date-time
@@ -244,6 +432,16 @@ components:
         modifiedBy:
           $ref: '#/components/schemas/Actor'
           description: Who last modified the item. An item never changed shows its creator.
+        metadata:
+          type: object
+          description: >
+            The pairs users have set on the item: at most 20, a key of 1 to 128 characters without a colon, a
+            value of at most 256. Not for confidential data. Empty when the item has none, and also when the
+            caller may not read the item; capabilities.read tells the two apart.
+          maxProperties: 20
+          additionalProperties:
+            type: string
+            maxLength: 256
         capabilities:
           $ref: '#/components/schemas/Capabilities'
 

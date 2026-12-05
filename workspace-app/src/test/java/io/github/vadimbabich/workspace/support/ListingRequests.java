@@ -2,7 +2,12 @@ package io.github.vadimbabich.workspace.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.JwtMutator;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
@@ -25,5 +30,54 @@ public final class ListingRequests {
 
     assertThat(page).isNotNull();
     return page;
+  }
+
+  public static void expectRefusal(WebTestClient client, String pathAndQuery, JwtMutator caller, String problemType) {
+    client.mutateWith(caller).get().uri(pathAndQuery).exchange()
+        .expectStatus().isEqualTo(HttpStatus.BAD_REQUEST)
+        .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+        .expectBody().jsonPath("$.type").isEqualTo(problemType);
+  }
+
+  public static List<Node> everyPageOf(WebTestClient client, String pathAndQuery, JwtMutator caller) {
+    List<Node> items = new ArrayList<>();
+    String separator = "?";
+    if (pathAndQuery.contains("?")) {
+      separator = "&";
+    }
+    String cursor = null;
+
+    do {
+      String pageQuery = pathAndQuery;
+      if (cursor != null) {
+        pageQuery = pathAndQuery + separator + "cursor=" + cursor;
+      }
+
+      NodePage page = pageAt(client, pageQuery, caller);
+      items.addAll(page.getItems());
+      cursor = page.getNextCursor();
+    } while (cursor != null);
+
+    return items;
+  }
+
+  public static List<String> namesWalking(WebTestClient client, String pathAndQuery, JwtMutator caller) {
+    List<String> names = new ArrayList<>();
+
+    for (Node item : everyPageOf(client, pathAndQuery, caller)) {
+      names.add(item.getName());
+    }
+
+    return names;
+  }
+
+  public static List<String> namesOf(NodePage page) {
+    List<String> names = new ArrayList<>();
+
+    for (Node item : page.getItems()) {
+      names.add(item.getName());
+    }
+
+    return names;
   }
 }

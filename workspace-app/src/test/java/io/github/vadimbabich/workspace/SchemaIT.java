@@ -11,9 +11,13 @@ import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -242,6 +246,120 @@ class SchemaIT {
   }
 
   @Test
+  void aFolderHasMediaKindZeroAndAFileLeftWithoutOneIsOther() {
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, %d, 1, 'unknown.bin', 'seed', 'seed')
+        """.formatted(acmeTop));
+
+    Mono<List<String>> mediaKinds = namesOf("""
+        select name || ' ' || media_kind from node where name in ('acme-child', 'unknown.bin') order by name
+        """);
+
+    StepVerifier.create(mediaKinds)
+        .assertNext(kinds -> assertThat(kinds).containsExactly("acme-child 0", "unknown.bin 4"))
+        .verifyComplete();
+  }
+
+  @Test
+  void onlyAFolderHasMediaKindZero() {
+    Mono<Void> fileOfKindZero = statement("""
+        insert into node (company_id, parent_id, kind_rank, name, media_kind, created_by, owner)
+        values (1, %d, 1, 'zero.bin', 0, 'seed', 'seed')
+        """.formatted(acmeTop));
+    Mono<Void> folderOfAFileKind = statement("update node set media_kind = 3 where name = 'acme-child'");
+
+    StepVerifier.create(fileOfKindZero)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+    StepVerifier.create(folderOfAFileKind)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  void aContentTypeIsStoredInLowerCase() {
+    Mono<Void> upperCaseType = statement("""
+        insert into node (company_id, parent_id, kind_rank, name, media_kind, content_type, created_by, owner)
+        values (1, %d, 1, 'upper.png', 3, 'Image/PNG', 'seed', 'seed')
+        """.formatted(acmeTop));
+
+    StepVerifier.create(upperCaseType)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  void aContentTypeIsStoredAsTheBareMediaTypeWithoutParameters() {
+    Mono<Void> typeWithParameters = statement("""
+        insert into node (company_id, parent_id, kind_rank, name, media_kind, content_type, created_by, owner)
+        values (1, %d, 1, 'charset.txt', 5, 'text/plain; charset=utf-8', 'seed', 'seed')
+        """.formatted(acmeTop));
+
+    StepVerifier.create(typeWithParameters)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  void anItemsUserMetadataIsAnEmptyMapUntilSet() {
+    Mono<List<String>> metadata = namesOf("select user_metadata::text from node where name = 'acme-child'");
+
+    StepVerifier.create(metadata)
+        .assertNext(maps -> assertThat(maps).containsExactly("{}"))
+        .verifyComplete();
+  }
+
+  @Test
+  void userMetadataHoldsUpToTwentyPairsOfStrings() {
+    StepVerifier.create(metadataSetTo("jsonb_build_object('project', 'apollo', 'empty', '')"))
+        .verifyComplete();
+    StepVerifier.create(metadataSetTo(pairsNumberedTo(20)))
+        .verifyComplete();
+  }
+
+  static Stream<Arguments> metadataOutsideItsShape() {
+    return Stream.of(
+        Arguments.of("a nested value", "'{\"project\": {\"name\": \"apollo\"}}'::jsonb"),
+        Arguments.of("a number", "'{\"count\": 3}'::jsonb"),
+        Arguments.of("a null", "'{\"project\": null}'::jsonb"),
+        Arguments.of("an array", "'[\"apollo\"]'::jsonb"),
+        Arguments.of("twenty-one pairs", pairsNumberedTo(21)),
+        Arguments.of("an empty key", "jsonb_build_object('', 'apollo')"),
+        Arguments.of("a key of 129 characters", "jsonb_build_object(repeat('k', 129), 'apollo')"),
+        Arguments.of("a key holding a colon", "jsonb_build_object('project:name', 'apollo')"),
+        Arguments.of("a value of 257 characters", "jsonb_build_object('project', repeat('v', 257))"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("metadataOutsideItsShape")
+  void userMetadataOutsideItsShapeIsRefused(String description, String metadataExpression) {
+    StepVerifier.create(metadataSetTo(metadataExpression))
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  private Mono<Void> metadataSetTo(String metadataExpression) {
+    return statement("update node set user_metadata = " + metadataExpression + " where name = 'acme-child'");
+  }
+
+  private static String pairsNumberedTo(int pairCount) {
+    return "(select jsonb_object_agg('key-' || pair, 'value') from generate_series(1, " + pairCount + ") pair)";
+  }
+
+  @Test
+  void aMediaKindIsOneOfTheSixKindsOrAFolder() {
+    Mono<Void> seventhKind = statement("""
+        insert into node (company_id, parent_id, kind_rank, name, media_kind, created_by, owner)
+        values (1, %d, 1, 'seventh.bin', 7, 'seed', 'seed')
+        """.formatted(acmeTop));
+
+    StepVerifier.create(seventhKind)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  @Test
   void anItemIsNotModifiedBeforeItWasCreated() {
     Mono<Void> modifiedTooEarly = statement("""
         update node set modified_at = created_at - interval '1 second' where name = 'acme-child'
@@ -358,6 +476,52 @@ class SchemaIT {
 
     StepVerifier.create(aclOwner)
         .assertNext(owners -> assertThat(owners).containsExactly(MIGRATION_ROLE))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("node holds exactly these indexes: each one slows every write, so adding one means updating this list")
+  void theNodeTableHoldsExactlyItsCountedIndexes() {
+    Mono<List<String>> nodeIndexes = namesOf("""
+        select indexname from pg_indexes where schemaname = 'public' and tablename = 'node' order by indexname
+        """);
+
+    StepVerifier.create(nodeIndexes)
+        .assertNext(indexes -> assertThat(indexes).containsExactly(
+            "node_company_id_node_id_key",
+            "node_listing",
+            "node_listing_by_modified",
+            "node_listing_by_modified_descending",
+            "node_listing_by_modified_descending_name_descending",
+            "node_listing_by_modified_name_descending",
+            "node_listing_by_name_descending",
+            "node_listing_by_size",
+            "node_listing_by_size_descending",
+            "node_listing_by_size_descending_name_descending",
+            "node_listing_by_size_name_descending",
+            "node_listing_by_type",
+            "node_listing_by_type_descending",
+            "node_listing_by_type_descending_name_descending",
+            "node_listing_by_type_name_descending",
+            "node_live_name",
+            "node_one_root",
+            "node_pkey"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("no index on a row-secured table holds an expression: the application role's plans could not use one")
+  void noIndexOnARowSecuredTableHoldsAnExpression() {
+    Mono<List<String>> expressionIndexes = namesOf("""
+        select index_class.relname
+        from pg_index index_entry
+        join pg_class index_class on index_class.oid = index_entry.indexrelid
+        join pg_class indexed_table on indexed_table.oid = index_entry.indrelid
+        where indexed_table.relrowsecurity and index_entry.indexprs is not null
+        """);
+
+    StepVerifier.create(expressionIndexes)
+        .assertNext(indexes -> assertThat(indexes).isEmpty())
         .verifyComplete();
   }
 

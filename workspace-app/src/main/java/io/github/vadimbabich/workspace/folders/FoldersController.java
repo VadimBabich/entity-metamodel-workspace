@@ -3,19 +3,28 @@ package io.github.vadimbabich.workspace.folders;
 import io.github.vadimbabich.workspace.contract.api.FoldersApi;
 import io.github.vadimbabich.workspace.contract.model.Actor;
 import io.github.vadimbabich.workspace.contract.model.Capabilities;
+import io.github.vadimbabich.workspace.contract.model.ListingSortKey;
+import io.github.vadimbabich.workspace.contract.model.MediaKind;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
 import io.github.vadimbabich.workspace.domain.NodePermission;
+import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
+import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.identity.Caller;
+import io.github.vadimbabich.workspace.query.ListingFilters;
+import io.github.vadimbabich.workspace.query.ListingOrder;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
+import org.springframework.web.bind.WebDataBinder;
+import org.springframework.web.bind.annotation.InitBinder;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -29,18 +38,49 @@ class FoldersController implements FoldersApi {
     this.listing = listing;
   }
 
+  @InitBinder("metadata")
+  void bindEachMetadataPairWhole(WebDataBinder binder) {
+    binder.registerCustomEditor(List.class, new WholeQueryValues());
+  }
+
   @Override
-  public Mono<NodePage> listTopLevelFolders(Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+  public Mono<NodePage> listTopLevelFolders(
+      @Nullable List<@Nullable ListingSortKey> sort, @Nullable String q,
+      @Nullable Long sizeGte, @Nullable Long sizeLte,
+      @Nullable OffsetDateTime createdFrom, @Nullable OffsetDateTime createdBefore,
+      @Nullable OffsetDateTime modifiedFrom, @Nullable OffsetDateTime modifiedBefore,
+      @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
+      @Nullable String contentTypePrefix, @Nullable List<@Nullable String> metadata,
+      Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+    ListingOrder order = RequestedOrders.orderOf(sort, q);
+    ListingFilters filters = new RequestedFilters(
+        q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
+        contentTypePrefix, metadata)
+        .toListingFilters();
+
     return Caller.current()
-        .flatMap(caller -> listing.topLevelFolders(caller, limit, cursor))
+        .flatMap(caller -> listing.topLevelFolders(caller, order, filters, limit, cursor))
         .map(FoldersController::pageOf);
   }
 
   @Override
   public Mono<NodePage> listFolderChildren(
-      Long folderId, Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+      Long folderId,
+      @Nullable List<@Nullable ListingSortKey> sort, @Nullable String q,
+      @Nullable Long sizeGte, @Nullable Long sizeLte,
+      @Nullable OffsetDateTime createdFrom, @Nullable OffsetDateTime createdBefore,
+      @Nullable OffsetDateTime modifiedFrom, @Nullable OffsetDateTime modifiedBefore,
+      @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
+      @Nullable String contentTypePrefix, @Nullable List<@Nullable String> metadata,
+      Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+    ListingOrder order = RequestedOrders.orderOf(sort, q);
+    ListingFilters filters = new RequestedFilters(
+        q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
+        contentTypePrefix, metadata)
+        .toListingFilters();
+
     return Caller.current()
-        .flatMap(caller -> listing.children(caller, folderId, limit, cursor))
+        .flatMap(caller -> listing.children(caller, folderId, order, filters, limit, cursor))
         .map(FoldersController::pageOf);
   }
 
@@ -49,7 +89,7 @@ class FoldersController implements FoldersApi {
 
     for (VisibleNode visibleNode : visiblePage.nodes()) {
       Node item = toContract(visibleNode);
-      visiblePage.parentIdShown().ifPresent(item::parentId);
+      parentIdShownIn(visiblePage.scope(), visibleNode).ifPresent(item::parentId);
 
       items.add(item);
     }
@@ -60,6 +100,14 @@ class FoldersController implements FoldersApi {
     return page;
   }
 
+  // The top level's parent is the company's root, whose id is not part of the API, so it shows none.
+  private static Optional<Long> parentIdShownIn(ListingScope scope, VisibleNode visibleNode) {
+    return switch (scope) {
+      case TopLevel _ -> Optional.empty();
+      case ChildrenOf _ -> Optional.ofNullable(visibleNode.node().parentId());
+    };
+  }
+
   private static Node toContract(VisibleNode visibleNode) {
     io.github.vadimbabich.workspace.domain.Node node = visibleNode.node();
     NodeKind kind = kindOf(node);
@@ -68,15 +116,19 @@ class FoldersController implements FoldersApi {
     OffsetDateTime modifiedAt = utcOf(node.modifiedAt());
     Actor creator = actorOf(node.createdBy(), visibleNode.creator());
     Actor modifier = actorOf(node.modifiedBy(), visibleNode.modifier());
+    Map<String, String> metadataShown = metadataShownTo(visibleNode);
 
-    return new Node(node.id(), kind, node.name(), createdAt, creator, modifiedAt, modifier, capabilities)
-        .sizeBytes(node.sizeBytes());
-  }
+    Node item = new Node(
+        node.id(), kind, node.name(), createdAt, creator, modifiedAt, modifier, metadataShown, capabilities);
 
-  private static Capabilities capabilitiesOf(NodePermission permission) {
-    return new Capabilities(
-        permission.canList(), permission.canRead(), permission.canWrite(), permission.canDelete(),
-        permission.canAssign());
+    item.contentType(node.contentType());
+    StoredMediaKinds.kindOf(node.mediaKind()).ifPresent(item::mediaKind);
+
+    if (!node.isFolder()) {
+      item.sizeBytes(node.sizeBytes());
+    }
+
+    return item;
   }
 
   private static NodeKind kindOf(io.github.vadimbabich.workspace.domain.Node node) {
@@ -85,6 +137,11 @@ class FoldersController implements FoldersApi {
     }
 
     return NodeKind.FILE;
+  }
+
+  private static Capabilities capabilitiesOf(NodePermission granted) {
+    return new Capabilities(
+        granted.canList(), granted.canRead(), granted.canWrite(), granted.canDelete(), granted.canAssign());
   }
 
   private static OffsetDateTime utcOf(@Nullable Instant instant) {
@@ -98,4 +155,13 @@ class FoldersController implements FoldersApi {
 
     return actor;
   }
+
+  private static Map<String, String> metadataShownTo(VisibleNode visibleNode) {
+    if (!visibleNode.permission().canRead()) {
+      return Map.of();
+    }
+
+    return visibleNode.node().userMetadata().pairs();
+  }
+
 }
