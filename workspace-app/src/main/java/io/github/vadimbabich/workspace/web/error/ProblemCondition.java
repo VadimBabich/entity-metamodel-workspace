@@ -1,9 +1,13 @@
-package io.github.vadimbabich.workspace.web;
+package io.github.vadimbabich.workspace.web.error;
 
 import java.net.URI;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
 
+/**
+ * The problems the API answers with, each a problem type of RFC 9457 with its status. A code is both the last segment
+ * of its type URI, which clients match on, and the key of its title and detail, so renaming one breaks the API.
+ */
 public enum ProblemCondition {
 
   INVALID_REQUEST("invalid-request", HttpStatus.BAD_REQUEST),
@@ -18,15 +22,17 @@ public enum ProblemCondition {
 
   private final String code;
   private final HttpStatus status;
+  private final URI type;
 
   ProblemCondition(String code, HttpStatus status) {
     this.code = code;
     this.status = status;
+    this.type = URI.create(TYPE_BASE + code);
   }
 
   static Optional<ProblemCondition> identifiedBy(URI problemType) {
     for (ProblemCondition condition : values()) {
-      if (condition.type().equals(problemType)) {
+      if (condition.type.equals(problemType)) {
         return Optional.of(condition);
       }
     }
@@ -43,6 +49,6 @@ public enum ProblemCondition {
   }
 
   URI type() {
-    return URI.create(TYPE_BASE + code);
+    return type;
   }
 }

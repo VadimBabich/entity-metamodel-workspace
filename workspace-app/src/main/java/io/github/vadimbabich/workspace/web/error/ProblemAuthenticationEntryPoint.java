@@ -1,4 +1,4 @@
-package io.github.vadimbabich.workspace.web;
+package io.github.vadimbabich.workspace.web.error;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ProblemDetail;

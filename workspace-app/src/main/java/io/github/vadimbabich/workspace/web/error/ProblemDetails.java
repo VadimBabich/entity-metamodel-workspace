@@ -1,4 +1,4 @@
-package io.github.vadimbabich.workspace.web;
+package io.github.vadimbabich.workspace.web.error;
 
 import java.net.URI;
 import java.util.Locale;

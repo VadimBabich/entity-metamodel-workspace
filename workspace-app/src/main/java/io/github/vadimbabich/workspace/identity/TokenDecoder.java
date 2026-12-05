@@ -1,7 +1,7 @@
 package io.github.vadimbabich.workspace.identity;
 
-import io.github.vadimbabich.workspace.web.ProblemCondition;
-import io.github.vadimbabich.workspace.web.ProblemConditionException;
+import io.github.vadimbabich.workspace.web.error.ProblemCondition;
+import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;

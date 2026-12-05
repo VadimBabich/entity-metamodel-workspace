@@ -243,7 +243,7 @@ class ArchitectureTest {
   static final ArchRule oneHandlerAnswersEveryControllerError = classes()
       .that().areAssignableTo(ResponseEntityExceptionHandler.class)
       .and().doNotHaveFullyQualifiedName(ResponseEntityExceptionHandler.class.getName())
-      .should().haveFullyQualifiedName(WORKSPACE + ".web.ApiExceptionHandler")
+      .should().haveFullyQualifiedName(WORKSPACE + ".web.error.ApiExceptionHandler")
       .because("every error on the controller path is one problem format from one place");
 
   private static ArchCondition<JavaClass> declareExactlyOneIdField() {
