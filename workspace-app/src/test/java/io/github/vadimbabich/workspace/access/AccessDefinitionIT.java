@@ -230,7 +230,7 @@ class AccessDefinitionIT {
   }
 
   @Test
-  @DisplayName("O-187: after a hand-over, a policy naming the former owner still grants them; the new owner is bound")
+  @DisplayName("After a hand-over, a policy naming the former owner still grants them; the new owner is bound")
   void aHandOverMovesTheFolderButNotAPolicyThatNamesTheFormerOwner() {
     AccessTree company = AccessTree.createdIn(fixtures, "acme");
     company.addPolicy(company.root(), Map.of(), 4);
