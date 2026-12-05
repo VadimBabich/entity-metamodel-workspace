@@ -53,6 +53,12 @@ public final class FixtureDatabase {
     run("select acl.write_default_policy(company_id) from company where alias = '%s'".formatted(companyAlias));
   }
 
+  public void seedAcme() {
+    deleteAllRows().block();
+    run("insert into company (alias, name) values ('acme', 'Acme')");
+    writeDefaultPolicy(TestCallers.ACME);
+  }
+
   public void writePolicy(long nodeId, String attributesJson, int level) {
     run("""
         insert into acl.access_policy (company_id, node_id, attributes, level)

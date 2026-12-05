@@ -199,6 +199,24 @@ class FolderListingIT {
   }
 
   @Test
+  @DisplayName("a live folder anywhere under a trashed one is not found, not even by its owner")
+  void aLiveFolderAnywhereUnderATrashedOneIsNotFoundNotEvenByItsOwner() {
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %d, 0, 'Inside', '%2$s', '%2$s')
+        """.formatted(trashed, HEIDI));
+    long insideTheTrash = fixtures.idOf(ACME, "Inside");
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner) values
+          (1, %d, 0, 'Deeper', '%2$s', '%2$s')
+        """.formatted(insideTheTrash, HEIDI));
+    long belowTheTrash = fixtures.idOf(ACME, "Deeper");
+
+    expectNotFound(insideTheTrash, heidi());
+    expectNotFound(belowTheTrash, heidi());
+  }
+
+  @Test
   void aRealmRoleAddsNothingToTheListRole() {
     JwtMutator realmRoleHolder = holdingOnly(mockJwt().jwt(token -> token
         .subject(HEIDI)

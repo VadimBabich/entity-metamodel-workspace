@@ -37,7 +37,8 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | `acl.access_policy` | an access level on one item for the callers whose attributes contain the policy's; a company's default sits on its root | the seed, until policy operations exist |
 
 Every table carries `company_id`, and each foreign key includes it, so a row cannot point into
-another company. Trashing a node sets `deleted_at`; a node is never deleted.
+another company. Trashing a node sets `deleted_at`; a node is never deleted. An item under a trashed
+folder is hidden from every read: the permission view gives it no access.
 
 `node` and `acl.access_policy` also have row security: the application role reads only the rows of
 the company its transaction sets, and nothing without one. It guards against a statement that
@@ -74,6 +75,10 @@ requests: it reads `company`, `node`, `acl.access_policy` and the views `acl.cal
 The permission view is joined into each listing statement, not applied afterwards, so a page is
 never shortened by rows the caller may not see. The application reads no groups or memberships and
 calls no Keycloak Admin API.
+
+The walk up a folder's path stops after 1,000 folders. No operation makes a folder its own ancestor,
+but the schema does not forbid it; without the bound, such a row would keep every statement that met
+it running.
 
 ## Paging
 
