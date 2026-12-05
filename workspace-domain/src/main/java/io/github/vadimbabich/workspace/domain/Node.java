@@ -21,6 +21,8 @@ public record Node(
     @Column("created_by") @Nullable String createdBy,
     @Column("owner") @Nullable String owner,
     @Column("created_at") @Nullable Instant createdAt,
+    @Column("modified_by") @Nullable String modifiedBy,
+    @Column("modified_at") @Nullable Instant modifiedAt,
     @Column("deleted_at") @Nullable Instant deletedAt) {
 
   public static final short FOLDER = 0;

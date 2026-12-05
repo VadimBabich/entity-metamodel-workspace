@@ -5,12 +5,16 @@ import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPa
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
 import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
+import static io.github.vadimbabich.workspace.support.TestCallers.HEIDI;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
+import static io.github.vadimbabich.workspace.support.TestCallers.attributesOf;
+import static io.github.vadimbabich.workspace.support.TestCallers.heidi;
 import static io.github.vadimbabich.workspace.support.TestCallers.holdingOnly;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
 
 import io.github.vadimbabich.workspace.config.CallerSettings;
+import io.github.vadimbabich.workspace.contract.model.Actor;
 import io.github.vadimbabich.workspace.contract.model.Capabilities;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.support.CallerDatabase;
@@ -37,7 +41,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 @DisplayName("Folder listings through policies")
 class FolderListingIT {
 
-  private static final String HEIDI = "sub-heidi";
+  private static final String HEIDI_NAME = "Heidi Hansen";
   private static final String GLOBEX = "globex";
 
   @Autowired
@@ -84,7 +88,7 @@ class FolderListingIT {
     hidden = fixtures.idOf(ACME, "Hidden");
     trashed = fixtures.idOf(ACME, "Trashed");
     globexFolder = fixtures.idOf(GLOBEX, "Globex");
-    restrict(hidden, "{}", 0);
+    fixtures.writePolicy(hidden, "{}", 0);
   }
 
   @Test
@@ -108,7 +112,7 @@ class FolderListingIT {
 
   @Test
   void aPolicyOnAFolderDecidesForWhatLiesBeneathIt() {
-    restrict(projects, "{}", 2);
+    fixtures.writePolicy(projects, "{}", 2);
 
     List<Node> children = childrenOf(projects, heidi());
 
@@ -119,9 +123,9 @@ class FolderListingIT {
 
   @Test
   void anItemsOwnPolicyReplacesTheFoldersWiderOrNarrower() {
-    restrict(projects, "{}", 2);
-    restrict(plans, "{}", 1);
-    restrict(notes, "{}", 3);
+    fixtures.writePolicy(projects, "{}", 2);
+    fixtures.writePolicy(plans, "{}", 1);
+    fixtures.writePolicy(notes, "{}", 3);
 
     List<Node> children = childrenOf(projects, heidi());
 
@@ -163,7 +167,7 @@ class FolderListingIT {
   @Test
   @DisplayName("a restriction on the owner's own folder never lowers its owner")
   void aRestrictionOnTheOwnersOwnFolderDoesNotLowerTheOwner() {
-    restrict(projects, "{}", 0);
+    fixtures.writePolicy(projects, "{}", 0);
 
     assertThat(topLevelFolders(alice())).extracting(Node::getName).containsExactly("Projects");
     assertThat(childrenOf(projects, alice())).extracting(Node::getName).containsExactly("Plans", "notes.txt");
@@ -222,12 +226,12 @@ class FolderListingIT {
   @Test
   @DisplayName("each listed item carries exactly its own permission row, read for the same caller")
   void theListingAgreesWithEachItemsPermissionRow() {
-    restrict(projects, "{}", 2);
-    restrict(plans, "{}", 1);
-    restrict(notes, "{\"sub\": \"%s\"}".formatted(HEIDI), 3);
+    fixtures.writePolicy(projects, "{}", 2);
+    fixtures.writePolicy(plans, "{}", 1);
+    fixtures.writePolicy(notes, attributesOf(HEIDI), 3);
 
     List<Node> children = childrenOf(projects, heidi());
-    CallerSettings heidisSettings = new CallerSettings(HEIDI, 1, "{\"sub\": \"%s\"}".formatted(HEIDI), 5);
+    CallerSettings heidisSettings = new CallerSettings(HEIDI, 1, attributesOf(HEIDI), 5);
 
     assertThat(children).hasSize(2);
     for (Node child : children) {
@@ -314,11 +318,53 @@ class FolderListingIT {
     }
   }
 
-  private void restrict(long nodeId, String attributesJson, int level) {
+  @Test
+  @DisplayName("an item never changed shows its creator as its modifier, at its creation time")
+  void anItemNeverChangedShowsItsCreatorAsItsModifierAtItsCreationTime() {
+    Node projectsFolder = topLevelFolders(heidi()).getFirst();
+
+    assertThat(projectsFolder.getCreatedBy()).isEqualTo(new Actor(ALICE));
+    assertThat(projectsFolder.getModifiedBy()).isEqualTo(projectsFolder.getCreatedBy());
+    assertThat(projectsFolder.getModifiedAt()).isEqualTo(projectsFolder.getCreatedAt());
+  }
+
+  @Test
+  @DisplayName("creator and modifier are each named from the user's row, and unnamed without one")
+  void creatorAndModifierAreEachNamedFromTheUsersRowAndUnnamedWithoutOne() {
     fixtures.run("""
-        insert into acl.access_policy (company_id, node_id, attributes, level)
-        select company_id, node_id, '%s', %d from node where node_id = %d
-        """.formatted(attributesJson, level, nodeId));
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner, modified_by, modified_at)
+        values (1, %d, 1, 'edited.txt', 'seed', 'seed', '%s', now() + interval '1 minute')
+        """.formatted(projects, HEIDI));
+    JwtMutator namedHeidi = TestCallers.namedMemberOf(ACME, HEIDI, HEIDI_NAME);
+
+    Node editedFile = childNamed(childrenOf(projects, namedHeidi), "edited.txt");
+
+    assertThat(editedFile.getCreatedBy()).isEqualTo(new Actor("seed"));
+    assertThat(editedFile.getModifiedBy()).isEqualTo(new Actor(HEIDI).displayName(HEIDI_NAME));
+    assertThat(editedFile.getModifiedAt()).isAfter(editedFile.getCreatedAt());
+  }
+
+  @Test
+  @DisplayName("a user's name is not shown on another company's items")
+  void aUsersNameIsNotShownOnAnotherCompanysItems() {
+    fixtures.run("""
+        insert into app_user (company_id, sub, username, display_name)
+        select company_id, 'seed', 'seed', 'Seed of Globex' from company where alias = 'globex'
+        """);
+
+    Node notesFile = childNamed(childrenOf(projects, heidi()), "notes.txt");
+
+    assertThat(notesFile.getCreatedBy()).isEqualTo(new Actor("seed"));
+  }
+
+  private static Node childNamed(List<Node> children, String name) {
+    for (Node child : children) {
+      if (child.getName().equals(name)) {
+        return child;
+      }
+    }
+
+    throw new AssertionError("no child named " + name);
   }
 
   private static Capabilities capabilitiesOf(Readable row) {
@@ -328,10 +374,6 @@ class FolderListingIT {
         row.get("can_write", Boolean.class),
         row.get("can_delete", Boolean.class),
         row.get("can_assign", Boolean.class));
-  }
-
-  private static JwtMutator heidi() {
-    return TestCallers.memberOf(ACME, HEIDI);
   }
 
   private List<Node> childrenOf(long folderId, JwtMutator caller) {

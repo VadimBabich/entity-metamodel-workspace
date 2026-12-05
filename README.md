@@ -110,6 +110,7 @@ What the walking skeleton shows of the library, each named by a test:
 | Keyset paging over `(kind, name, id)`, the row comparison a raw fragment | `ListingOrder`, `NodeQueriesImpl.pageAfter` |
 | `exists` | the checks that a folder may be listed and that a cursor's item is still listed |
 | A join that also selects the joined entity | each item with its permission row, `NodeQueriesImpl` |
+| One table joined twice by left outer join, read as an optional interface projection the library checks against the entity | an item's creator and last modifier named from `app_user`, absent for a user never seen, `NodeQueriesImpl.withActorNames`, `FolderListingIT` |
 | A schema-qualified view as an entity | `acl.node_permission`, mapped by `NodePermission` |
 | `RenderedStatement.preview()` | every fragment's `DEBUG` line |
 

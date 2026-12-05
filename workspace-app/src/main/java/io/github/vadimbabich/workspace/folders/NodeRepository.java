@@ -1,10 +1,14 @@
 package io.github.vadimbabich.workspace.folders;
 
 import io.github.vadimbabich.entitymetamodel.runtime.Condition;
+import io.github.vadimbabich.entitymetamodel.runtime.EntityRef;
+import io.github.vadimbabich.entitymetamodel.runtime.PropertyRef;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.FluentSelect;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.MetamodelQueryExecutor;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.ProjectedRow;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.QueryRenderer;
+import io.github.vadimbabich.workspace.domain.AppUser;
+import io.github.vadimbabich.workspace.domain.AppUser__;
 import io.github.vadimbabich.workspace.domain.Node;
 import io.github.vadimbabich.workspace.domain.NodePermission__;
 import io.github.vadimbabich.workspace.domain.Node__;
@@ -13,6 +17,7 @@ import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.query.PermissionConditions;
 import java.util.Objects;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -41,6 +46,8 @@ interface NodeQueries {
 class NodeQueriesImpl implements NodeQueries {
 
   private static final Logger LOG = LoggerFactory.getLogger(NodeQueriesImpl.class);
+  private static final EntityRef<AppUser> CREATOR = AppUser__.ENTITY.as("creator");
+  private static final EntityRef<AppUser> MODIFIER = AppUser__.ENTITY.as("modifier");
 
   private final MetamodelQueryExecutor executor;
   private final QueryRenderer renderer;
@@ -128,9 +135,24 @@ class NodeQueriesImpl implements NodeQueries {
         .alsoSelect(NodePermission__.ENTITY);
   }
 
+  private static FluentSelect<Node> withActorNames(FluentSelect<Node> nodes) {
+    return nodes
+        .leftOuterJoin(CREATOR).on(isTheUserIn(CREATOR, Node__.CREATED_BY))
+        .leftOuterJoin(MODIFIER).on(isTheUserIn(MODIFIER, Node__.MODIFIED_BY))
+        .alsoSelect(CREATOR)
+        .alsoSelect(MODIFIER);
+  }
+
+  private static Condition isTheUserIn(EntityRef<AppUser> user, PropertyRef<Node, String> actor) {
+    Condition sameSubject = AppUser__.SUB.of(user).eq(actor);
+    Condition sameCompany = AppUser__.COMPANY_ID.of(user).eq(Node__.COMPANY_ID);
+
+    return sameSubject.and(sameCompany);
+  }
+
   private Mono<Slice<VisibleNode>> pageOf(
       String queryName, ListedFolder folder, FluentSelect<Node> visibleNodes, int limit) {
-    FluentSelect<Node> inListingOrder = visibleNodes.orderBy(listingOrder.sortOrders());
+    FluentSelect<Node> inListingOrder = withActorNames(visibleNodes).orderBy(listingOrder.sortOrders());
 
     LOG.atDebug()
         .addArgument(queryName)
@@ -143,6 +165,10 @@ class NodeQueriesImpl implements NodeQueries {
   }
 
   private static VisibleNode visibleNodeOf(ProjectedRow row) {
-    return new VisibleNode(row.read(Node__.ENTITY), row.read(NodePermission__.ENTITY));
+    Node node = row.read(Node__.ENTITY);
+    Optional<ActorName> creator = row.readProjectionOptional(CREATOR, ActorName.class);
+    Optional<ActorName> modifier = row.readProjectionOptional(MODIFIER, ActorName.class);
+
+    return new VisibleNode(node, row.read(NodePermission__.ENTITY), creator, modifier);
   }
 }
