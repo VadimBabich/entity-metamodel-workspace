@@ -7,7 +7,8 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 // The access rules item by item, folded from the top down: a policy never lowers the owner of its scope or of a
-// folder above it, and raises them only if it matches them; then the owner's floor and the role's ceiling.
+// folder above it, and raises them only if it matches them; then the owner's floor and the role's ceiling. An item
+// under a trashed folder gets nothing; its own trash mark is the query's filter, not an access rule.
 final class ReferenceAccess {
 
   private static final int NONE = 0;
@@ -23,6 +24,10 @@ final class ReferenceAccess {
 
   Permission of(Caller caller, AccessTree.Item item) {
     List<AccessTree.Item> path = pathFrom(item);
+
+    if (liesUnderATrashedFolder(path)) {
+      return Permission.of(NONE, item.folder(), false);
+    }
 
     int foldedLevel = foldedFromTheTopScopeDown(path, caller);
     boolean ownsOnPath = ownsAtOrAbove(path, 0, caller);
@@ -78,6 +83,15 @@ final class ReferenceAccess {
       current = tree.parentOf(current);
     }
     return List.copyOf(path);
+  }
+
+  private boolean liesUnderATrashedFolder(List<AccessTree.Item> path) {
+    for (int depth = 1; depth < path.size(); depth++) {
+      if (tree.isTrashed(path.get(depth))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static boolean ownsAtOrAbove(List<AccessTree.Item> path, int fromDepth, Caller caller) {

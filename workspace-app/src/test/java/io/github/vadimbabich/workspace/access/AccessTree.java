@@ -3,9 +3,11 @@ package io.github.vadimbabich.workspace.access;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -21,6 +23,7 @@ final class AccessTree {
   private final Item root;
   private final Map<Long, Item> itemsById = new HashMap<>();
   private final Map<Long, List<Policy>> policiesByItem = new HashMap<>();
+  private final Set<Long> trashedIds = new HashSet<>();
   private int namesGiven;
 
   private AccessTree(FixtureDatabase fixtures, long companyId, Item root) {
@@ -140,6 +143,12 @@ final class AccessTree {
         .bind("node", item.id())
         .then()
         .block();
+
+    trashedIds.add(item.id());
+  }
+
+  boolean isTrashed(Item item) {
+    return trashedIds.contains(item.id());
   }
 
   private Item add(Item parent, short kindRank, String owner) {
