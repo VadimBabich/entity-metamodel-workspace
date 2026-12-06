@@ -4,7 +4,7 @@
 name: workspace
 
 x-seed: &seed
-  image: postgres:18.7-alpine
+  image: postgres:19.0-alpine
   profiles: ["seed"]
   environment:
     PGHOST: postgres
@@ -19,7 +19,7 @@ x-seed: &seed
 
 services:
   postgres:
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_DB: workspace
       POSTGRES_USER: workspace
@@ -39,7 +39,7 @@ services:
       retries: 20
 
   keycloak-db:
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
