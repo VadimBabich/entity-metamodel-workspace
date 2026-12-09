@@ -32,6 +32,10 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
+    ignore:
+      # A new major version starts every local database empty (compose.yaml); upgrade by hand.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
     directory: "/workspace-app"

@@ -6,7 +6,7 @@
 The reference application for [entity-metamodel](https://github.com/VadimBabich/entity-metamodel),
 typed queries for Spring Data R2DBC. It is a small document workspace (folders, files, versions,
 tags, permissions) built the way an adopter would build it: Spring Boot 4.2, WebFlux, R2DBC,
-PostgreSQL 18, an OpenAPI contract, Keycloak for identity.
+PostgreSQL 19, an OpenAPI contract, Keycloak for identity.
 
 It is a demonstration, not a product, and it is not published to any package registry.
 
