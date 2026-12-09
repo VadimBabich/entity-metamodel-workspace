@@ -27,7 +27,7 @@ services:
     ports:
       - "127.0.0.1:${WORKSPACE_DB_PORT:-15432}:5432"
     volumes:
-      # PostgreSQL 18 images keep data under a versioned directory; mount the parent.
+      # Data lives in <major>/docker below this mount: a new major version starts an empty cluster.
       - postgres-data:/var/lib/postgresql
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:

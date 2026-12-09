@@ -5,7 +5,7 @@ credential is a development default, ports are bound to 127.0.0.1, and Keycloak 
 
 | Profile | Services |
 |---|---|
-| (none) | PostgreSQL 18 (`postgres`), Keycloak 26 with its own PostgreSQL, Versity S3 Gateway (`s3`) |
+| (none) | PostgreSQL 19 (`postgres`), Keycloak 26 with its own PostgreSQL, Versity S3 Gateway (`s3`) |
 | `observability` | Prometheus, Grafana (a provisioned Prometheus data source and an overview dashboard) |
 | `app` | the application, built from `workspace-app/target/*.jar` (run `./mvnw package` first) |
 
@@ -122,6 +122,14 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 
 `smoke-test.sh` then checks the stack end to end. Only the application database is lost; Keycloak's
 data is in its own volume.
+
+### After a major PostgreSQL upgrade
+
+The image keeps its data in a directory named after the major version, inside the volume. A new major
+version therefore starts on an empty database without an error: the application migrates it, Keycloak
+imports the realm again, and the demonstration data must be seeded again (`smoke-test.sh` does it).
+The old cluster stays in the volume, unused. Keep anything made by hand with `pg_dump` on the old
+image before the upgrade, and restore it after.
 
 ## Demonstration data
 
