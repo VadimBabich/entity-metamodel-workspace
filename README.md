@@ -6,15 +6,14 @@
 The reference application for [entity-metamodel](https://github.com/VadimBabich/entity-metamodel),
 typed queries for Spring Data R2DBC. It is a small document workspace (folders, files, versions,
 tags, permissions) built the way an adopter would build it: Spring Boot 4.2, WebFlux, R2DBC,
-PostgreSQL 19, an OpenAPI contract, Keycloak for identity.
+PostgreSQL 19, an OpenAPI contract, Keycloak for identity. It is a demonstration, not a product, and
+is not published to any package registry.
 
-It is a demonstration, not a product, and it is not published to any package registry.
-
-**Status:** walking skeleton. Four endpoints read the top-level folders, a folder's children,
-everything below a folder and its folder tree through typed queries, showing a user only their
-company's items that their role and the access policies allow; the listings page with a signed
-keyset cursor. The build, the tests, the local stack and CI are in place. The features follow;
-[what it does not do yet](#what-it-does-not-do-yet) lists the gaps.
+**Status:** first cut, read-only. Seven operations read the top-level folders, a folder's children,
+everything below a folder, its folder tree, one item by id with an ETag, the items shared with the
+caller, and a file's versions. A user sees only their company's items that their role and the access
+policies allow. Listings filter, search and page with a signed keyset cursor.
+[What it does not do yet](#what-it-does-not-do-yet) lists the gaps.
 
 ## Run it
 
@@ -28,16 +27,13 @@ export CURSOR_KEY=workspace-cursor-key-local-development-only
 java -jar workspace-app/target/workspace-app-*.jar           # the API on :8080, management on :9091
 ```
 
-`CURSOR_KEY` signs the paging cursors and must be at least 32 bytes. It has no default: the
-application refuses to start without it, because a forgotten key would otherwise sign cursors with
-one anyone can read. Changing it invalidates every cursor issued before, which then answers
-`invalid-cursor`.
+`CURSOR_KEY` signs the paging cursors, must be at least 32 bytes, and has no default: a forgotten
+key must not leave cursors signed with one anyone can read. Changing it invalidates every cursor
+issued before.
 
-A new database has no companies or folders, so every request is refused until the
-[demonstration data](deploy/compose/README.md#demonstration-data) is seeded.
-
-The whole stack, including the application container, Prometheus and Grafana, seeded and checked end
-to end: each demonstration user lists exactly the folders the policies show them.
+A new database has no companies, so every request is refused until the
+[demonstration data](deploy/compose/README.md#demonstration-data) is seeded. To run the whole stack,
+application, Prometheus and Grafana included, seeded and checked end to end:
 
 ```bash
 ./mvnw -B clean package -DskipTests
@@ -46,94 +42,87 @@ deploy/compose/smoke-test.sh
 
 | Service | Address | Development credentials |
 |---|---|---|
-| Application | http://localhost:8080 (the API); health, info and the Prometheus scrape on :9091, which the container does not publish | a bearer token from Keycloak |
-| Keycloak | http://localhost:8180 (realm `workspace`) | admin `admin`/`admin`; eight demonstration users in two organizations, each with password = user name ([list](deploy/compose/README.md#keycloak)) |
+| Application | http://localhost:8080; management on :9091, not published by the container | a bearer token from Keycloak |
+| API documentation | http://localhost:8080/docs/index.html, the document at `/openapi/workspace.yaml` | none to read; a token to try an operation |
+| Keycloak | http://localhost:8180, realm `workspace` | admin `admin`/`admin`; eight users in two organizations, password = user name ([list](deploy/compose/README.md#keycloak)) |
 | PostgreSQL | localhost:15432 | `workspace_app`/`workspace-app-local-development-password`; migrations `workspace_migrator`/`workspace-migrator-local-development-password` ([roles](deploy/compose/README.md#database-roles)) |
 | S3 (Versity Gateway) | http://localhost:7070 | `workspace`/`workspace-secret-key` |
 | Prometheus | http://localhost:9090 | — |
 | Grafana | http://localhost:3000 | `admin`/`admin` |
 
-Every credential above is a default for a disposable local stack.
+Every credential above is a default for a disposable local stack. Every id the API returns is an
+opaque string: send it back as received, and never parse, order or build one.
 
 ## The library in this application
 
-Each repository's queries live in a fragment that builds them with the generated metamodels.
-Every listing joins the item to its row in the permission view, so access is decided in the same
+Each repository's queries live in a fragment that builds them from the generated metamodels. Every
+listing joins the item to its row in the permission view, so access is decided in the same
 statement:
 
 ```java
-class NodeQueriesImpl implements NodeQueries {
+@Override
+public Mono<Boolean> isListableFolder(long companyId, long folderId) {
+  Condition liveFolder = liveIn(companyId)
+      .and(Node__.ID.is(folderId))
+      .and(Node__.KIND_RANK.is(Node.FOLDER));
+  FluentSelect<Node> listableFolder = withPermissions()
+      .where(liveFolder.and(NodePermission__.CAN_LIST.is(true)));
 
-  @Override
-  public Mono<Boolean> isListableFolder(long companyId, long folderId) {
-    Condition liveFolder = liveIn(companyId)
-        .and(Node__.ID.is(folderId))
-        .and(Node__.KIND_RANK.is(Node.FOLDER));
-    FluentSelect<Node> listableFolder = withPermissions()
-        .where(liveFolder.and(NodePermission__.CAN_LIST.is(true)));
+  LOG.atDebug()
+      .addKeyValue("queryName", "isListableFolder")
+      .addKeyValue("folderId", folderId)
+      .addKeyValue("sqlPreview", () -> renderer.renderExistsProbe(listableFolder).preview())
+      .log("query");
 
-    return exists("isListableFolder", folderId, listableFolder);
-  }
+  return executor.exists(listableFolder);
+}
 
-  private static FluentSelect<Node> withPermissions() {
-    return FluentSelect.from(Node__.ENTITY)
-        .join(NodePermission__.ENTITY).on(PermissionConditions.permissionOfTheItem())
-        .alsoSelect(NodePermission__.ENTITY);
-  }
-
-  private static Condition liveIn(long companyId) {
-    return Node__.COMPANY_ID.is(companyId)
-        .and(Node__.DELETED_AT.isNull());
-  }
-
-  private Mono<Boolean> exists(String queryName, Object subject, FluentSelect<Node> probe) {
-    LOG.atDebug()
-        .addArgument(queryName)
-        .addArgument(subject)
-        .addArgument(() -> renderer.renderExistsProbe(probe).preview())
-        .log("{} {}: {}");
-
-    return executor.exists(probe);
-  }
+private static FluentSelect<Node> withPermissions() {
+  return FluentSelect.from(Node__.ENTITY)
+      .join(NodePermission__.ENTITY).on(PermissionConditions.permissionOfTheItem())
+      .alsoSelect(NodePermission__.ENTITY);
 }
 ```
 
-`Node__` and `NodePermission__` are generated from the entities at compile time; a renamed column is
-a compile error, not a runtime surprise. Derived query methods and `@Query` strings are not used.
+`Node__` and `NodePermission__` are generated at compile time, so a renamed column is a compile
+error, not a runtime surprise. No derived query methods, no `@Query` strings.
 
-What the walking skeleton shows of the library, each named by a test:
+What the first cut shows of the library, each backed by a test:
 
 | Capability | Where |
 |---|---|
-| `slice`: a page and whether another follows, with no count statement | the listings and the subtree |
-| Keyset paging, the row comparison a raw fragment, in fourteen orders each on its own index | `ListingOrder`, `ListingKeyset`, `NodeQueriesImpl.pageAfter`, `SortedListingIT` |
-| A row-comparison keyset over stored reversed columns, so an order of mixed directions seeks under row security | `OrderColumn`, `ListingPlanIT` |
-| The raw door with bound values: fuzzy name search by pg_trgm, the distance as an `ExpressionSort` and in the keyset | `NameSearch`, `OrderColumn.DISTANCE_TO_SEARCH`, `FuzzySearchIT` |
-| The raw door over jsonb: metadata containment, the pair bound and built into JSON by the database | `MetadataSearch`, `MetadataSearchIT` |
-| A jsonb column read as a value type through a registered converter | `UserMetadata`, `ConversionConfiguration`, `ConversionConfigurationTest` |
-| `exists` | the checks that a folder may be listed and that a cursor's item is still listed |
-| A join that also selects the joined entity | each item with its permission row, `NodeQueriesImpl` |
-| One table joined twice by left outer join, read as an optional interface projection the library checks against the entity | an item's creator and last modifier named from `app_user`, absent for a user never seen, `NodeQueriesImpl.withActorNames`, `FolderListingIT` |
-| A schema-qualified view as an entity | `acl.node_permission`, mapped by `NodePermission` |
-| A record as a DTO projection of the selected entity | a tree's folder read as `FolderInTree`, `FolderTreeIT` |
-| A view over a recursive walk, read for one root through an ordinary join | the paged subtree: `acl.subtree_permission`, mapped by `SubtreePermission`, `SubtreeListingIT` |
-| The raw door calling a database function with bound arguments, as an `in` condition | the bounded tree's membership, `TreeMembership`, `FolderTreeIT` |
+| `slice`: a page and whether another follows, without a count | the listings and the subtree |
+| Keyset paging in fourteen orders, each on its own index | `ListingOrder`, `ListingKeyset`, `SortedListingIT` |
+| A row-comparison keyset over stored reversed columns, so mixed directions still seek under row security | `OrderColumn`, `ListingPlanIT` |
+| The raw door with bound values: pg_trgm fuzzy search, its distance as an `ExpressionSort` and in the keyset | `NameSearch`, `OrderColumn.DISTANCE_TO_SEARCH`, `FuzzySearchIT` |
+| The raw door over jsonb: metadata containment built by the database | `MetadataSearch`, `MetadataSearchIT` |
+| A jsonb column read as a value type through a registered converter | `UserMetadata`, `ConversionConfigurationTest` |
+| `exists` | listable-folder and cursor-anchor checks |
+| A join that also selects the joined entity | each item with its permission row |
+| One table joined twice by left outer join, read as an optional interface projection | creator and modifier from `app_user`, `NodeQueriesImpl.withActorNames`, `FolderListingIT` |
+| A schema-qualified view as an entity | `acl.node_permission` as `NodePermission` |
+| A record as a DTO projection | a tree's folder as `FolderInTree`, `FolderTreeIT` |
+| A view over a recursive walk, read for one root through a join that binds a value | `acl.subtree_permission`, `PermissionConditions.permissionOfTheItemBelow`, `SubtreeListingIT` |
+| The raw door calling a database function as an `in` condition | the bounded tree, `TreeMembership`, `FolderTreeIT` |
+| `one`, its `NonUniqueRowException` answered as a generic 500 | an item by id, `ItemByIdIT`, `NodeQueriesImplTest` |
+| `first` over an ordered select | a file's current version, `VersionQueriesImpl.currentVersionOf` |
+| `page` without a count when the page tells the total | a file's versions, `VersionPageIT` |
+| A join to a view over a set-returning function | shared with me, `acl.shared_permission`, `SharedItemsIT` |
+| Typed `gte`, `lt`, `in`, escaped `like`, and a parenthesised `or` that never widens the listing | `ListingFilterConditions`, `FilteredListingIT` |
 | `RenderedStatement.preview()` | every fragment's `DEBUG` line |
 
-Each fragment logs its typed queries as the library renders them, with bound values withheld. The
-fragments are the only loggers in the `directory` and `folders` packages, so setting both to `DEBUG`
-shows every typed query:
+Each fragment logs its typed queries as the library renders them, bound values withheld. They are
+the only loggers in the `directory` and `folders` packages, so this shows every typed query:
 
 ```bash
 export LOGGING_LEVEL_IO_GITHUB_VADIMBABICH_WORKSPACE_DIRECTORY=DEBUG
 export LOGGING_LEVEL_IO_GITHUB_VADIMBABICH_WORKSPACE_FOLDERS=DEBUG
 ```
 
-It is for diagnosis: switch it on briefly, as every query then writes an entry of a kilobyte or more
-on the request thread. A preview spans several lines, one per bound value, so read it with
-`LOG_FORMAT=ecs`, as the compose stack sets it. A paged query is previewed before its window, with
-the page size beside it, and writes are not previewed; the driver's logger
-`io.r2dbc.postgresql.QUERY` shows every statement as sent.
+Switch it on briefly: each query then writes a kilobyte or more on the request thread. With
+`LOG_FORMAT=ecs` the preview is the JSON member `sqlPreview`; [docs/logging.md](docs/logging.md)
+lists every key. Writes are not previewed; the driver's logger `io.r2dbc.postgresql.QUERY` shows
+every statement as sent.
 
 ## Layout
 
@@ -147,17 +136,17 @@ docs/                 documentation and code styles
 
 ## What it does not do yet
 
-- **Reads only.** There is no upload, download, rename, move, trash or policy operation yet; the
-  demonstration folders and policies come from the compose seed.
+- **Reads only.** No upload, download, rename, move, trash or policy operation; the demonstration
+  folders and policies come from the compose seed.
 - **Paging gives no snapshot.** An item renamed or moved between pages may be skipped or listed
-  twice, and a cursor whose item was trashed answers `invalid-cursor`.
-- **A subtree page reads the whole subtree.** Sorting across folders has no index to seek on, so
-  its cost grows with the number of items below the folder. One caller runs one such read at a time
-  and an instance three; the next is refused with 429 or 503 and `Retry-After`.
-- **No browser UI.**
+  twice; a cursor whose item was trashed answers `invalid-cursor`.
+- **A subtree page reads the whole subtree**, so its cost grows with the items below the folder.
+- **The shared list reads the company's live items on every page:** about 60 ms with 10,000 of
+  20,000 items shared, 290 ms with 50,000 of 100,000. For both, one caller runs one such read at a
+  time and an instance three; the next gets 429 or 503 with `Retry-After`.
+- **No export or import, and no browser UI** beyond Swagger UI.
 
-[docs/architecture.md](docs/architecture.md) describes the data model, who sees what and the
-paging.
+[docs/architecture.md](docs/architecture.md) describes the data model, who sees what, and paging.
 
 ## Contributing and security
 
