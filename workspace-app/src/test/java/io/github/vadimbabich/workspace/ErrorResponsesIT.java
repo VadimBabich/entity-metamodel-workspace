@@ -70,7 +70,7 @@ class ErrorResponsesIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"0", "abc"})
+  @ValueSource(strings = {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "~", "a.b"})
   void aViolatedPathParameterIsAnInvalidRequestProblem(String folderId) {
     String path = "/api/v1/folders/" + folderId + "/children";
 
@@ -79,6 +79,7 @@ class ErrorResponsesIT {
     assertThat(problem)
         .containsEntry("type", ProblemTypes.BASE + "invalid-request")
         .containsEntry("instance", path);
+    assertThat(String.valueOf(problem.get("detail"))).doesNotContain(folderId);
   }
 
   @Test

@@ -4,6 +4,7 @@ import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPa
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectRefusal;
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
 import static io.github.vadimbabich.workspace.support.ListingRequests.treePath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.wireIdOf;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_REQUEST;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.ITEM_NOT_FOUND;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
@@ -81,7 +82,8 @@ class FolderTreeIT {
 
     assertThat(tree.getFolders())
         .extracting(TreeFolder::getName, TreeFolder::getParentId, TreeFolder::getDepth)
-        .containsExactly(tuple("Alpha", projects, 1), tuple("Leaf", projects, 1), tuple("Deep", alpha, 2));
+        .containsExactly(
+            tuple("Alpha", wireIdOf(projects), 1), tuple("Leaf", wireIdOf(projects), 1), tuple("Deep", wireIdOf(alpha), 2));
     assertThat(tree.getTruncated()).isFalse();
   }
 
@@ -123,8 +125,8 @@ class FolderTreeIT {
   @MethodSource("callersOfDifferentReach")
   @DisplayName("holds exactly the folders that walking the children listings reaches within the depth")
   void holdsExactlyTheFoldersThatWalkingTheChildrenListingsReaches(JwtMutator caller) {
-    List<Long> reachedByBrowsing = new ArrayList<>();
-    collectFoldersByBrowsing(projects, 3, caller, reachedByBrowsing);
+    List<String> reachedByBrowsing = new ArrayList<>();
+    collectFoldersByBrowsing(wireIdOf(projects), 3, caller, reachedByBrowsing);
 
     FolderTree tree = treeOf(projects, "?depth=3", caller);
 
@@ -181,7 +183,7 @@ class FolderTreeIT {
         .expectStatus().isForbidden();
   }
 
-  private void collectFoldersByBrowsing(long folderId, int levelsLeft, JwtMutator caller, List<Long> reached) {
+  private void collectFoldersByBrowsing(String folderId, int levelsLeft, JwtMutator caller, List<String> reached) {
     if (levelsLeft == 0) {
       return;
     }

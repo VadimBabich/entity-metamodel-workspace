@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -23,7 +24,6 @@ import org.junit.jupiter.api.Test;
 
 class ContractTest {
 
-  private static final long LARGEST_EXACT_JSON_INTEGER = 9007199254740991L;
   private static final Pattern LOWER_CAMEL_CASE = Pattern.compile("[a-z][a-zA-Z0-9]*");
   private static final Pattern UPPER_SNAKE_CASE = Pattern.compile("[A-Z][A-Z0-9]*(_[A-Z0-9]+)*");
   private static final Pattern SORT_KEY = Pattern.compile("-?[a-z][a-zA-Z0-9]*");
@@ -33,6 +33,8 @@ class ContractTest {
   private static final String SHARED_RESPONSE = "#/components/responses/";
   private static final String SHARED_SCHEMA = "#/components/schemas/";
   private static final String SHARED_PARAMETER = "#/components/parameters/";
+  private static final String IDENTIFIER_REFERENCE = SHARED_SCHEMA + "Identifier";
+  private static final String IDENTIFIER_PATTERN = "^[A-Za-z0-9_-]+$";
   private static final int MAXIMUM_NESTING = 3;
   private static final String API_ID = "55c74d5c-1319-4efe-91fa-ecdd7d7159ba";
 
@@ -184,39 +186,75 @@ class ContractTest {
   }
 
   @Test
-  void pathParametersAreIdentifiersNeverNamesOrPaths() {
+  void everyPathParameterIsTheSharedIdentifier() {
     for (Operation operation : ContractDocument.operations()) {
       for (Map<?, ?> parameter : parametersOf(operation)) {
-        if (!"path".equals(parameter.get("in"))) {
-          continue;
+        if ("path".equals(parameter.get("in"))) {
+          assertThat(entriesOf(mapOf(parameter.get("schema"))))
+              .as("%s %s, path parameter %s", operation.method(), operation.path(), parameter.get("name"))
+              .containsEntry("$ref", IDENTIFIER_REFERENCE);
         }
-
-        Map<?, ?> schema = resolved(mapOf(parameter.get("schema")));
-
-        assertThat(entriesOf(schema)).as("path parameter %s", parameter.get("name")).containsEntry("type", "integer");
       }
     }
   }
 
   @Test
-  void everyIdentifierIsAPositiveIntegerThatJsonCarriesExactly() {
-    List<Map<?, ?>> identifierSchemas = new ArrayList<>();
+  void theIdentifierIsABoundedOpaqueString() {
+    assertThat(entriesOf(identifierSchema()))
+        .containsEntry("type", "string")
+        .containsEntry("minLength", 1)
+        .containsEntry("maxLength", 64)
+        .containsEntry("pattern", IDENTIFIER_PATTERN)
+        .doesNotContainKeys("format", "minimum", "maximum");
+  }
 
-    for (Operation operation : ContractDocument.operations()) {
-      for (Map<?, ?> parameter : parametersOf(operation)) {
-        if (isIdentifierName(textOf(parameter.get("name")))) {
-          identifierSchemas.add(resolved(mapOf(parameter.get("schema"))));
+  @Test
+  void everyMemberNamedAsAnIdentifierIsTheSharedIdentifier() {
+    List<Map<?, ?>> identifierMembers = new ArrayList<>();
+
+    for (Object schema : schemas().values()) {
+      Map<?, ?> definition = mapOf(schema);
+
+      if (definition.containsKey("properties")) {
+        for (Map.Entry<?, ?> property : mapOf(definition.get("properties")).entrySet()) {
+          if (isIdentifierName(String.valueOf(property.getKey()))) {
+            identifierMembers.add(mapOf(property.getValue()));
+          }
         }
       }
     }
 
-    identifierSchemas.addAll(propertiesNamed(ContractTest::isIdentifierName));
+    assertThat(identifierMembers).isNotEmpty().allSatisfy(member -> assertThat(entriesOf(member))
+        .containsEntry("$ref", IDENTIFIER_REFERENCE));
+  }
 
-    assertThat(identifierSchemas).isNotEmpty().allSatisfy(schema -> assertThat(entriesOf(schema))
-        .containsEntry("type", "integer")
-        .containsEntry("format", "int64")
-        .containsEntry("minimum", 1)
-        .containsEntry("maximum", LARGEST_EXACT_JSON_INTEGER));
+  @Test
+  void theIdentifierPatternAdmitsAUuidAndALongDecimalAndNoPathSyntax() {
+    Pattern identifierPattern = Pattern.compile(IDENTIFIER_PATTERN);
+
+    assertThat(List.of("0190b8e4-5c3a-7d2e-9f10-2a3b4c5d6e7f", "9223372036854775807", "ab_C-9"))
+        .allMatch(admitted -> identifierPattern.matcher(admitted).matches());
+    assertThat(List.of(".", "..", "~", "/", "%", "a b", ""))
+        .noneMatch(refused -> identifierPattern.matcher(refused).matches());
+  }
+
+  @Test
+  void noIdentifierDescriptionCallsItANumber() {
+    List<String> descriptions = new ArrayList<>();
+    descriptions.add(textOf(identifierSchema().get("description")));
+    descriptions.add(textOf(mapOf(mapOf(mapOf(CONTRACT_DOCUMENT.get("components")).get("responses"))
+        .get("ItemNotFound")).get("description")));
+
+    for (Operation operation : ContractDocument.operations()) {
+      for (Map<?, ?> parameter : parametersOf(operation)) {
+        if ("path".equals(parameter.get("in"))) {
+          descriptions.add(textOf(parameter.get("description")));
+        }
+      }
+    }
+
+    assertThat(descriptions).hasSize(5).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+        .doesNotContain("number", "integer", "numeric"));
   }
 
   @Test
@@ -318,6 +356,10 @@ class ContractTest {
     }
 
     return sortKeySchemas;
+  }
+
+  private static Map<?, ?> identifierSchema() {
+    return mapOf(schemas().get("Identifier"));
   }
 
   private static Map<?, ?> schemas() {

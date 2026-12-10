@@ -17,6 +17,7 @@ import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.ListingOrder;
+import io.github.vadimbabich.workspace.web.WireIdentifiers;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -72,7 +73,7 @@ class FoldersController implements FoldersApi {
 
   @Override
   public Mono<NodePage> listFolderChildren(
-      Long folderId,
+      String folderId,
       @Nullable List<@Nullable ListingSortKey> sort, @Nullable String q,
       @Nullable Long sizeGte, @Nullable Long sizeLte,
       @Nullable OffsetDateTime createdFrom, @Nullable OffsetDateTime createdBefore,
@@ -80,6 +81,7 @@ class FoldersController implements FoldersApi {
       @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
       @Nullable String contentTypePrefix, @Nullable List<@Nullable String> metadata,
       Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+    long storedFolderId = WireIdentifiers.storedIdOf(folderId);
     ListingOrder order = RequestedOrders.orderOf(sort, q);
     ListingFilters filters = new RequestedFilters(
         q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
@@ -87,13 +89,13 @@ class FoldersController implements FoldersApi {
         .toListingFilters();
 
     return Caller.current()
-        .flatMap(caller -> listing.children(caller, folderId, order, filters, limit, cursor))
+        .flatMap(caller -> listing.children(caller, storedFolderId, order, filters, limit, cursor))
         .map(FoldersController::pageOf);
   }
 
   @Override
   public Mono<NodePage> listFolderDescendants(
-      Long folderId,
+      String folderId,
       @Nullable List<@Nullable ListingSortKey> sort, @Nullable String q,
       @Nullable Long sizeGte, @Nullable Long sizeLte,
       @Nullable OffsetDateTime createdFrom, @Nullable OffsetDateTime createdBefore,
@@ -101,6 +103,7 @@ class FoldersController implements FoldersApi {
       @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
       @Nullable String contentTypePrefix, @Nullable List<@Nullable String> metadata,
       Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+    long storedFolderId = WireIdentifiers.storedIdOf(folderId);
     ListingOrder order = RequestedOrders.orderOf(sort, q);
     ListingFilters filters = new RequestedFilters(
         q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
@@ -108,14 +111,16 @@ class FoldersController implements FoldersApi {
         .toListingFilters();
 
     return Caller.current()
-        .flatMap(caller -> admittedDescendants(caller, folderId, order, filters, limit, cursor))
+        .flatMap(caller -> admittedDescendants(caller, storedFolderId, order, filters, limit, cursor))
         .map(FoldersController::pageOf);
   }
 
   @Override
-  public Mono<FolderTree> getFolderTree(Long folderId, Integer depth, ServerWebExchange exchange) {
+  public Mono<FolderTree> getFolderTree(String folderId, Integer depth, ServerWebExchange exchange) {
+    long storedFolderId = WireIdentifiers.storedIdOf(folderId);
+
     return Caller.current()
-        .flatMap(caller -> trees.treeBelow(caller, folderId, depth))
+        .flatMap(caller -> trees.treeBelow(caller, storedFolderId, depth))
         .map(FoldersController::treeOf);
   }
 
@@ -131,7 +136,9 @@ class FoldersController implements FoldersApi {
 
     for (VisibleNode visibleNode : visiblePage.nodes()) {
       Node item = toContract(visibleNode);
-      parentIdShownIn(visiblePage.scope(), visibleNode).ifPresent(item::parentId);
+      Optional<Long> shownParentId = parentIdShownIn(visiblePage.scope(), visibleNode);
+
+      shownParentId.map(WireIdentifiers::wireFormOf).ifPresent(item::parentId);
 
       items.add(item);
     }
@@ -159,9 +166,10 @@ class FoldersController implements FoldersApi {
     Actor creator = actorOf(node.createdBy(), visibleNode.creator());
     Actor modifier = actorOf(node.modifiedBy(), visibleNode.modifier());
     Map<String, String> metadataShown = metadataShownTo(visibleNode);
+    String itemId = WireIdentifiers.wireFormOf(Objects.requireNonNull(node.id()));
 
     Node item = new Node(
-        node.id(), kind, node.name(), createdAt, creator, modifiedAt, modifier, metadataShown, capabilities);
+        itemId, kind, node.name(), createdAt, creator, modifiedAt, modifier, metadataShown, capabilities);
 
     item.contentType(node.contentType());
     StoredMediaKinds.kindOf(node.mediaKind()).ifPresent(item::mediaKind);
@@ -211,9 +219,10 @@ class FoldersController implements FoldersApi {
 
     for (BoundedTree.Entry entry : boundedTree.entries()) {
       BranchFolder folder = entry.folder();
+      String folderId = WireIdentifiers.wireFormOf(folder.id());
+      String parentId = WireIdentifiers.wireFormOf(folder.parentId());
 
-      folders.add(new TreeFolder(
-          folder.id(), folder.parentId(), folder.name(), entry.depth(), folder.hasSubfolders()));
+      folders.add(new TreeFolder(folderId, parentId, folder.name(), entry.depth(), folder.hasSubfolders()));
     }
 
     return new FolderTree(folders, boundedTree.truncated());

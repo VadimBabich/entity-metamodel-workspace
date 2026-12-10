@@ -95,12 +95,32 @@ class WorkspaceApplicationIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"0", "-1", "9007199254740992", "abc"})
-  void aFolderIdOutsideTheContractIsABadRequest(String folderId) {
+  @ValueSource(strings = {
+      "0", "02", "-1", "abc", "9007199254740992", "12345678901234567", "9223372036854775808",
+      "0190b8e4-5c3a-7d2e-9f10-2a3b4c5d6e7f"})
+  void aFolderIdTheContractAdmitsButNoFolderCarriesIsNotFound(String folderId) {
+    client.mutateWith(TestCallers.acmeMember())
+        .get().uri("/api/v1/folders/" + folderId + "/children")
+        .exchange()
+        .expectStatus().isNotFound();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"+2", "a b", "~", "a.b", "...", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+  void aFolderIdTheContractRefusesIsABadRequest(String folderId) {
     client.mutateWith(TestCallers.acmeMember())
         .get().uri("/api/v1/folders/" + folderId + "/children")
         .exchange()
         .expectStatus().isBadRequest();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"/api/v1/folders/~/children", "/api/v1/folders/~/descendants", "/api/v1/folders/~/tree"})
+  void aCallerHoldingNoRoleIsRefusedBeforeTheIdIsRead(String path) {
+    client.mutateWith(TestCallers.holdingNoRole(TestCallers.acmeMember()))
+        .get().uri(path)
+        .exchange()
+        .expectStatus().isForbidden();
   }
 
   @Test

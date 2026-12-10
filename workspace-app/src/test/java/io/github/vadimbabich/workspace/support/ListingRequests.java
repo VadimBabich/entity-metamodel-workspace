@@ -18,16 +18,24 @@ public final class ListingRequests {
   private ListingRequests() {
   }
 
+  public static String wireIdOf(long fixtureId) {
+    return String.valueOf(fixtureId);
+  }
+
   public static String childrenPath(long folderId) {
-    return "/api/v1/folders/" + folderId + "/children";
+    return childrenPath(wireIdOf(folderId));
+  }
+
+  public static String childrenPath(String wireFolderId) {
+    return "/api/v1/folders/" + wireFolderId + "/children";
   }
 
   public static String descendantsPath(long folderId) {
-    return "/api/v1/folders/" + folderId + "/descendants";
+    return "/api/v1/folders/" + wireIdOf(folderId) + "/descendants";
   }
 
   public static String treePath(long folderId) {
-    return "/api/v1/folders/" + folderId + "/tree";
+    return "/api/v1/folders/" + wireIdOf(folderId) + "/tree";
   }
 
   public static NodePage pageAt(WebTestClient client, String pathAndQuery, JwtMutator caller) {
