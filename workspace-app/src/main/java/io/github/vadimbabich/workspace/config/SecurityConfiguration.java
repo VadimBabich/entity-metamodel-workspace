@@ -4,6 +4,7 @@ import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointPr
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
@@ -20,6 +21,10 @@ import reactor.core.publisher.Mono;
 class SecurityConfiguration {
 
   private static final String LOWEST_API_ROLE = "list";
+  private static final String[] API_DOCUMENTATION = {
+      "/openapi/workspace.yaml", "/docs/index.html", "/docs/swagger-initializer.js",
+      "/webjars/swagger-ui/swagger-ui-bundle.js", "/webjars/swagger-ui/swagger-ui-standalone-preset.js",
+      "/webjars/swagger-ui/swagger-ui.css"};
 
   // The chain also applies on the unpublished management port, so health, info and the scrape stay open by path.
   // The API's lowest role is required before the caller is resolved, so a token without a role writes nothing;
@@ -48,6 +53,10 @@ class SecurityConfiguration {
             managementBasePath + "/health/**",
             managementBasePath + "/prometheus",
             managementBasePath + "/info")
+        .permitAll();
+
+    exchanges
+        .pathMatchers(HttpMethod.GET, API_DOCUMENTATION)
         .permitAll();
 
     exchanges
