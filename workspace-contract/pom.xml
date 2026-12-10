@@ -50,6 +50,14 @@
   </dependencies>
 
   <build>
+    <!-- The authored document ships in the jar, so the application serves the very file the interfaces were generated
+         from. -->
+    <resources>
+      <resource>
+        <directory>src/main/openapi</directory>
+        <targetPath>static/openapi</targetPath>
+      </resource>
+    </resources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
