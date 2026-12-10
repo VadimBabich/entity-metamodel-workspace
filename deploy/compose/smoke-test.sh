@@ -29,9 +29,20 @@ readonly GRAFANA_URL='http://localhost:3000'
 readonly TOP_LEVEL_PATH='/api/v1/top-level-folders'
 readonly ATTEMPTS=60
 readonly RETRY_INTERVAL_SECONDS=2
+readonly LOG_ATTEMPTS=3
 readonly UNKNOWN_FOLDER_ID=9007199254740991
 readonly ACME_TOP_LEVEL_FOLDERS=3
 readonly GLOBEX_TOP_LEVEL_FOLDERS=1
+readonly HANDBOOK_ITEMS='FOLDER:drafts,FILE:brief.txt,FILE:budget.txt'
+
+readonly DOCUMENTATION_PATHS=(
+  /openapi/workspace.yaml
+  /docs/index.html
+  /docs/swagger-initializer.js
+  /webjars/swagger-ui/swagger-ui-bundle.js
+  /webjars/swagger-ui/swagger-ui-standalone-preset.js
+  /webjars/swagger-ui/swagger-ui.css
+)
 
 # username, company, the top level as name=read, sorted. frank's handbook is list-only for others,
 # carol's unshared folder is hidden from others, and carol's role is list.
@@ -63,6 +74,22 @@ folders = ",".join(folder["name"] + "@" + str(folder["depth"]) for folder in tre
 print(folders + " truncated=" + str(tree["truncated"]).lower())
 '
 
+readonly ID_OF_THE_NAMED_ITEM='
+import json, sys
+
+wanted_name = sys.argv[1]
+named_items = []
+
+for item in json.load(sys.stdin)["items"]:
+    if item["name"] == wanted_name:
+        named_items.append(item)
+
+if len(named_items) != 1:
+    sys.exit("expected one item named " + wanted_name + ", found " + str(len(named_items)))
+
+print(named_items[0]["id"])
+'
+
 readonly ITEM_IDS='
 import json, sys
 for item in json.load(sys.stdin)["items"]:
@@ -81,6 +108,46 @@ if targets:
     print(targets[0]["health"])
 else:
     print("none")
+'
+
+readonly REFUSED_REQUEST_LINE='
+import json
+import sys
+
+REFUSAL_MESSAGE = "A valid token was refused"
+SERVICE_MEMBERS = ("name", "version", "environment")
+expected_refusals = int(sys.argv[1])
+
+lines = sys.stdin.read().splitlines()
+first_line = json.loads(lines[0])
+service = first_line["service"]
+
+for member in SERVICE_MEMBERS:
+    if not service.get(member):
+        sys.exit("the first line has no service." + member)
+
+if not service.get("node", {}).get("name"):
+    sys.exit("the first line has no service.node.name")
+
+if not first_line["@timestamp"].endswith("Z"):
+    sys.exit("the first line has no UTC timestamp")
+
+if not first_line.get("log", {}).get("level") or not first_line.get("log", {}).get("logger"):
+    sys.exit("the first line has no log.level or log.logger")
+
+if not first_line.get("message") or not first_line.get("ecs", {}).get("version"):
+    sys.exit("the first line has no message or ecs.version")
+
+refusals = []
+
+for line in lines:
+    if line.startswith("{") and json.loads(line).get("message") == REFUSAL_MESSAGE:
+        refusals.append(json.loads(line))
+
+if len(refusals) != expected_refusals:
+    sys.exit("expected " + str(expected_refusals) + " refusal lines, found " + str(len(refusals)))
+
+print(refusals[-1]["http"]["request"]["id"])
 '
 
 log_info() {
@@ -134,17 +201,39 @@ query_value() {
   "${COMPOSE[@]}" exec -T postgres psql -U workspace -d workspace -tAc "$1"
 }
 
+disable_user() {
+  local username="$1"
+
+  if ! query_value "update app_user set enabled = false where username = '${username}'" > /dev/null; then
+    fail "${username}'s user row could not be disabled"
+  fi
+}
+
+enable_user() {
+  local username="$1"
+
+  if ! query_value "update app_user set enabled = true where username = '${username}'" > /dev/null; then
+    fail "${username}'s user row could not be enabled"
+  fi
+}
+
+# Carol sees every top-level folder of acme, so her listing names each one, hidden ones included. The id is taken as
+# the API wrote it: it is opaque.
 acme_folder_id() {
   local folder_name="$1"
+  local carol_token
+  local top_level_page
   local folder_id
 
-  if ! folder_id="$(query_value "select node.node_id from node join company using (company_id)
-    where company.alias = 'acme' and node.name = '${folder_name}'")"; then
-    fail "the id of acme's folder ${folder_name} could not be read"
+  carol_token="$(token_for carol)"
+  top_level_page="$(page_at carol "${carol_token}" "${TOP_LEVEL_PATH}?limit=100")"
+
+  if ! folder_id="$(printf '%s' "${top_level_page}" | python3 -c "${ID_OF_THE_NAMED_ITEM}" "${folder_name}")"; then
+    fail "carol's top level holds no single folder named ${folder_name}; the reason is above"
   fi
 
-  if [[ ! "${folder_id}" =~ ^[0-9]+$ ]]; then
-    fail "acme has no single folder named ${folder_name}: the query returned [${folder_id}]"
+  if [[ ! "${folder_id}" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    fail "the id of ${folder_name} is not an identifier the contract admits: [${folder_id}]"
   fi
 
   printf '%s' "${folder_id}"
@@ -266,6 +355,7 @@ is_one_of() {
 check_unauthenticated_calls() {
   local scrape_status
   local anonymous_status
+  local documentation_path
 
   scrape_status="$(anonymous_status_for /actuator/prometheus)"
   if [ "${scrape_status}" != "404" ]; then
@@ -278,6 +368,14 @@ check_unauthenticated_calls() {
     fail "a call without a token answered ${anonymous_status}, expected 401"
   fi
   log_info "a call without a token is refused (401)"
+
+  for documentation_path in "${DOCUMENTATION_PATHS[@]}"; do
+    anonymous_status="$(anonymous_status_for "${documentation_path}")"
+    if [ "${anonymous_status}" != "200" ]; then
+      fail "${documentation_path} without a token answered ${anonymous_status}, expected 200"
+    fi
+  done
+  log_info "the API document and Swagger UI are served without a token"
 }
 
 check_subtree_and_tree() {
@@ -292,7 +390,7 @@ check_subtree_and_tree() {
 
   page="$(page_at frank "${frank_token}" "/api/v1/folders/${handbook_id}/descendants")"
   items="$(read_page "frank's handbook subtree" "${ITEMS_IN_ORDER}" "${page}")"
-  if [ "${items}" != "FOLDER:drafts,FILE:brief.txt,FILE:budget.txt" ]; then
+  if [ "${items}" != "${HANDBOOK_ITEMS}" ]; then
     fail "frank's handbook subtree lists [${items}], expected its subfolder first, then its two files by name"
   fi
   log_info "frank lists everything below the handbook"
@@ -428,7 +526,7 @@ check_children() {
   page="$(page_at frank "${frank_token}" "/api/v1/folders/${handbook_id}/children")"
   items="$(read_page "frank's handbook" "${ITEMS_IN_ORDER}" "${page}")"
 
-  if [ "${items}" != "FOLDER:drafts,FILE:brief.txt,FILE:budget.txt" ]; then
+  if [ "${items}" != "${HANDBOOK_ITEMS}" ]; then
     fail "frank's handbook lists [${items}], expected its subfolder first, then its two files by name"
   fi
   log_info "frank lists the handbook's children, folders first"
@@ -522,6 +620,90 @@ check_refusals() {
   log_info "a token issued for another audience (alice through admin-cli) is refused (401)"
 }
 
+check_log_lines() {
+  local ivan_token
+  local refusals_before
+  local refused_response
+  local request_status=0
+  local refused_status
+  local application_log
+  local refused_request_id
+
+  ivan_token="$(token_for ivan)"
+  refusals_before="$(refusal_line_count)"
+
+  disable_user ivan
+
+  # The status is captured rather than failed on, so ivan is enabled again before any failure is reported.
+  refused_response="$(api_get "${ivan_token}" "${TOP_LEVEL_PATH}")" || request_status=$?
+
+  enable_user ivan
+
+  if [ "${request_status}" -ne 0 ]; then
+    fail "GET ${TOP_LEVEL_PATH} as the disabled ivan did not complete (curl exit ${request_status})"
+  fi
+
+  refused_status="$(status_of "${refused_response}")"
+  if [ "${refused_status}" != "401" ]; then
+    fail "a disabled user's request answered ${refused_status}, expected 401"
+  fi
+
+  wait_for_refusal_lines "$((refusals_before + 1))"
+  application_log="$(application_log_lines)"
+
+  if ! refused_request_id="$(printf '%s\n' "${application_log}" \
+    | python3 -c "${REFUSED_REQUEST_LINE}" "$((refusals_before + 1))")"; then
+    fail "the application's log is not the ECS lines it should be; the reason is above"
+  fi
+
+  log_info "the first log line names the service and the refused request ${refused_request_id} has its own line"
+}
+
+application_log_lines() {
+  local application_log
+
+  if ! application_log="$("${COMPOSE[@]}" logs --no-log-prefix --no-color app)"; then
+    fail "the application's log could not be read"
+  fi
+  if [ -z "${application_log}" ]; then
+    fail "the application wrote no log line"
+  fi
+
+  printf '%s\n' "${application_log}"
+}
+
+# Docker copies a container's output into its log asynchronously, so a line written before the response can still be
+# in transit when the response arrives.
+wait_for_refusal_lines() {
+  local expected_refusals="$1"
+  local attempt=1
+
+  while [ "${attempt}" -le "${LOG_ATTEMPTS}" ]; do
+    if [ "$(refusal_line_count)" -ge "${expected_refusals}" ]; then
+      return 0
+    fi
+
+    sleep "${RETRY_INTERVAL_SECONDS}"
+    attempt=$((attempt + 1))
+  done
+}
+
+refusal_line_count() {
+  local application_log
+  local refusal_lines
+  local grep_status=0
+
+  application_log="$(application_log_lines)"
+  refusal_lines="$(printf '%s\n' "${application_log}" | grep -c '"message":"A valid token was refused"')" \
+    || grep_status=$?
+
+  if [ "${grep_status}" -gt 1 ]; then
+    fail "counting the refusal lines failed (grep exit ${grep_status})"
+  fi
+
+  printf '%s' "${refusal_lines}"
+}
+
 wait_for() {
   local description="$1"
   local url="$2"
@@ -605,6 +787,9 @@ main() {
   run_seed seed-companies "the demonstration companies"
   run_seed seed-content "the demonstration folders and policies"
 
+  # A run stopped while check_log_lines held ivan disabled must not fail the next one.
+  enable_user ivan
+
   check_identities
   check_unauthenticated_calls
   check_listings
@@ -615,6 +800,7 @@ main() {
   check_wider_policy_inside
   check_stored_subject
   check_refusals
+  check_log_lines
   check_management_endpoint_takes_its_own_parameters
   check_prometheus_scrapes_the_application
   wait_for "Grafana" "${GRAFANA_URL}/api/health"

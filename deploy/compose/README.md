@@ -6,7 +6,7 @@ credential is a development default, ports are bound to 127.0.0.1, and Keycloak 
 | Profile | Services |
 |---|---|
 | (none) | PostgreSQL 19 (`postgres`), Keycloak 26 with its own PostgreSQL, Versity S3 Gateway (`s3`) |
-| `observability` | Prometheus, Grafana (a provisioned Prometheus data source and an overview dashboard) |
+| `observability` | Prometheus, Grafana with a provisioned data source and an overview dashboard |
 | `app` | the application, built from `workspace-app/target/*.jar` (run `./mvnw package` first) |
 
 ```bash
@@ -16,42 +16,37 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 ```
 
 `smoke-test.sh` starts everything, seeds the demonstration data and checks the stack end to end:
-each demonstration user lists exactly the folders the policies show them, with the capabilities their
-role allows; a user without a role is answered 403; another company's folders and a hidden one answer
-404; a folder is paged with its cursor; its subtree and its folder tree are read; the management
-port serves a scrape filtered by `includedNames`; and Prometheus scrapes the application.
-`perf-smoke.sh` then runs k6 against that stack, with the load and the failure threshold set in
-`perf/smoke.js`. It prints the 95th-percentile response time but
-never fails on it. CI runs both on every push.
+
+- each user sees exactly the folders and capabilities their policies and role allow;
+- refusals and hiding work: 403 without a role, 404 for another company's or a hidden folder;
+- paging by cursor, the subtree and the folder tree;
+- ECS log lines, including the refusal of a disabled user;
+- the management scrape and Prometheus.
+
+`perf-smoke.sh` then runs k6 against the stack, with load and failure threshold in `perf/smoke.js`;
+it prints the 95th percentile but never fails on it. CI runs both on every push.
 
 ## Keycloak
 
-The realm `workspace` is imported at start-up from `keycloak/import/workspace-realm.json`. Its
-clients:
+The realm `workspace` is imported from `keycloak/import/workspace-realm.json`. Its clients:
 
-- `workspace-api`: bearer-only; nothing signs in through it, it holds the API's roles;
-- `workspace-ui`: public client, authorization code with PKCE, for the future UI;
+- `workspace-api`: bearer-only, holds the API's roles;
+- `workspace-ui`: public, authorization code with PKCE, for the future UI;
 - `workspace-dev-cli`: password grant, for `curl` against the local stack only.
 
 No client has a secret or a service account: the application never calls the Admin API, and Guards
 refuses a realm file that adds either.
 
-A user's access token carries `sub`, `preferred_username`, `email`, the audience `workspace-api`,
-`azp` naming the client it was issued to, exactly one `organization` alias and the API's roles under
-`resource_access.workspace-api.roles`. It carries no realm role: the application reads none.
+A token carries `sub`, `preferred_username`, `email`, the audience `workspace-api`, `azp`, exactly
+one `organization` alias, and the API's roles under `resource_access.workspace-api.roles`; no
+realm roles. The roles `list`, `read`, `write`, `delete` and `assign` each include the ones before.
+Keycloak expands them into the token and the application reads only what the token lists, so a user
+given `assign` holds all five (`check-identity.sh` asserts this).
 
-The API's roles are `list`, `read`, `write`, `delete` and `assign`, roles of the bearer-only client
-`workspace-api`; each includes the ones before it. Keycloak expands them into the token, and the
-application reads only what the token lists: it never expands a role itself, so a user given `assign`
-holds all five because the token carries all five (`check-identity.sh` asserts the expansion). Every
-operation requires one of them: both listings require `list`, and a caller without it is answered 403.
-A stack whose Keycloak volume predates these roles answers every user 403: its realm issues no API
-role. Re-import the realm once, as [Applying an edit to the realm file](#applying-an-edit-to-the-realm-file)
-describes.
-`workspace-ui` and `workspace-dev-cli` have full scope off and map exactly those five roles. The application accepts tokens issued to those two clients only
-(`workspace.identity.tokens.authorized-parties`). That stops other clients of the realm; it does not
-stop a program that holds a user's password and uses `workspace-dev-cli`, which is why that client
-exists for the local stack only.
+The application accepts tokens issued to `workspace-ui` and `workspace-dev-cli` only
+(`workspace.identity.tokens.authorized-parties`); both map exactly the five roles. That keeps out
+other clients of the realm, but not a program holding a user's password, which is why
+`workspace-dev-cli` exists only here.
 
 | User | Organization | API role |
 |---|---|---|
@@ -64,24 +59,21 @@ exists for the local stack only.
 | `heidi` | `acme` | none |
 | `bob` | `globex` | `write` |
 
-Every password equals the user name, and every address is `<user>@example.org`.
-`check-identity.sh` asserts all of this against a running Keycloak.
+Every password equals the user name; every address is `<user>@example.org`. `check-identity.sh`
+asserts all of this against a running Keycloak.
 
-The export defines every client scope it uses, Keycloak's built-in ones included, because an export
-that defines any scope gets none of the built-ins. Those definitions are copied from Keycloak
-26.8.2's own export, so a Keycloak upgrade needs them compared with the new version's. Never commit
-an export made by the server: it carries the realm's private keys, which the secret scan does not
-report, and Guards refuses it.
+The realm file defines every client scope it uses, built-ins included, because an export that
+defines any scope gets none of the built-ins. They are copied from Keycloak 26.8.2, so compare them
+on a Keycloak upgrade. Never commit an export made by the server: it carries the realm's private
+keys, which the secret scan misses; Guards refuses it.
 
-`KC_HOSTNAME` is `http://localhost:8180`, so tokens carry that issuer whether they were requested
-from a browser or from a container; the application container fetches keys over the compose network
-and still checks the issuer.
+`KC_HOSTNAME` is `http://localhost:8180`, so every token carries that issuer, whether requested from
+a browser or a container.
 
 ### Applying an edit to the realm file
 
-The import runs only while the realm does not exist yet, and Keycloak keeps it in its own database
-volume. After the first start, neither `up` nor a restart of Keycloak applies an edit to
-`workspace-realm.json`. Remove Keycloak, its database and that volume; the application's data stays:
+Keycloak imports the realm only when it does not exist yet, so after the first start an edit needs
+Keycloak's volume removed. The application's data stays:
 
 ```bash
 docker compose -f deploy/compose/compose.yaml rm -sf keycloak keycloak-db
@@ -89,29 +81,64 @@ docker volume rm workspace_keycloak-db-data
 docker compose -f deploy/compose/compose.yaml up -d --wait
 ```
 
-`down -v` also works, but removes every volume, the application's database included. A stack started
-before a change to the realm file keeps the old realm, and `check-identity.sh` then reports a token
-without `sub` or an unknown user.
+A stale realm shows as `check-identity.sh` reporting a token without `sub` or an unknown user, or as
+every request answered 403 because the realm predates the API roles.
 
 ## Database roles
 
-`postgres/initdb/01-roles.sql` creates two roles when the database volume is first initialised; the
-same file runs in the integration tests' container:
+`postgres/initdb/01-roles.sql` creates two roles when the volume is first initialised; the
+integration tests run the same file.
 
 | Role | Used by | Holds |
 |---|---|---|
-| `workspace_migrator` | Flyway | owns every table it migrates; `CREATE` on the database and the `public` schema |
-| `workspace_app` | the application | `USAGE` on `public` and what each migration grants it; owns nothing |
+| `workspace_migrator` | Flyway | owns every table; `CREATE` on the database and `public` |
+| `workspace_app` | the application | `USAGE` on `public` and what each migration grants; owns nothing |
 
-Neither is a superuser. The image's `workspace` superuser runs the script and nothing else.
-`application.yaml` defaults to both roles with the passwords the script sets, so `java -jar` against
-this stack needs no database settings. It does need a cursor signing key of at least 32 bytes, which
-has no default: for example `CURSOR_KEY=workspace-cursor-key-local-development-only`.
+Neither is a superuser; the image's `workspace` superuser only runs the script. `application.yaml`
+defaults to both roles and their passwords, so `java -jar` against this stack needs no database
+settings. It does need a cursor signing key of at least 32 bytes, which has no default, for example
+`CURSOR_KEY=workspace-cursor-key-local-development-only`.
 
-The script runs only on an empty data directory. A volume created before it existed has neither role
-and the application fails at start-up. Remove that volume once, together with the `app` container,
-whose image still carries the jar built before the roles, and the `prometheus` container, which keeps
-the scrape configuration it loaded at start; then rebuild and start everything:
+## Demonstration data
+
+The application answers only users whose organization the database knows as a company. Once it has
+started, seed the companies, then the folders:
+
+```bash
+docker compose -f deploy/compose/compose.yaml --profile seed run --rm seed-companies
+docker compose -f deploy/compose/compose.yaml --profile seed run --rm seed-content
+```
+
+Both run as the migration role, create no user row, and can be run again without effect.
+`seed/companies.sql` waits up to two minutes for the migrations and gives each company a default
+policy (everyone, up to delete) if it has none. `seed/content.sql` gives acme three top-level
+folders:
+
+- `projects`, owned by alice, under the default alone;
+- `handbook`, owned by frank and list-only for everyone else, with a `brief.txt` readable by all;
+- `unshared`, owned by carol and hidden from everyone else.
+
+globex gets `globex-projects`, owned by bob. Each folder holds a subfolder and two files with one
+version each; nothing writes bytes yet, so storage keys name no object. `smoke-test.sh` runs both
+seeds.
+
+## Ports
+
+PostgreSQL is published on 15432 so it does not collide with a local one (`WORKSPACE_DB_PORT`).
+
+The application serves the API on 8080 and management (health, info, the scrape) on 9091. Compose
+publishes 8080 only, so `localhost:8080/actuator/*` answers 404; Prometheus scrapes `app:9091`
+inside the network. Started on the host with `java -jar`, the application serves management on
+`localhost:9091`, which the `workspace-host` scrape job reads (`MANAGEMENT_PORT`).
+
+## Volumes from an older version
+
+`down -v` resets everything, but removes the application's database too. The cases below need less.
+
+**No database roles.** The roles script runs only on an empty data directory, so an older volume has
+neither role and the application fails at start-up. Remove that volume together with the `app`
+container, whose image holds the old jar, and `prometheus`, which keeps the scrape configuration it
+started with:
 
 ```bash
 docker compose -f deploy/compose/compose.yaml --profile app --profile observability rm -sf postgres app prometheus
@@ -120,55 +147,26 @@ docker volume rm workspace_postgres-data
 docker compose -f deploy/compose/compose.yaml --profile observability --profile app up -d --build --wait
 ```
 
-`smoke-test.sh` then checks the stack end to end. Only the application database is lost; Keycloak's
-data is in its own volume.
+**Seeded before the access model or before versions.** The migration moves old folders under the
+root with no policy, so the default opens them to the whole company, and the content seed refuses to
+run beside them; files keep no version. Remove `workspace_postgres-data` and seed again. A volume
+with companies but no default policies lists nothing until `seed-companies` runs again.
 
 ### After a major PostgreSQL upgrade
 
-The image keeps its data in a directory named after the major version, inside the volume. A new major
-version therefore starts on an empty database without an error: the application migrates it, Keycloak
-imports the realm again, and the demonstration data must be seeded again (`smoke-test.sh` does it).
-The old cluster stays in the volume, unused. Keep anything made by hand with `pg_dump` on the old
-image before the upgrade, and restore it after.
-
-## Demonstration data
-
-A request is answered only for a user whose token names an organization the database knows as a
-company. Once the application has started (in compose or by `java -jar`), seed the two companies:
+The image keeps its data in a directory named after the major version and refuses to start while the
+volume holds an older one: the container exits with "there appears to be PostgreSQL data in
+/var/lib/postgresql/18/docker". This holds for both databases. Move the old cluster aside; moving it
+back undoes this:
 
 ```bash
-docker compose -f deploy/compose/compose.yaml --profile seed run --rm seed-companies
+docker compose -f deploy/compose/compose.yaml stop postgres keycloak-db
+for volume in workspace_postgres-data workspace_keycloak-db-data; do
+  docker run --rm -v "${volume}:/var/lib/postgresql" postgres:18.7-alpine \
+    sh -c 'mkdir -p /var/lib/postgresql/before-19 && mv /var/lib/postgresql/18 /var/lib/postgresql/before-19/'
+done
 ```
 
-`seed/companies.sql` waits up to two minutes for the application's migrations, runs as the migration
-role, and can be run again without effect. Each company gets its root folder when it is created, and the
-seed writes every company's default policy (everyone, up to delete) if it has none. A database kept
-from before the access model has its companies' roots but no defaults, and lists nothing until this seed
-runs again. Then seed the folders:
-
-```bash
-docker compose -f deploy/compose/compose.yaml --profile seed run --rm seed-content
-```
-
-`seed/content.sql` gives acme three top-level folders: `projects`, owned by alice, under the default
-alone; `handbook`, owned by frank, which he made list-only for everyone else, with a `brief.txt` inside
-that has a policy of its own readable by all; and `unshared`, owned by carol and hidden from everyone
-else. globex gets `globex-projects`, owned by bob. Each folder holds a subfolder and two files. The
-seed runs as the migration role, creates no user row, and can be run again without effect.
-`smoke-test.sh` runs both seeds.
-
-A database volume seeded before the access model keeps its old folders: the migration moves them under the
-root with no policy, so the default opens every one of them to the whole company, and the content seed refuses
-to run beside them. Remove the application's database volume (`docker volume rm workspace_postgres-data`, the
-Keycloak volume stays) and seed again.
-
-## Ports
-
-PostgreSQL is published on 15432 rather than 5432, so it does not collide with a local PostgreSQL;
-set `WORKSPACE_DB_PORT` to change it.
-
-The application serves its API on 8080 and its management endpoints (health, info, the Prometheus
-scrape) on 9091. Compose publishes 8080 only: Prometheus scrapes `app:9091` inside the compose
-network, the container's healthcheck reads its own port, and `localhost:8080/actuator/*` answers 404.
-An application started on the host with `java -jar` serves management on `localhost:9091`, which the
-`workspace-host` scrape job reads; set `MANAGEMENT_PORT` to change it.
+The new version starts empty: the application migrates it, Keycloak imports the realm again, and
+`smoke-test.sh` seeds the data again. Keep anything made by hand with `pg_dump` on the old image
+before upgrading.

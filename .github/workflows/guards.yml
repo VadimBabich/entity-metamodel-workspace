@@ -58,6 +58,9 @@ jobs:
       - name: Fail on a realm export with keys, a literal secret or no basic scope
         run: .github/scripts/check-realm-export.sh
 
+      - name: Fail on a dashboard job that prometheus.yml does not define
+        run: .github/scripts/check-dashboard-jobs.sh
+
   history:
     name: Linear history, no assistant attribution
     runs-on: ubuntu-latest

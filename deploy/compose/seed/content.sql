@@ -13,6 +13,21 @@ begin
     (company, folder_id, 1, 'brief.txt', 2048, 5, 'text/plain', owner_sub, owner_sub),
     (company, folder_id, 1, 'budget.txt', 4096, 5, 'text/plain', owner_sub, owner_sub);
 
+  -- One version per file. Nothing writes bytes yet, so these keys name no object in the store.
+  with seeded_file as (
+    select node_id, size_bytes, 'demonstration/' || node_id || '/1' as storage_key
+    from node
+    where parent_id = folder_id and kind_rank = 1
+  ), stored as (
+    insert into blob (company_id, storage_key)
+    select company, storage_key from seeded_file
+    returning blob_id, storage_key
+  )
+  insert into version (company_id, node_id, blob_id, size_bytes, author)
+  select company, seeded_file.node_id, stored.blob_id, seeded_file.size_bytes, owner_sub
+  from seeded_file
+  join stored using (storage_key);
+
   return folder_id;
 end
 $$;
