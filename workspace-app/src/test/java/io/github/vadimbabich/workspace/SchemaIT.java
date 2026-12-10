@@ -164,6 +164,53 @@ class SchemaIT {
   }
 
   @Test
+  @DisplayName("a file never sits directly under the root: the top level holds folders only")
+  void aFileNeverSitsDirectlyUnderTheRoot() {
+    Mono<Void> fileUnderTheRoot = statement("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, %d, 1, 'loose.txt', 'seed', 'seed')
+        """.formatted(fixtures.rootOf("acme")));
+
+    StepVerifier.create(fileUnderTheRoot)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  void aFileCannotMoveDirectlyUnderTheRoot() {
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, %d, 1, 'moving.txt', 'seed', 'seed')
+        """.formatted(acmeTop));
+
+    Mono<Void> moveToTheRoot = statement("""
+        update node set parent_id = %d where name = 'moving.txt'
+        """.formatted(fixtures.rootOf("acme")));
+
+    StepVerifier.create(moveToTheRoot)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  @Test
+  @DisplayName("a temporary node table does not hide the root from the top-level rule")
+  void aTemporaryNodeTableDoesNotHideTheRootFromTheTopLevelRule() {
+    Mono<Void> fileUnderTheRootBesideAShadow = statement("""
+        do $$
+        begin
+          create temporary table node on commit drop as select * from public.node with no data;
+          insert into public.node (company_id, parent_id, kind_rank, name, created_by, owner)
+          values (1, %d, 1, 'loose.txt', 'seed', 'seed');
+        end
+        $$
+        """.formatted(fixtures.rootOf("acme")));
+
+    StepVerifier.create(fileUnderTheRootBesideAShadow)
+        .expectErrorSatisfies(refusedWith(CHECK_VIOLATION))
+        .verify();
+  }
+
+  @Test
   void twoLiveSiblingsCannotShareAName() {
     Mono<Void> duplicateChild = statement("""
         insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
@@ -429,7 +476,9 @@ class SchemaIT {
     StepVerifier.create(companyTables)
         .assertNext(tables -> assertThat(tables).containsExactlyInAnyOrder(
             "acl.access_policy true false",
+            "public.blob true false",
             "public.node true false",
+            "public.version true false",
             "public.company false false",
             "public.app_user false false"))
         .verifyComplete();
@@ -451,7 +500,9 @@ class SchemaIT {
     StepVerifier.create(rowPolicies)
         .assertNext(policies -> assertThat(policies).containsExactlyInAnyOrder(
             String.join(" | ", "acl.access_policy", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction),
-            String.join(" | ", "public.node", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction)))
+            String.join(" | ", "public.blob", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction),
+            String.join(" | ", "public.node", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction),
+            String.join(" | ", "public.version", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction)))
         .verifyComplete();
   }
 
@@ -489,6 +540,7 @@ class SchemaIT {
     StepVerifier.create(nodeIndexes)
         .assertNext(indexes -> assertThat(indexes).containsExactly(
             "node_company_id_node_id_key",
+            "node_company_id_node_id_kind_rank_key",
             "node_listing",
             "node_listing_by_modified",
             "node_listing_by_modified_descending",
@@ -544,7 +596,7 @@ class SchemaIT {
 
     StepVerifier.create(identityLimits)
         .assertNext(limits -> assertThat(limits)
-            .hasSize(4)
+            .hasSize(6)
             .allMatch(limit -> limit.endsWith(" " + LARGEST_EXACT_JSON_INTEGER)))
         .verifyComplete();
   }

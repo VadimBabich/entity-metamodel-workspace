@@ -1,0 +1,129 @@
+package io.github.vadimbabich.workspace;
+
+import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
+import static io.github.vadimbabich.workspace.support.TestCallers.alice;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.vadimbabich.workspace.query.ListingOrder;
+import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.web.reactive.server.WebTestClient;
+
+@WorkspaceIntegrationTest
+@DisplayName("The Prometheus exposition: one application tag, latency as a histogram, closed label values")
+class MetricsExpositionIT {
+
+  private static final String APPLICATION_TAG = "application=\"workspace\"";
+  private static final Pattern LABEL = Pattern.compile("[{,](\\w++)=\"([^\"]*+)\"");
+
+  @Autowired
+  PrometheusMeterRegistry registry;
+
+  @Autowired
+  WebTestClient client;
+
+  @Autowired
+  FixtureDatabase fixtures;
+
+  @Test
+  @DisplayName("every series carries the application tag the dashboards select on")
+  void everySeriesCarriesTheApplicationTag() {
+    List<String> untaggedSeries = new ArrayList<>();
+
+    for (String series : seriesLines()) {
+      if (!series.contains(APPLICATION_TAG)) {
+        untaggedSeries.add(series);
+      }
+    }
+
+    assertThat(untaggedSeries).isEmpty();
+  }
+
+  @Test
+  @DisplayName("request latency is a histogram labelled with the route, so a quantile aggregates across instances")
+  void requestLatencyIsAHistogramLabelledWithTheRoute() {
+    long projects = fixtures.seedAcmeWithFolder("Projects");
+    client.mutateWith(alice()).get().uri(childrenPath(projects)).exchange().expectStatus().isOk();
+
+    List<String> routeBuckets = new ArrayList<>();
+
+    for (String series : seriesLines()) {
+      boolean childrenBucket = series.startsWith("http_server_requests_seconds_bucket{")
+          && series.contains("uri=\"/api/v1/folders/{folderId}/children\"");
+
+      if (childrenBucket) {
+        routeBuckets.add(series);
+      }
+    }
+
+    assertThat(routeBuckets).anyMatch(bucket -> bucket.contains("le=\"+Inf\""));
+  }
+
+  @Test
+  @DisplayName("the application's own series take label values from closed lists only")
+  void theApplicationsOwnSeriesTakeClosedLabelValues() {
+    Map<String, Set<String>> closedLabels = Map.of(
+        "application", Set.of("workspace"),
+        "order", listingOrderNames());
+    List<String> applicationSeries = new ArrayList<>();
+
+    for (String series : seriesLines()) {
+      if (series.startsWith("workspace_")) {
+        applicationSeries.add(series);
+      }
+    }
+
+    assertThat(applicationSeries).isNotEmpty();
+
+    for (String series : applicationSeries) {
+      Matcher label = LABEL.matcher(series);
+
+      while (label.find()) {
+        assertThat(closedLabels).as(series).containsKey(label.group(1));
+        assertThat(closedLabels.get(label.group(1))).as(series).contains(label.group(2));
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("no disk series, whose path label would describe the container's filesystem")
+  void noDiskSeries() {
+    assertThat(seriesLines()).noneMatch(series -> series.startsWith("disk_"));
+  }
+
+  private List<String> seriesLines() {
+    List<String> seriesLines = new ArrayList<>();
+
+    for (String exposedLine : registry.scrape().lines().toList()) {
+      if (!exposedLine.isBlank() && !exposedLine.startsWith("#")) {
+        seriesLines.add(exposedLine);
+      }
+    }
+
+    assertThat(seriesLines).isNotEmpty();
+
+    return seriesLines;
+  }
+
+  private static Set<String> listingOrderNames() {
+    Set<String> orderNames = new HashSet<>();
+
+    for (ListingOrder order : ListingOrder.values()) {
+      orderNames.add(order.name().toLowerCase(Locale.ROOT));
+    }
+
+    return orderNames;
+  }
+}

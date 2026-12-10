@@ -115,10 +115,20 @@ class WorkspaceApplicationIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"/api/v1/folders/~/children", "/api/v1/folders/~/descendants", "/api/v1/folders/~/tree"})
+  @ValueSource(strings = {
+      "/api/v1/folders/~/children", "/api/v1/folders/~/descendants", "/api/v1/folders/~/tree", "/api/v1/items/~",
+      "/api/v1/files/~/versions"})
   void aCallerHoldingNoRoleIsRefusedBeforeTheIdIsRead(String path) {
     client.mutateWith(TestCallers.holdingNoRole(TestCallers.acmeMember()))
         .get().uri(path)
+        .exchange()
+        .expectStatus().isForbidden();
+  }
+
+  @Test
+  void aCallerWhoMayOnlyListIsRefusedTheVersionsOfAnyFile() {
+    client.mutateWith(TestCallers.holdingOnly(TestCallers.acmeMember(), "list"))
+        .get().uri("/api/v1/files/abc/versions")
         .exchange()
         .expectStatus().isForbidden();
   }

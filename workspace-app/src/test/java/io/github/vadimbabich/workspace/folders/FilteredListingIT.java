@@ -76,6 +76,11 @@ class FilteredListingIT {
         Arguments.of("contentTypePrefix=image/", List.of("photo.png", "scan.jpg")),
         Arguments.of("contentType=IMAGE/PNG", List.of("photo.png")),
         Arguments.of("contentTypePrefix=Image/", List.of("photo.png", "scan.jpg")),
+        Arguments.of("contentTypePrefix=image/&contentTypePrefix=text/",
+            List.of("notes.txt", "odd.bin", "photo.png", "scan.jpg")),
+        Arguments.of("contentTypePrefix=image/,application/", List.of("photo.png", "report.pdf", "scan.jpg")),
+        Arguments.of("contentType=image/png&contentTypePrefix=image/", List.of("photo.png")),
+        Arguments.of("contentType=application/pdf&contentTypePrefix=image/", List.of()),
         Arguments.of("sizeGte=600&sizeLte=10", List.of()),
         Arguments.of("createdFrom=2026-05-01T00:00:00Z&createdBefore=2026-01-01T00:00:00Z", List.of()));
   }
@@ -113,6 +118,23 @@ class FilteredListingIT {
   }
 
   @Test
+  @DisplayName("prefixes given together match any of them, and never widen past the other filters or the caller's view")
+  void prefixesMatchAnyOfThemWithinEveryOtherCondition() {
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, size_bytes, media_kind, content_type, created_by,
+                          owner) values
+          (1, %1$d, 1, 'big-elsewhere.txt', 5000, 5, 'text/plain', 'seed', 'seed'),
+          (1, %2$d, 1, 'big-hidden.txt', 4000, 5, 'text/plain', 'seed', 'seed')
+        """.formatted(fixtures.idOf("acme", "drafts"), fixtures.idOf("acme", "Projects")));
+    fixtures.writePolicy(fixtures.idOf("acme", "big-hidden.txt"), "{}", 0);
+
+    NodePage largeImagesOrTexts =
+        pageAt(client, projectsChildren + "?contentTypePrefix=image/&contentTypePrefix=text/&sizeGte=1000", alice());
+
+    assertThat(namesOf(largeImagesOrTexts)).containsExactly("photo.png", "scan.jpg");
+  }
+
+  @Test
   @DisplayName("a content-type prefix matches its underscore literally, not as a wildcard")
   void aContentTypePrefixMatchesItsUnderscoreLiterally() {
     NodePage literalUnderscore = pageAt(client, projectsChildren + "?contentTypePrefix=text/x_", alice());
@@ -147,7 +169,8 @@ class FilteredListingIT {
     return Stream.of("sizeGte=-1", "mediaKind=BOGUS", "createdFrom=2026-03-01T00:00:00",
         "contentTypePrefix=" + "x".repeat(256), "contentType=image", "contentType=image/p%20ng",
         "contentType=%C3%BCnicode/type", "contentTypePrefix=/png", "contentTypePrefix=image;",
-        "mediaKind=IMAGE,", "mediaKind=,", "mediaKind=IMAGE&mediaKind=");
+        "mediaKind=IMAGE,", "mediaKind=,", "mediaKind=IMAGE&mediaKind=",
+        "contentTypePrefix=" + "a/,".repeat(20) + "a/", "contentTypePrefix=image/&contentTypePrefix=");
   }
 
   @ParameterizedTest(name = "{0}")

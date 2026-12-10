@@ -57,7 +57,7 @@ Optimise for scanning, not compactness.
 - **Contract first.** Change `workspace.yaml`, regenerate, then implement. Never edit generated code.
 - **Typed queries in repository fragments.** A repository declares no methods of its own;
   reads are `<Entity>Queries` fragments whose `*QueriesImpl` builds `FluentSelect`, logs its redacted
-  `preview()` at `DEBUG` with the fluent API (`LOG.atDebug().addArgument(() -> …)`, so nothing is rendered
+  `preview()` at `DEBUG` as the key `sqlPreview` (`addKeyValue("sqlPreview", () -> …)`, so nothing is rendered
   while the level is off), and runs it through the `MetamodelQueryExecutor` bean; partial writes are
   `<Entity>Updates` fragments whose `*UpdatesImpl` uses `R2dbcEntityTemplate` with metamodel property names.
   No `@Query`. ArchUnit enforces these and:
@@ -72,6 +72,8 @@ Optimise for scanning, not compactness.
 - Blank lines between logical steps. One responsibility per method, no boolean flag parameters.
 - Names carry domain meaning (`visibleChildren`, `listedFolder`), never `data`, `value`, `obj`,
   `result`. Never return `null`; prefer immutable collections.
+- **Logging** through SLF4J's fluent API only: a constant message, every variable an `addKeyValue`, each key
+  listed in `docs/logging.md` (a unit test compares them). ArchUnit refuses the classic `LOG.info(…)` calls.
 - Constructor injection, never field injection. **Java 25**, explicit types, no `var` in main code.
 - **Tests** are JUnit 6 (Jupiter) + AssertJ. Unit tests end in `Test` and load no Spring context.
   Integration tests end in `IT`, carry `@WorkspaceIntegrationTest` and share one context and one

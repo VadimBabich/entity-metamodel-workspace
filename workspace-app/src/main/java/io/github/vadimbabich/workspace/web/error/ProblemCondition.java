@@ -19,6 +19,8 @@ public enum ProblemCondition {
   ITEM_NOT_FOUND("item-not-found", HttpStatus.NOT_FOUND),
   TOO_MANY_SUBTREE_READS("too-many-subtree-reads", HttpStatus.TOO_MANY_REQUESTS),
   SUBTREE_READS_AT_CAPACITY("subtree-reads-at-capacity", HttpStatus.SERVICE_UNAVAILABLE),
+  TOO_MANY_SHARED_ITEM_READS("too-many-shared-item-reads", HttpStatus.TOO_MANY_REQUESTS),
+  SHARED_ITEM_READS_AT_CAPACITY("shared-item-reads-at-capacity", HttpStatus.SERVICE_UNAVAILABLE),
   IDENTITY_PROVIDER_UNAVAILABLE("identity-provider-unavailable", HttpStatus.SERVICE_UNAVAILABLE);
 
   private static final String TYPE_BASE = "https://vadimbabich.github.io/entity-metamodel-workspace/problems/";

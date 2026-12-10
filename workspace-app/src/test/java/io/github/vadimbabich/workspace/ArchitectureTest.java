@@ -25,11 +25,14 @@ import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
+import com.tngtech.archunit.library.GeneralCodingRules;
 import io.github.vadimbabich.entitymetamodel.runtime.SqlExpr;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.FluentSelect;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.MetamodelQueryExecutor;
 import jakarta.validation.ConstraintViolationException;
 import org.reactivestreams.Publisher;
+import org.slf4j.Logger;
+import org.slf4j.spi.LoggingEventBuilder;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.r2dbc.repository.Query;
@@ -41,7 +44,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.result.method.annotation.ResponseEntityExceptionHandler;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
@@ -164,6 +169,41 @@ class ArchitectureTest {
       .that().areMetaAnnotatedWith(RestController.class)
       .should().implement(resideInAPackage("io.github.vadimbabich.workspace.contract.api"))
       .because("an operation's role check is generated on the contract's interface; a handler outside it has none");
+
+  @ArchTest
+  static final ArchRule loggingGoesThroughTheFluentApi = noClasses()
+      .should().callMethodWhere(target(owner(assignableTo(Logger.class)))
+          .and(target(nameMatching("trace|debug|info|warn|error"))))
+      .because("a fluent line keeps its message constant and every variable a member of the JSON line");
+
+  @ArchTest
+  static final ArchRule noLineFormatsAnArgumentIntoItsMessage = noClasses()
+      .should().callMethodWhere(target(owner(assignableTo(LoggingEventBuilder.class)))
+          .and(target(nameMatching("addArgument"))))
+      .because("a value belongs in a key of its own, where the JSON line keeps its type and the message stays constant");
+
+  @ArchTest
+  static final ArchRule noClassWritesToTheStandardStreams = GeneralCodingRules.NO_CLASSES_SHOULD_ACCESS_STANDARD_STREAMS;
+
+  @ArchTest
+  static final ArchRule noClassUsesJavaUtilLogging = GeneralCodingRules.NO_CLASSES_SHOULD_USE_JAVA_UTIL_LOGGING;
+
+  @ArchTest
+  static final ArchRule theDomainDoesNotLog = noClasses()
+      .that().resideInAPackage(DOMAIN)
+      .should().dependOnClassesThat().resideInAPackage("org.slf4j..")
+      .because("entities are data; the code that reads and writes them logs");
+
+  @ArchTest
+  static final ArchRule everyRouteComesFromTheContract = noMethods()
+      .that().areDeclaredInClassesThat().resideOutsideOfPackage(CONTRACT)
+      .should().beMetaAnnotatedWith(RequestMapping.class)
+      .because("the contract is the whole API: a hand-written mapping would serve an operation no contract test sees");
+
+  @ArchTest
+  static final ArchRule noRouteIsDeclaredAsAFunction = noClasses()
+      .should().dependOnClassesThat().areAssignableTo(RouterFunction.class)
+      .because("the contract is the whole API: a functional route would serve an operation no contract test sees");
 
   @ArchTest
   static final ArchRule controllersReachDataThroughServices = noClasses()

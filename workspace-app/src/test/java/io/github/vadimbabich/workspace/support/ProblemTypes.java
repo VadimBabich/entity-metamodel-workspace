@@ -11,6 +11,8 @@ public final class ProblemTypes {
   public static final String UNSUPPORTED_SORT = BASE + "unsupported-sort";
   public static final String TOO_MANY_SUBTREE_READS = BASE + "too-many-subtree-reads";
   public static final String SUBTREE_READS_AT_CAPACITY = BASE + "subtree-reads-at-capacity";
+  public static final String TOO_MANY_SHARED_ITEM_READS = BASE + "too-many-shared-item-reads";
+  public static final String SHARED_ITEM_READS_AT_CAPACITY = BASE + "shared-item-reads-at-capacity";
 
   private ProblemTypes() {
   }

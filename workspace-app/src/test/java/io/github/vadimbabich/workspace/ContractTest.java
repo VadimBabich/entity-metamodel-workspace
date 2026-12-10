@@ -37,11 +37,14 @@ class ContractTest {
   private static final String IDENTIFIER_PATTERN = "^[A-Za-z0-9_-]+$";
   private static final int MAXIMUM_NESTING = 3;
   private static final String API_ID = "55c74d5c-1319-4efe-91fa-ecdd7d7159ba";
+  private static final Set<String> SEARCH_PARAMETERS = Set.of(
+      "sort", "q", "sizeGte", "sizeLte", "createdFrom", "createdBefore", "modifiedFrom", "modifiedBefore",
+      "mediaKind", "contentType", "contentTypePrefix", "metadata");
 
   private static final Map<?, ?> CONTRACT_DOCUMENT = ContractDocument.document();
 
   @Test
-  void theFirstCutOnlyReadsFoldersAndWhatIsBelowThem() {
+  void theContractOffersExactlyTheFirstCutsReads() {
     List<String> operations = new ArrayList<>();
 
     for (Operation operation : ContractDocument.operations()) {
@@ -52,7 +55,47 @@ class ContractTest {
         "get /api/v1/top-level-folders",
         "get /api/v1/folders/{folderId}/children",
         "get /api/v1/folders/{folderId}/descendants",
-        "get /api/v1/folders/{folderId}/tree");
+        "get /api/v1/folders/{folderId}/tree",
+        "get /api/v1/me/shared-items",
+        "get /api/v1/items/{itemId}",
+        "get /api/v1/files/{fileId}/versions");
+  }
+
+  @Test
+  void searchIsTheSameParametersOnEveryCollectionReadAndNowhereElse() {
+    Set<String> collectionReads = Set.of(
+        "/api/v1/top-level-folders", "/api/v1/folders/{folderId}/children", "/api/v1/folders/{folderId}/descendants");
+
+    for (Operation operation : ContractDocument.operations()) {
+      Set<String> searchParameters = parameterNamesOf(operation);
+      searchParameters.retainAll(SEARCH_PARAMETERS);
+
+      if (collectionReads.contains(operation.path())) {
+        assertThat(searchParameters).as(operation.path()).isEqualTo(SEARCH_PARAMETERS);
+      } else {
+        assertThat(searchParameters).as(operation.path()).isEmpty();
+      }
+    }
+  }
+
+  @Test
+  void everySuccessfulResponseIsJsonOrHasNoBody() {
+    for (Operation operation : ContractDocument.operations()) {
+      Map<?, ?> responses = mapOf(operation.definition().get("responses"));
+
+      for (Map.Entry<?, ?> response : responses.entrySet()) {
+        Map<?, ?> responseDefinition = mapOf(response.getValue());
+        boolean successful = String.valueOf(response.getKey()).startsWith("2");
+
+        if (successful && responseDefinition.containsKey("content")) {
+          Set<Object> mediaTypes = Set.copyOf(mapOf(responseDefinition.get("content")).keySet());
+
+          assertThat(mediaTypes)
+              .as("%s %s %s", operation.method(), operation.path(), response.getKey())
+              .isEqualTo(Set.of("application/json"));
+        }
+      }
+    }
   }
 
   @Test
@@ -229,6 +272,14 @@ class ContractTest {
   }
 
   @Test
+  void anItemsVersionIsAnIdentifier() {
+    Map<?, ?> itemOwnMembers = mapOf(listOf(mapOf(schemas().get("Item")).get("allOf")).get(1));
+    Map<?, ?> version = mapOf(mapOf(itemOwnMembers.get("properties")).get("version"));
+
+    assertThat(entriesOf(version)).containsEntry("$ref", IDENTIFIER_REFERENCE);
+  }
+
+  @Test
   void theIdentifierPatternAdmitsAUuidAndALongDecimalAndNoPathSyntax() {
     Pattern identifierPattern = Pattern.compile(IDENTIFIER_PATTERN);
 
@@ -253,9 +304,10 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(5).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(7).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
+
 
   @Test
   void everyEnumConstantOfABodyIsUpperSnakeCase() {
@@ -338,6 +390,16 @@ class ContractTest {
     }
 
     return parameters;
+  }
+
+  private static Set<String> parameterNamesOf(Operation operation) {
+    Set<String> parameterNames = new HashSet<>();
+
+    for (Map<?, ?> parameter : parametersOf(operation)) {
+      parameterNames.add(textOf(parameter.get("name")));
+    }
+
+    return parameterNames;
   }
 
   private static Set<String> sortKeySchemaNames() {

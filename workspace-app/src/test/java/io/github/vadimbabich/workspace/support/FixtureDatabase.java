@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.support;
 
+import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
@@ -11,6 +12,7 @@ import reactor.core.publisher.Mono;
 
 public final class FixtureDatabase {
 
+  private final ConnectionFactory migrationRoleConnections;
   private final DatabaseClient migrationRoleClient;
 
   FixtureDatabase(String r2dbcUrl) {
@@ -18,8 +20,8 @@ public final class FixtureDatabase {
         .option(ConnectionFactoryOptions.USER, TestDatabase.MIGRATION_ROLE)
         .option(ConnectionFactoryOptions.PASSWORD, TestDatabase.MIGRATION_PASSWORD)
         .build();
-    ConnectionFactory migrationRoleConnections = ConnectionFactories.get(migrationRoleOptions);
 
+    this.migrationRoleConnections = ConnectionFactories.get(migrationRoleOptions);
     this.migrationRoleClient = DatabaseClient.create(migrationRoleConnections);
   }
 
@@ -27,9 +29,14 @@ public final class FixtureDatabase {
     return migrationRoleClient.sql(statement);
   }
 
+  /** A connection of its own, for a test that holds a transaction open beside another. */
+  public Mono<Connection> openConnection() {
+    return Mono.from(migrationRoleConnections.create());
+  }
+
   public Mono<Void> deleteAllRows() {
     return migrationRoleClient.sql("""
-            truncate acl.access_policy, app_user, node, company restart identity
+            truncate version, blob, acl.access_policy, app_user, node, company restart identity
             """)
         .then();
   }
@@ -59,7 +66,7 @@ public final class FixtureDatabase {
     writeDefaultPolicy(TestCallers.ACME);
   }
 
-  /** Acme alone, with its default policy and one top-level folder; answers the folder's id. */
+  /** Deletes every row first, so Acme and its one folder are all the database holds. */
   public long seedAcmeWithFolder(String folderName) {
     seedAcme();
     insertChildren(rootOf(TestCallers.ACME), "kind_rank, name", "(0, '%s')".formatted(folderName));
@@ -82,6 +89,21 @@ public final class FixtureDatabase {
         """.formatted(attributesJson, level, nodeId));
   }
 
+  /** The file must belong to the first company; each version gets a blob of its own. */
+  public long writeVersion(long fileId, String storageKey, long sizeBytes, String createdAt) {
+    run("""
+        with stored as (insert into blob (company_id, storage_key) values (1, '%s') returning blob_id)
+        insert into version (company_id, node_id, blob_id, size_bytes, author, created_at)
+        select 1, %d, blob_id, %d, 'seed', '%s' from stored
+        """.formatted(storageKey, fileId, sizeBytes, createdAt));
+
+    return idSelectedBy("select max(version_id) from version", Map.of());
+  }
+
+  public long appUserIdOf(String subject) {
+    return idSelectedBy("select app_user_id from app_user where sub = :sub", Map.of("sub", subject));
+  }
+
   public void run(String statement) {
     migrationRoleClient.sql(statement).then().block();
   }
@@ -94,6 +116,6 @@ public final class FixtureDatabase {
     }
 
     Long id = selection.map(row -> Objects.requireNonNull(row.get(0, Long.class))).one().block();
-    return Objects.requireNonNull(id, () -> "no item for " + parameters);
+    return Objects.requireNonNull(id, () -> "no row for " + parameters);
   }
 }

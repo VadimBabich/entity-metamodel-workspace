@@ -37,7 +37,10 @@ class CompanyQueriesImpl implements CompanyQueries {
     FluentSelect<Company> companyWithAlias = FluentSelect.from(Company__.ENTITY)
         .where(Company__.ALIAS.is(alias));
 
-    LOG.atDebug().addArgument(() -> renderer.render(companyWithAlias).preview()).log("withAlias: {}");
+    LOG.atDebug()
+        .addKeyValue("queryName", "withAlias")
+        .addKeyValue("sqlPreview", () -> renderer.render(companyWithAlias).preview())
+        .log("query");
 
     return executor.one(companyWithAlias);
   }
