@@ -14,6 +14,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 public final class ListingRequests {
 
   public static final String TOP_LEVEL = "/api/v1/top-level-folders";
+  public static final String SHARED_ITEMS = "/api/v1/me/shared-items";
 
   private ListingRequests() {
   }
@@ -38,19 +39,36 @@ public final class ListingRequests {
     return "/api/v1/folders/" + wireIdOf(folderId) + "/tree";
   }
 
+  public static String itemPath(long itemId) {
+    return "/api/v1/items/" + wireIdOf(itemId);
+  }
+
+  public static String versionsPath(long fileId) {
+    return "/api/v1/files/" + wireIdOf(fileId) + "/versions";
+  }
+
   public static NodePage pageAt(WebTestClient client, String pathAndQuery, JwtMutator caller) {
-    NodePage page = client.mutateWith(caller).get().uri(pathAndQuery).exchange()
+    return bodyAt(client, pathAndQuery, caller, NodePage.class);
+  }
+
+  public static <T> T bodyAt(WebTestClient client, String pathAndQuery, JwtMutator caller, Class<T> bodyType) {
+    T body = client.mutateWith(caller).get().uri(pathAndQuery).exchange()
         .expectStatus().isOk()
-        .expectBody(NodePage.class)
+        .expectBody(bodyType)
         .returnResult().getResponseBody();
 
-    assertThat(page).isNotNull();
-    return page;
+    assertThat(body).isNotNull();
+    return body;
   }
 
   public static void expectRefusal(WebTestClient client, String pathAndQuery, JwtMutator caller, String problemType) {
+    expectProblem(client, pathAndQuery, caller, HttpStatus.BAD_REQUEST, problemType);
+  }
+
+  public static void expectProblem(
+      WebTestClient client, String pathAndQuery, JwtMutator caller, HttpStatus status, String problemType) {
     client.mutateWith(caller).get().uri(pathAndQuery).exchange()
-        .expectStatus().isEqualTo(HttpStatus.BAD_REQUEST)
+        .expectStatus().isEqualTo(status)
         .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
         .expectBody().jsonPath("$.type").isEqualTo(problemType);
   }

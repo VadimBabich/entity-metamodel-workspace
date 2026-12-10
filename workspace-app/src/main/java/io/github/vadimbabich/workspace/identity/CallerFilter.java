@@ -23,6 +23,7 @@ import reactor.core.publisher.Mono;
 class CallerFilter implements WebFilter {
 
   private static final Logger LOG = LoggerFactory.getLogger(CallerFilter.class);
+  private static final String PATH_SEPARATOR = "/";
 
   private final CallerResolver callers;
   private final ServerAuthenticationEntryPoint authenticationEntryPoint;
@@ -34,7 +35,7 @@ class CallerFilter implements WebFilter {
       WebEndpointProperties webEndpoints) {
     this.callers = callers;
     this.authenticationEntryPoint = authenticationEntryPoint;
-    this.managementPathPrefix = webEndpoints.getBasePath() + "/";
+    this.managementPathPrefix = webEndpoints.getBasePath() + PATH_SEPARATOR;
   }
 
   @Override
@@ -68,21 +69,23 @@ class CallerFilter implements WebFilter {
   private Mono<Void> continueAsResolvedCaller(
       JwtAuthenticationToken tokenAuthentication, ServerWebExchange exchange, WebFilterChain chain) {
     return callers.resolve(tokenAuthentication.getToken())
-        .flatMap(caller -> continueAs(new CallerAuthentication(caller, tokenAuthentication), exchange, chain))
+        .flatMap(caller -> continueAs(caller, tokenAuthentication, exchange, chain))
         .onErrorResume(CallerRefusedException.class, refusal -> refuse(exchange, refusal));
   }
 
   private static Mono<Void> continueAs(
-      CallerAuthentication callerAuthentication, ServerWebExchange exchange, WebFilterChain chain) {
+      Caller caller, JwtAuthenticationToken tokenAuthentication, ServerWebExchange exchange, WebFilterChain chain) {
+    CallerAuthentication callerAuthentication = new CallerAuthentication(caller, tokenAuthentication);
+
     return chain.filter(exchange)
         .contextWrite(ReactiveSecurityContextHolder.withAuthentication(callerAuthentication));
   }
 
   private Mono<Void> refuse(ServerWebExchange exchange, CallerRefusedException refusal) {
     LOG.atInfo()
-        .addArgument(exchange.getRequest().getId())
-        .addArgument(refusal::getMessage)
-        .log("Request {} refused a valid token: {}");
+        .addKeyValue("http.request.id", exchange.getRequest().getId())
+        .addKeyValue("event.reason", refusal::getMessage)
+        .log("A valid token was refused");
 
     BearerTokenError invalidToken = new BearerTokenError(
         BearerTokenErrorCodes.INVALID_TOKEN, HttpStatus.UNAUTHORIZED, refusal.getMessage(), null);

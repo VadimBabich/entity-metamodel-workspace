@@ -21,6 +21,7 @@ import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.contract.model.TreeFolder;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.ListingRequests;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.ArrayList;
 import java.util.List;
@@ -197,13 +198,7 @@ class FolderTreeIT {
   }
 
   private FolderTree treeOf(long folderId, String query, JwtMutator caller) {
-    FolderTree tree = client.mutateWith(caller).get().uri(treePath(folderId) + query).exchange()
-        .expectStatus().isOk()
-        .expectBody(FolderTree.class)
-        .returnResult().getResponseBody();
-
-    assertThat(tree).isNotNull();
-    return tree;
+    return ListingRequests.bodyAt(client, treePath(folderId) + query, caller, FolderTree.class);
   }
 
   private void insertInto(long parentId, String rowsOfKindNameAndTrashTime) {

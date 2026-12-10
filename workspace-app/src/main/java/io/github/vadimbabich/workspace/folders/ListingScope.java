@@ -10,4 +10,7 @@ sealed interface ListingScope {
 
   record SubtreeOf(long folderId) implements ListingScope {
   }
+
+  record SharedWithTheCaller() implements ListingScope {
+  }
 }

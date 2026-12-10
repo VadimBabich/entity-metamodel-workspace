@@ -23,7 +23,7 @@ record RequestedFilters(
     @Nullable OffsetDateTime modifiedBefore,
     @Nullable List<@Nullable MediaKind> mediaKinds,
     @Nullable List<@Nullable String> contentTypes,
-    @Nullable String contentTypePrefix,
+    @Nullable List<@Nullable String> contentTypePrefixes,
     @Nullable List<@Nullable String> metadata) {
 
   ListingFilters toListingFilters() {
@@ -35,8 +35,8 @@ record RequestedFilters(
         instantOf(modifiedFrom),
         instantOf(modifiedBefore),
         mediaKindCodes(),
-        lowerCaseContentTypes(),
-        lowerCaseContentTypePrefix(),
+        lowerCased(contentTypes),
+        lowerCased(contentTypePrefixes),
         searchText,
         metadataPairs());
   }
@@ -60,22 +60,14 @@ record RequestedFilters(
     return List.copyOf(storedCodes);
   }
 
-  private List<String> lowerCaseContentTypes() {
-    List<String> lowerCaseTypes = new ArrayList<>();
+  private static List<String> lowerCased(@Nullable List<@Nullable String> requestedTexts) {
+    List<String> lowerCaseTexts = new ArrayList<>();
 
-    for (String contentType : givenElementsOf(contentTypes)) {
-      lowerCaseTypes.add(contentType.toLowerCase(Locale.ROOT));
+    for (String requestedText : givenElementsOf(requestedTexts)) {
+      lowerCaseTexts.add(requestedText.toLowerCase(Locale.ROOT));
     }
 
-    return List.copyOf(lowerCaseTypes);
-  }
-
-  private @Nullable String lowerCaseContentTypePrefix() {
-    if (contentTypePrefix == null) {
-      return null;
-    }
-
-    return contentTypePrefix.toLowerCase(Locale.ROOT);
+    return List.copyOf(lowerCaseTexts);
   }
 
   private List<MetadataPair> metadataPairs() {

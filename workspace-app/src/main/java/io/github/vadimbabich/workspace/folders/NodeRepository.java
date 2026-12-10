@@ -16,8 +16,10 @@ import io.github.vadimbabich.workspace.domain.FolderBranch__;
 import io.github.vadimbabich.workspace.domain.Node;
 import io.github.vadimbabich.workspace.domain.NodePermission__;
 import io.github.vadimbabich.workspace.domain.Node__;
+import io.github.vadimbabich.workspace.domain.SharedPermission__;
 import io.github.vadimbabich.workspace.domain.SubtreePermission__;
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
+import io.github.vadimbabich.workspace.folders.ListingScope.SharedWithTheCaller;
 import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.query.ListingFilterConditions;
@@ -54,6 +56,8 @@ interface NodeQueries {
 
   Mono<Boolean> isVisibleItem(long companyId, long nodeId);
 
+  Mono<VisibleNode> visibleItem(long companyId, long nodeId);
+
   Mono<List<BranchFolder>> listableFoldersBelow(long companyId, long folderId, int depth, int foldersSought);
 }
 
@@ -80,9 +84,10 @@ class NodeQueriesImpl implements NodeQueries {
         .where(Node__.COMPANY_ID.is(companyId).and(Node__.PARENT_ID.isNull()));
 
     LOG.atDebug()
-        .addArgument(companyId)
-        .addArgument(() -> renderer.render(root).preview())
-        .log("rootOf company {}: {}");
+        .addKeyValue("queryName", "rootOf")
+        .addKeyValue("companyId", companyId)
+        .addKeyValue("sqlPreview", () -> renderer.render(root).preview())
+        .log("query");
 
     return executor.one(root)
         .map(rootFolder -> Objects.requireNonNull(rootFolder.id()));
@@ -96,7 +101,13 @@ class NodeQueriesImpl implements NodeQueries {
     FluentSelect<Node> listableFolder = withPermissions()
         .where(liveFolder.and(NodePermission__.CAN_LIST.is(true)));
 
-    return exists("isListableFolder", folderId, listableFolder);
+    LOG.atDebug()
+        .addKeyValue("queryName", "isListableFolder")
+        .addKeyValue("folderId", folderId)
+        .addKeyValue("sqlPreview", () -> renderer.renderExistsProbe(listableFolder).preview())
+        .log("query");
+
+    return executor.exists(listableFolder);
   }
 
   @Override
@@ -117,17 +128,41 @@ class NodeQueriesImpl implements NodeQueries {
     FluentSelect<Node> visibleChild = visibleChildrenIn(folder)
         .where(Node__.ID.is(nodeId));
 
-    return exists("isVisibleChildIn", folder.scope(), visibleChild);
+    LOG.atDebug()
+        .addKeyValue("queryName", "isVisibleChildIn")
+        .addKeyValue("scope", folder.scope())
+        .addKeyValue("sqlPreview", () -> renderer.renderExistsProbe(visibleChild).preview())
+        .log("query");
+
+    return executor.exists(visibleChild);
   }
 
   @Override
   public Mono<Boolean> isVisibleItem(long companyId, long nodeId) {
-    Condition liveItem = liveIn(companyId)
-        .and(Node__.ID.is(nodeId));
     FluentSelect<Node> visibleItem = withPermissions()
-        .where(liveItem.and(NodePermission__.VISIBLE.is(true)));
+        .where(visibleLiveItem(companyId, nodeId));
 
-    return exists("isVisibleItem", nodeId, visibleItem);
+    LOG.atDebug()
+        .addKeyValue("queryName", "isVisibleItem")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.renderExistsProbe(visibleItem).preview())
+        .log("query");
+
+    return executor.exists(visibleItem);
+  }
+
+  @Override
+  public Mono<VisibleNode> visibleItem(long companyId, long nodeId) {
+    FluentSelect<Node> visibleItem = withActorNames(withPermissions())
+        .where(visibleLiveItem(companyId, nodeId));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "visibleItem")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.render(visibleItem).preview())
+        .log("query");
+
+    return executor.one(visibleItem, NodeQueriesImpl::visibleItemOf);
   }
 
   @Override
@@ -141,18 +176,35 @@ class NodeQueriesImpl implements NodeQueries {
         .orderBy(Node__.NAME.asc(), Node__.ID.asc());
 
     LOG.atDebug()
-        .addArgument(folderId)
-        .addArgument(depth)
-        .addArgument(() -> renderer.render(foldersByName).preview())
-        .log("listableFoldersBelow {}, {} levels: {}");
+        .addKeyValue("queryName", "listableFoldersBelow")
+        .addKeyValue("folderId", folderId)
+        .addKeyValue("depth", depth)
+        .addKeyValue("sqlPreview", () -> renderer.render(foldersByName).preview())
+        .log("query");
 
     return executor.list(foldersByName, NodeQueriesImpl::branchFolderOf);
+  }
+
+  private Mono<Slice<VisibleNode>> pageOf(
+      String queryName, ListedFolder folder, ListingOrder order, FluentSelect<Node> visibleNodes, int limit) {
+    SortOrder[] listingOrder = order.sortOrders(folder.filters().searchText());
+    FluentSelect<Node> inListingOrder = withActorNames(visibleNodes).orderBy(listingOrder);
+
+    LOG.atDebug()
+        .addKeyValue("queryName", queryName)
+        .addKeyValue("scope", folder.scope())
+        .addKeyValue("limit", limit)
+        .addKeyValue("sqlPreview", () -> renderer.render(inListingOrder).preview())
+        .log("query");
+
+    return executor.slice(inListingOrder, PageRequest.of(0, limit), row -> visibleNodeOf(row, folder.scope()));
   }
 
   private static FluentSelect<Node> visibleIn(ListedFolder folder) {
     return switch (folder.scope()) {
       case TopLevel _, ChildrenOf _ -> matchingChildrenIn(folder);
       case SubtreeOf _ -> visibleBelow(folder);
+      case SharedWithTheCaller _ -> sharedWithTheCaller(folder);
     };
   }
 
@@ -168,7 +220,7 @@ class NodeQueriesImpl implements NodeQueries {
 
     return switch (folder.scope()) {
       case TopLevel _ -> visibleChildren.where(Node__.KIND_RANK.is(Node.FOLDER));
-      case ChildrenOf _, SubtreeOf _ -> visibleChildren;
+      case ChildrenOf _, SubtreeOf _, SharedWithTheCaller _ -> visibleChildren;
     };
   }
 
@@ -180,6 +232,16 @@ class NodeQueriesImpl implements NodeQueries {
         .where(liveItemsBelow.and(SubtreePermission__.VISIBLE.is(true)));
 
     return matchingTheFilters(visibleDescendants, folder.filters(), SubtreePermission__.CAN_READ.is(true));
+  }
+
+  private static FluentSelect<Node> sharedWithTheCaller(ListedFolder folder) {
+    Condition liveSharedItems = liveIn(folder.companyId());
+    FluentSelect<Node> sharedItems = FluentSelect.from(Node__.ENTITY)
+        .join(SharedPermission__.ENTITY).on(PermissionConditions.permissionOfTheSharedItem())
+        .alsoSelect(SharedPermission__.ENTITY)
+        .where(liveSharedItems.and(SharedPermission__.VISIBLE.is(true)));
+
+    return matchingTheFilters(sharedItems, folder.filters(), SharedPermission__.CAN_READ.is(true));
   }
 
   private static FluentSelect<Node> matchingTheFilters(
@@ -212,6 +274,12 @@ class NodeQueriesImpl implements NodeQueries {
         .and(Node__.DELETED_AT.isNull());
   }
 
+  private static Condition visibleLiveItem(long companyId, long nodeId) {
+    return liveIn(companyId)
+        .and(Node__.ID.is(nodeId))
+        .and(NodePermission__.VISIBLE.is(true));
+  }
+
   private static Condition isTheUserIn(EntityRef<AppUser> user, PropertyRef<Node, String> actor) {
     Condition sameSubject = AppUser__.SUB.of(user).eq(actor);
     Condition sameCompany = AppUser__.COMPANY_ID.of(user).eq(Node__.COMPANY_ID);
@@ -219,43 +287,27 @@ class NodeQueriesImpl implements NodeQueries {
     return sameSubject.and(sameCompany);
   }
 
-  private Mono<Boolean> exists(String queryName, Object subject, FluentSelect<Node> probe) {
-    LOG.atDebug()
-        .addArgument(queryName)
-        .addArgument(subject)
-        .addArgument(() -> renderer.renderExistsProbe(probe).preview())
-        .log("{} {}: {}");
-
-    return executor.exists(probe);
-  }
-
-  private Mono<Slice<VisibleNode>> pageOf(
-      String queryName, ListedFolder folder, ListingOrder order, FluentSelect<Node> visibleNodes, int limit) {
-    SortOrder[] listingOrder = order.sortOrders(folder.filters().searchText());
-    FluentSelect<Node> inListingOrder = withActorNames(visibleNodes).orderBy(listingOrder);
-
-    LOG.atDebug()
-        .addArgument(queryName)
-        .addArgument(folder.scope())
-        .addArgument(limit)
-        .addArgument(() -> renderer.render(inListingOrder).preview())
-        .log("{} {}, page of {} rows: {}");
-
-    return executor.slice(inListingOrder, PageRequest.of(0, limit), row -> visibleNodeOf(row, folder.scope()));
-  }
-
   private static VisibleNode visibleNodeOf(ProjectedRow row, ListingScope scope) {
+    return visibleNodeWith(row, capabilitiesReadIn(row, scope));
+  }
+
+  private static VisibleNode visibleItemOf(ProjectedRow row) {
+    return visibleNodeWith(row, row.read(NodePermission__.ENTITY));
+  }
+
+  private static VisibleNode visibleNodeWith(ProjectedRow row, CallerCapabilities capabilities) {
     Node node = row.read(Node__.ENTITY);
     Optional<ActorName> creator = row.readProjectionOptional(CREATOR, ActorName.class);
     Optional<ActorName> modifier = row.readProjectionOptional(MODIFIER, ActorName.class);
 
-    return new VisibleNode(node, capabilitiesReadIn(row, scope), creator, modifier);
+    return new VisibleNode(node, capabilities, creator, modifier);
   }
 
   private static CallerCapabilities capabilitiesReadIn(ProjectedRow row, ListingScope scope) {
     return switch (scope) {
       case TopLevel _, ChildrenOf _ -> row.read(NodePermission__.ENTITY);
       case SubtreeOf _ -> row.read(SubtreePermission__.ENTITY);
+      case SharedWithTheCaller _ -> row.read(SharedPermission__.ENTITY);
     };
   }
 

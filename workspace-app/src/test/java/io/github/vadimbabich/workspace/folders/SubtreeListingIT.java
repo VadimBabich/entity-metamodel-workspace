@@ -304,7 +304,7 @@ class SubtreeListingIT {
   void aCallersSecondSubtreeReadAtOnceAnswersTooManyRequests() {
     pageAt(client, descendantsPath(projects), alice());
     Sinks.One<String> alicesReadInFlight = Sinks.one();
-    subtreeReads.admitted(alicesAppUserId(), alicesReadInFlight.asMono()).toFuture();
+    subtreeReads.admitted(fixtures.appUserIdOf(ALICE), alicesReadInFlight.asMono()).toFuture();
 
     try {
       client.mutateWith(alice()).get().uri(descendantsPath(projects)).exchange()
@@ -343,15 +343,6 @@ class SubtreeListingIT {
     }
 
     pageAt(client, descendantsPath(projects), alice());
-  }
-
-  private long alicesAppUserId() {
-    return fixtures.sql("select app_user_id from app_user where sub = :sub")
-        .bind("sub", ALICE)
-        .map(row -> Objects.requireNonNull(row.get(0, Long.class)))
-        .one()
-        .blockOptional()
-        .orElseThrow(() -> new AssertionError("alice has no user row yet"));
   }
 
   private void collectByBrowsing(String folderId, JwtMutator caller, List<Node> reached) {

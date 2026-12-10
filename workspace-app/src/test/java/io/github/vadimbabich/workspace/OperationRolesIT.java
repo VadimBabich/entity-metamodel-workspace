@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace;
 
 import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
+import static io.github.vadimbabich.workspace.support.TestCallers.API_ROLES;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static io.github.vadimbabich.workspace.support.TestCallers.holdingNoRole;
 import static io.github.vadimbabich.workspace.support.TestCallers.holdingOnly;
@@ -13,6 +14,7 @@ import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.Locale;
+import java.util.List;
 import java.util.Objects;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -70,14 +72,30 @@ class OperationRolesIT {
   }
 
   @Test
-  void everyOperationServesACallerHoldingOnlyTheRoleItRequires() {
+  @DisplayName("every operation serves a caller holding its role as the realm issues it, with the roles it includes")
+  void everyOperationServesACallerHoldingItsRoleAsTheRealmIssuesIt() {
     for (Operation operation : ContractDocument.operations()) {
       String requiredRole = operation.requiredRoles().getFirst();
+      List<String> rolesUpToTheRequiredOne = API_ROLES.subList(0, API_ROLES.indexOf(requiredRole) + 1);
 
-      requestAs(holdingOnly(alice(), requiredRole), operation)
+      requestAs(holdingOnly(alice(), rolesUpToTheRequiredOne.toArray(String[]::new)), operation)
           .expectStatus().value(status -> assertThat(status)
               .as("%s %s with the role %s", operation.method(), operation.path(), requiredRole)
               .isNotIn(HttpStatus.UNAUTHORIZED.value(), HttpStatus.FORBIDDEN.value()));
+    }
+  }
+
+  @Test
+  @DisplayName("every operation refuses a caller holding every role below its own, as the realm issues them")
+  void everyOperationRefusesACallerOneRoleTooLow() {
+    for (Operation operation : ContractDocument.operations()) {
+      String requiredRole = operation.requiredRoles().getFirst();
+      List<String> rolesBelowTheRequiredOne = API_ROLES.subList(0, API_ROLES.indexOf(requiredRole));
+
+      requestAs(holdingOnly(alice(), rolesBelowTheRequiredOne.toArray(String[]::new)), operation)
+          .expectStatus().isForbidden()
+          .expectBody()
+          .jsonPath("$.type").isEqualTo(ProblemTypes.PERMISSION_DENIED);
     }
   }
 

@@ -26,9 +26,8 @@ import org.springframework.context.annotation.Primary;
 import reactor.core.publisher.Flux;
 
 /**
- * Signed bearer tokens for tests of the token itself, and the signing keys the application's own decoder trusts in
- * tests: the test key, and a reserved key id whose keys cannot be obtained. Every other test authenticates with Spring
- * Security's {@code mockJwt()}.
+ * Signed tokens for tests of the token itself, and the keys the decoder trusts in tests, including a key id whose keys
+ * cannot be obtained. Every other test authenticates with Spring Security's {@code mockJwt()}.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestTokens {
@@ -75,24 +74,30 @@ public class TestTokens {
 
   public static String signedToken(
       PrivateKey signingKey, String issuer, String audience, String subject, Instant expiresAt) {
-    return signedToken(TRUSTED_KEY_ID, signingKey, issuer, audience, subject, expiresAt, Grants.EVERY_ROLE);
+    return signedToken(TRUSTED_KEY_ID, signingKey, issuer, audience, subject, expiresAt, Grants.EVERY_ROLE, Map.of());
   }
 
   public static String signedTokenNamingAnUnavailableKey(String subject) {
     return signedToken(
-        UNAVAILABLE_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), Grants.EVERY_ROLE);
+        UNAVAILABLE_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), Grants.EVERY_ROLE, Map.of());
   }
 
   public static String signedTokenIssuedTo(String authorizedParty, String subject) {
     Grants grants = new Grants(authorizedParty, TestCallers.API_ROLES, List.of());
 
-    return signedToken(TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), grants);
+    return signedToken(TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), grants, Map.of());
   }
 
   public static String signedTokenWithRoles(List<String> apiRoles, List<String> realmRoles, String subject) {
     Grants grants = new Grants(NAMED_CLIENT, apiRoles, realmRoles);
 
-    return signedToken(TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), grants);
+    return signedToken(TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), grants, Map.of());
+  }
+
+  public static String signedTokenWithEmail(String subject, String email) {
+    return signedToken(
+        TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), Grants.EVERY_ROLE,
+        Map.of("email", email, "email_verified", true));
   }
 
   private static Instant inAMinute() {
@@ -106,8 +111,9 @@ public class TestTokens {
       String audience,
       String subject,
       Instant expiresAt,
-      Grants grants) {
-    JWTClaimsSet claims = new JWTClaimsSet.Builder()
+      Grants grants,
+      Map<String, Object> profileClaims) {
+    JWTClaimsSet.Builder claimsBuilder = new JWTClaimsSet.Builder()
         .issuer(issuer)
         .audience(audience)
         .subject(subject)
@@ -116,8 +122,13 @@ public class TestTokens {
         .claim("resource_access", Map.of(AUDIENCE, Map.of("roles", grants.apiRoles())))
         .claim("realm_access", Map.of("roles", grants.realmRoles()))
         .issueTime(Date.from(expiresAt.minusSeconds(300)))
-        .expirationTime(Date.from(expiresAt))
-        .build();
+        .expirationTime(Date.from(expiresAt));
+
+    for (Map.Entry<String, Object> profileClaim : profileClaims.entrySet()) {
+      claimsBuilder.claim(profileClaim.getKey(), profileClaim.getValue());
+    }
+
+    JWTClaimsSet claims = claimsBuilder.build();
 
     SignedJWT token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(keyId).build(), claims);
 

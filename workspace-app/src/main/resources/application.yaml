@@ -45,11 +45,26 @@ management:
     health:
       probes:
         enabled: true
-  observations:
-    key-values:
+  metrics:
+    tags:
       application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+    # The disk meters label every series with a filesystem path of the container.
+    enable:
+      disk: false
 
 logging:
   structured:
     format:
       console: ${LOG_FORMAT:}
+    ecs:
+      service:
+        version: '@project.version@'
+        environment: ${WORKSPACE_ENVIRONMENT:local}
+        node-name: ${HOSTNAME:local}
+  # Used only while LOG_FORMAT is empty, on a developer's console. Key-value pairs follow the message, and line
+  # breaks in either are written as \n so a value cannot forge a line.
+  pattern:
+    console: '%d{HH:mm:ss.SSS} %5p [%t] %logger{30} : %replace(%m %kvp{DOUBLE}){''[\r\n]'', ''\\n''}%n%ex'

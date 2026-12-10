@@ -1,5 +1,7 @@
 package io.github.vadimbabich.workspace.folders;
 
+import static io.github.vadimbabich.workspace.support.ProblemTypes.SUBTREE_READS_AT_CAPACITY;
+import static io.github.vadimbabich.workspace.support.ProblemTypes.TOO_MANY_SUBTREE_READS;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
@@ -40,7 +42,7 @@ class SubtreeReadLimitsTest {
     readInFlightOf(ALICE);
 
     StepVerifier.create(limits.admitted(ALICE, Mono.just("page")))
-        .expectErrorSatisfies(refusal -> assertRefused(refusal, HttpStatus.TOO_MANY_REQUESTS, "too-many-subtree-reads"))
+        .expectErrorSatisfies(refusal -> assertRefused(refusal, HttpStatus.TOO_MANY_REQUESTS, TOO_MANY_SUBTREE_READS))
         .verify();
     StepVerifier.create(limits.admitted(BOB, Mono.just("page"))).expectNext("page").verifyComplete();
   }
@@ -55,7 +57,7 @@ class SubtreeReadLimitsTest {
 
     StepVerifier.create(limits.admitted(DAVE, Mono.just("page")))
         .expectErrorSatisfies(
-            refusal -> assertRefused(refusal, HttpStatus.SERVICE_UNAVAILABLE, "subtree-reads-at-capacity"))
+            refusal -> assertRefused(refusal, HttpStatus.SERVICE_UNAVAILABLE, SUBTREE_READS_AT_CAPACITY))
         .verify();
 
     carolsRead.tryEmitValue("page");
@@ -81,7 +83,7 @@ class SubtreeReadLimitsTest {
     abandoningCaller.cancel(true);
 
     StepVerifier.create(limits.admitted(ALICE, Mono.just("page")))
-        .expectErrorSatisfies(refusal -> assertRefused(refusal, HttpStatus.TOO_MANY_REQUESTS, "too-many-subtree-reads"))
+        .expectErrorSatisfies(refusal -> assertRefused(refusal, HttpStatus.TOO_MANY_REQUESTS, TOO_MANY_SUBTREE_READS))
         .verify();
 
     abandonedRead.tryEmitValue("page");
@@ -114,8 +116,22 @@ class SubtreeReadLimitsTest {
     twoPerCaller.admitted(ALICE, Mono.<String>never()).toFuture();
 
     StepVerifier.create(twoPerCaller.admitted(ALICE, Mono.just("page")))
-        .expectErrorSatisfies(refusal -> assertRefused(refusal, HttpStatus.TOO_MANY_REQUESTS, "too-many-subtree-reads"))
+        .expectErrorSatisfies(refusal -> assertRefused(refusal, HttpStatus.TOO_MANY_REQUESTS, TOO_MANY_SUBTREE_READS))
         .verify();
+  }
+
+  @Test
+  @DisplayName("a caller whose reads have all ended is no longer remembered")
+  void aCallerWhoseReadsHaveEndedIsNoLongerRemembered() {
+    Sinks.One<String> alicesRead = Sinks.one();
+    limits.admitted(ALICE, alicesRead.asMono()).toFuture();
+    StepVerifier.create(limits.admitted(BOB, Mono.just("page"))).expectNext("page").verifyComplete();
+
+    assertThat(limits.callersWithReadsInFlight()).isEqualTo(1);
+
+    alicesRead.tryEmitValue("page");
+
+    assertThat(limits.callersWithReadsInFlight()).isZero();
   }
 
   @Test
@@ -131,13 +147,13 @@ class SubtreeReadLimitsTest {
     limits.admitted(appUserId, Mono.<String>never()).toFuture();
   }
 
-  private static void assertRefused(Throwable refusal, HttpStatus status, String conditionCode) {
+  private static void assertRefused(Throwable refusal, HttpStatus status, String problemType) {
     assertThat(refusal).isInstanceOf(ProblemConditionException.class);
 
     ProblemConditionException conditionRefusal = (ProblemConditionException) refusal;
 
     assertThat(conditionRefusal.getStatusCode()).isEqualTo(status);
-    assertThat(String.valueOf(conditionRefusal.getBody().getType())).endsWith("/" + conditionCode);
+    assertThat(String.valueOf(conditionRefusal.getBody().getType())).isEqualTo(problemType);
     assertThat(conditionRefusal.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("7");
   }
 }

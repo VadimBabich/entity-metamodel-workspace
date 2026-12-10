@@ -2,6 +2,7 @@ package io.github.vadimbabich.workspace;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.vadimbabich.workspace.support.ContractDocument;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,7 +18,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 class SourceVocabularyTest {
 
   private static final Path MAIN_SOURCES = Path.of("src/main/java");
-  private static final Path CONTRACT = Path.of("../workspace-contract/src/main/openapi/workspace.yaml");
   private static final Path MIGRATIONS = Path.of("src/main/resources/db/migration");
   private static final Path LOCAL_STACK = Path.of("../deploy/compose");
   private static final Path MAIN_RESOURCES = Path.of("src/main/resources");
@@ -130,7 +130,7 @@ class SourceVocabularyTest {
 
   @Test
   void theContractNeverSaysTenant() throws IOException {
-    assertThat(lowerCaseTextOf(CONTRACT)).doesNotContain("tenant");
+    assertThat(lowerCaseTextOf(ContractDocument.AUTHORED_DOCUMENT)).doesNotContain("tenant");
   }
 
   private static List<Path> mainSourcesAndSettings() throws IOException {

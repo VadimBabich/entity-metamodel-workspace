@@ -173,6 +173,30 @@ class ListingPlanIT {
   }
 
   @Test
+  @DisplayName("a page filtered by two content-type prefixes plans exactly as a page filtered by one")
+  void aPageFilteredByTwoPrefixesPlansAsAPageFilteredByOne() {
+    fixtures.run("""
+        update node set content_type = case when node_id %% 2 = 0 then 'image/png' else 'text/plain' end
+        where parent_id = %d and kind_rank = 1
+        """.formatted(bigFolder));
+    fixtures.run("analyze node");
+
+    String onePrefixPage = secondPageStatementOf(bigFolderChildren + "?contentTypePrefix=image/");
+    String twoPrefixesPage =
+        secondPageStatementOf(bigFolderChildren + "?contentTypePrefix=image/&contentTypePrefix=text/");
+
+    StepVerifier.create(planOf(onePrefixPage).zipWhen(_ -> planOf(twoPrefixesPage)))
+        .assertNext(plans -> assertThat(nodeTypesOf(plans.getT2())).isEqualTo(nodeTypesOf(plans.getT1())))
+        .verifyComplete();
+  }
+
+  private String secondPageStatementOf(String filteredChildren) {
+    NodePage firstPage = pageAt(client, filteredChildren, alice());
+
+    return secondPageStatementAfter(filteredChildren, firstPage);
+  }
+
+  @Test
   @DisplayName("search: as the application role under row security, the name match filters the folder's rows")
   void asTheApplicationRoleTheNameMatchFiltersTheFoldersRows() {
     String searchStatement;
