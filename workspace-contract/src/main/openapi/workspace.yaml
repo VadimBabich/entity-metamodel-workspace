@@ -1,13 +1,16 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.20.0
+  version: 0.26.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application. Server interfaces are generated from this document;
     the document, not the code, is the source of the API.
     A query parameter an operation does not document is refused with 400, never ignored: a client or an
     intermediary that appends one, a cache-busting parameter for example, must stop doing so.
+    Filters given in different parameters combine with AND, so filters that contradict each other, a content type
+    outside a content-type prefix for example, answer an empty page; each parameter says what its own repeated
+    values mean.
   contact:
     name: entity-metamodel-workspace
     url: https://github.com/VadimBabich/entity-metamodel-workspace
@@ -24,6 +27,10 @@ security:
 tags:
   - name: folders
     description: Folders and their contents.
+  - name: sharing
+    description: What others have opened to the caller.
+  - name: items
+    description: One item, folder or file, by its id.
 
 paths:
   /api/v1/top-level-folders:
@@ -247,6 +254,154 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/items/{itemId}:
+    get:
+      tags: [items]
+      operationId: getItem
+      security:
+        - bearerAuth: [list]
+      x-spring-security-pre-authorize: "hasAuthority('list')"
+      summary: Read one item, folder or file, by its id.
+      description: >
+        Returns the item if the caller may see it, with what the caller may do with it. A file names its current
+        version, unless the view is BASIC or the file has none. The response carries a strong ETag that changes
+        with every change the caller can observe in it, what the caller may do with the item included; a request
+        whose If-None-Match names the current ETag is answered 304 without a body. The parent is named only when
+        the caller may list it.
+        Requires the `list` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item to read.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - name: view
+          in: query
+          required: false
+          description: FULL, the default, adds what a listing leaves out; BASIC returns what a listing returns.
+          schema:
+            $ref: '#/components/schemas/ItemView'
+        - name: If-None-Match
+          in: header
+          required: false
+          description: An ETag of this item the caller holds; when it is current, the answer is 304.
+          schema:
+            type: string
+            maxLength: 256
+      responses:
+        '200':
+          description: The item.
+          headers:
+            ETag:
+              description: A strong validator of this representation.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/files/{fileId}/versions:
+    get:
+      tags: [items]
+      operationId: listFileVersions
+      security:
+        - bearerAuth: [read]
+      x-spring-security-pre-authorize: "hasAuthority('read')"
+      summary: List a file's versions, newest first.
+      description: >
+        Returns a page of the file's versions, newest first by creation time, the version id breaking a tie. The
+        first is the current version. The page carries the total number of versions. A file with no version has an
+        empty page. A version created between two page requests shifts the pages, so the next page may repeat an
+        entry of the previous one. A folder, or an item the caller may not see, is not found; a file the caller may see but not
+        read is refused.
+        Requires the `read` role.
+      parameters:
+        - name: fileId
+          in: path
+          required: true
+          description: The file whose versions are listed.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - $ref: '#/components/parameters/PageNumber'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: A page of the file's versions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionPage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/me/shared-items:
+    get:
+      tags: [sharing]
+      operationId: listSharedItems
+      security:
+        - bearerAuth: [list]
+      x-spring-security-pre-authorize: "hasAuthority('list')"
+      summary: List the items the caller may see but cannot reach by browsing.
+      description: >
+        Returns a page of the live items of the caller's company that the caller may see, through a policy of the
+        item's own or as its owner, while the folder holding the item is one the caller may not list. An item
+        browsing reaches is never returned, nor is an item below a trashed folder or a top-level folder. Items
+        come folders first, then by name. No item carries its parent: the folder holding it is one the caller may
+        not list. Each item names what the caller may do with it. Every page reads the company's live items, so
+        its cost grows with the size of the company. The page carries nextCursor when more items follow; an item
+        renamed between pages may be skipped or listed twice.
+        For that cost, a caller runs a limited number of these reads at once and so does the service; one more
+        is refused at once with 429 or 503 and a Retry-After header.
+        Requires the `list` role.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of items shared with the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodePage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '429':
+          $ref: '#/components/responses/TooManySharedItemReads'
+        '503':
+          $ref: '#/components/responses/SharedItemReadUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -263,6 +418,28 @@ components:
       in: query
       required: false
       description: The largest number of items the page holds.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 100
+        default: 50
+    PageNumber:
+      name: page
+      in: query
+      required: false
+      description: The page to return, counted from 0.
+      schema:
+        type: integer
+        format: int32
+        minimum: 0
+        maximum: 100000
+        default: 0
+    PageSize:
+      name: size
+      in: query
+      required: false
+      description: The largest number of entries the page holds.
       schema:
         type: integer
         format: int32
@@ -382,13 +559,16 @@ components:
       in: query
       required: false
       description: >
-        Lists only files whose media type starts with this text, such as image/. Letters match in either case;
-        every other character is matched as written.
+        Lists only files whose media type starts with one of these texts, such as image/. Letters match in either
+        case; every other character is matched as written.
       schema:
-        type: string
-        minLength: 1
-        maxLength: 255
-        pattern: '^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}(/([A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126})?)?$'
+        type: array
+        maxItems: 20
+        items:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: '^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}(/([A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126})?)?$'
     MetadataFilter:
       name: metadata
       in: query
@@ -412,7 +592,7 @@ components:
       required: false
       description: >
         The nextCursor of the previous page; absent for the first page. A cursor belongs to the caller,
-        the folder or the top level, the order and the filters it was issued for. The limit may change between pages.
+        the folder, the top level or the shared items, the order and the filters it was issued for. The limit may change between pages.
       schema:
         $ref: '#/components/schemas/Cursor'
 
@@ -434,12 +614,18 @@ components:
         response carries a WWW-Authenticate header.
     PermissionDenied:
       description: >
-        permission-denied: the caller's token does not grant the role the operation requires. The role is named
-        in the operation's description and in its security requirement.
+        permission-denied: the caller's token does not grant the role the operation requires, or the caller may
+        see the item but not perform this operation on it. The role is named in the operation's description and in
+        its security requirement.
     ItemNotFound:
       description: >
-        item-not-found: the id names no item, no item with this id exists in the caller's company, it is trashed,
-        it is not a folder, or the caller may not list it. The cases answer alike.
+        item-not-found: the id names no item, no item with this id exists in the caller's company, it is trashed
+        or lies below a trashed folder, it is not of the kind the operation reads, or the caller may not see it.
+        The cases answer alike.
+    NotModified:
+      description: >
+        The representation the caller holds, named by If-None-Match, is current; the answer has no body and repeats
+        the ETag.
     IdentityProviderUnavailable:
       description: >
         identity-provider-unavailable: the keys that verify the bearer token cannot be obtained from
@@ -453,6 +639,16 @@ components:
       description: >
         subtree-reads-at-capacity: the service is running as many subtree reads as it allows at once.
         identity-provider-unavailable: the keys that verify the bearer token cannot be obtained from the
+        identity provider now. Either response carries a Retry-After header; the same request may succeed
+        after it.
+    TooManySharedItemReads:
+      description: >
+        too-many-shared-item-reads: the caller already has as many reads of the shared list running as one
+        caller may. The response carries a Retry-After header; the same request may succeed after it.
+    SharedItemReadUnavailable:
+      description: >
+        shared-item-reads-at-capacity: the service is running as many reads of the shared list as it allows at
+        once. identity-provider-unavailable: the keys that verify the bearer token cannot be obtained from the
         identity provider now. Either response carries a Retry-After header; the same request may succeed
         after it.
     UnexpectedError:
@@ -541,6 +737,9 @@ components:
           type: string
         parentId:
           $ref: '#/components/schemas/Identifier'
+          description: >
+            The folder holding the item, present only when the caller may list that folder: absent for a top-level
+            item, whose parent is the company's root, and for an item whose folder the caller may not list.
         sizeBytes:
           type: integer
           format: int64
@@ -610,6 +809,62 @@ components:
           type: boolean
           description: >
             Whether the folder has live subfolders the caller may list, whether or not this tree holds them.
+    ItemView:
+      type: string
+      enum: [BASIC, FULL]
+      default: FULL
+    Item:
+      allOf:
+        - $ref: '#/components/schemas/Node'
+        - type: object
+          properties:
+            version:
+              $ref: '#/components/schemas/Identifier'
+              description: >
+                The file's current version, its most recently created one. Absent for a folder, for a file with no
+                version, for a caller who may not read the file, and in the BASIC view.
+    FileVersion:
+      type: object
+      required: [id, createdAt, author, sizeBytes]
+      properties:
+        id:
+          $ref: '#/components/schemas/Identifier'
+        createdAt:
+          type: string
+          format: date-time
+          description: When the version was created, in UTC.
+        author:
+          $ref: '#/components/schemas/Actor'
+          description: Who created the version.
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The version's size in bytes.
+    VersionPage:
+      type: object
+      required: [items, page, size, totalCount]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/FileVersion'
+        page:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The page returned, counted from 0.
+        size:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The largest number of entries a page holds.
+        totalCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The number of the file's versions.
     NodePage:
       type: object
       required: [items]

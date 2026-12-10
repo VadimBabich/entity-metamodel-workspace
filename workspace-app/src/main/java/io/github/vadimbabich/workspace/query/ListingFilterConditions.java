@@ -89,12 +89,38 @@ public final class ListingFilterConditions {
       conditions.add(Node__.CONTENT_TYPE.in(filters.contentTypes()));
     }
 
-    String contentTypePrefix = filters.contentTypePrefix();
-    if (contentTypePrefix != null) {
-      conditions.add(Node__.CONTENT_TYPE.like(likePrefixOf(contentTypePrefix)));
+    if (!filters.contentTypePrefixes().isEmpty()) {
+      conditions.add(startsWithAnyOf(filters.contentTypePrefixes()));
     }
 
     return conditions;
+  }
+
+  private static Condition startsWithAnyOf(List<String> contentTypePrefixes) {
+    String firstPrefix = contentTypePrefixes.getFirst();
+    List<String> otherPrefixes = contentTypePrefixes.subList(1, contentTypePrefixes.size());
+
+    Condition startsWithAPrefix = contentTypeStartsWith(firstPrefix);
+
+    for (String otherPrefix : otherPrefixes) {
+      startsWithAPrefix = startsWithAPrefix.or(contentTypeStartsWith(otherPrefix));
+    }
+
+    return startsWithAPrefix;
+  }
+
+  private static Condition contentTypeStartsWith(String contentTypePrefix) {
+    return Node__.CONTENT_TYPE.like(likePrefixOf(contentTypePrefix));
+  }
+
+  // The backslash is escaped first: escaped after them, the backslashes just put before % and _ would be doubled.
+  private static String likePrefixOf(String literalPrefix) {
+    String escapedPrefix = literalPrefix
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_");
+
+    return escapedPrefix + "%";
   }
 
   private static List<Condition> nameConditions(ListingFilters filters) {
@@ -122,15 +148,5 @@ public final class ListingFilterConditions {
     }
 
     return conditions;
-  }
-
-  // The backslash is escaped first: escaped after them, the backslashes just put before % and _ would be doubled.
-  private static String likePrefixOf(String literalPrefix) {
-    String escapedPrefix = literalPrefix
-        .replace("\\", "\\\\")
-        .replace("%", "\\%")
-        .replace("_", "\\_");
-
-    return escapedPrefix + "%";
   }
 }

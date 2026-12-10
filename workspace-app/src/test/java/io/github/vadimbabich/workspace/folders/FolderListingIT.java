@@ -19,22 +19,23 @@ import io.github.vadimbabich.workspace.contract.model.Capabilities;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.support.CallerDatabase;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.ListingRequests;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
-import io.github.vadimbabich.workspace.support.QueryPreviewLog;
 import io.github.vadimbabich.workspace.support.QueryPreviewLog.QueryPreview;
+import io.github.vadimbabich.workspace.support.QueryPreviewLog;
 import io.github.vadimbabich.workspace.support.StatementLog;
 import io.github.vadimbabich.workspace.support.TestCallers;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
 import io.r2dbc.spi.Readable;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.JwtMutator;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
@@ -303,13 +304,13 @@ class FolderListingIT {
     try (StatementLog statementLog = StatementLog.open()) {
       childrenOf(projects, heidi());
 
-      assertThat(statementLog.selectsOn("node")).hasSize(2).noneMatch(statement -> statement.contains("count("));
+      assertThat(statementLog.selectsOn("node")).hasSize(2).noneMatch(statement -> statement.toLowerCase(Locale.ROOT).contains("count("));
     }
 
     try (StatementLog statementLog = StatementLog.open()) {
       topLevelFolders(heidi());
 
-      assertThat(statementLog.selectsOn("node")).hasSize(2).noneMatch(statement -> statement.contains("count("));
+      assertThat(statementLog.selectsOn("node")).hasSize(2).noneMatch(statement -> statement.toLowerCase(Locale.ROOT).contains("count("));
     }
   }
 
@@ -404,9 +405,7 @@ class FolderListingIT {
   }
 
   private void expectNotFound(long folderId, JwtMutator caller) {
-    client.mutateWith(caller).get().uri(childrenPath(folderId)).exchange()
-        .expectStatus().isEqualTo(HttpStatus.NOT_FOUND)
-        .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
-        .expectBody().jsonPath("$.type").isEqualTo(ProblemTypes.ITEM_NOT_FOUND);
+    ListingRequests.expectProblem(
+        client, childrenPath(folderId), caller, HttpStatus.NOT_FOUND, ProblemTypes.ITEM_NOT_FOUND);
   }
 }

@@ -7,11 +7,12 @@ import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-@DisplayName("The configured limits of the tree and of subtree reads refuse values that would disable them")
+@DisplayName("The configured limits of the tree and of whole-list reads refuse values that would disable them")
 class LimitPropertiesTest {
 
   private static final Duration RETRY_AFTER = Duration.ofSeconds(5);
   private static final Duration READ_TIMEOUT = Duration.ofSeconds(70);
+  private static final Duration HALF_A_SECOND = Duration.ofMillis(500);
 
   @Test
   @DisplayName("a tree holds at least one folder")
@@ -38,7 +39,7 @@ class LimitPropertiesTest {
   @DisplayName("a refused subtree read is told to wait at least a second, never Retry-After: 0")
   void aRefusedSubtreeReadIsToldToWaitAtLeastASecond() {
     assertThat(new SubtreeProperties(1, 3, Duration.ofSeconds(1), READ_TIMEOUT).retryAfter()).hasSeconds(1);
-    assertThatThrownBy(() -> new SubtreeProperties(1, 3, Duration.ofMillis(500), READ_TIMEOUT))
+    assertThatThrownBy(() -> new SubtreeProperties(1, 3, HALF_A_SECOND, READ_TIMEOUT))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("workspace.subtree.retry-after");
   }
@@ -49,5 +50,23 @@ class LimitPropertiesTest {
     assertThatThrownBy(() -> new SubtreeProperties(1, 3, RETRY_AFTER, Duration.ZERO))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("workspace.subtree.read-timeout");
+  }
+
+  @Test
+  @DisplayName("the shared list's limits are checked as the subtree's, each refusal naming its own key")
+  void theSharedListsLimitsAreCheckedAsTheSubtrees() {
+    assertThat(new SharedItemsProperties(1, 1, RETRY_AFTER, READ_TIMEOUT).readsPerInstance()).isEqualTo(1);
+    assertThatThrownBy(() -> new SharedItemsProperties(0, 3, RETRY_AFTER, READ_TIMEOUT))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.shared-items.reads-per-caller");
+    assertThatThrownBy(() -> new SharedItemsProperties(2, 1, RETRY_AFTER, READ_TIMEOUT))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.shared-items.reads-per-instance");
+    assertThatThrownBy(() -> new SharedItemsProperties(1, 3, HALF_A_SECOND, READ_TIMEOUT))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.shared-items.retry-after");
+    assertThatThrownBy(() -> new SharedItemsProperties(1, 3, RETRY_AFTER, Duration.ZERO))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.shared-items.read-timeout");
   }
 }

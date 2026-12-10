@@ -17,8 +17,7 @@ public final class QueryPreviewLog implements AutoCloseable {
 
   private static final String APPLICATION_LOGGER = "io.github.vadimbabich.workspace";
   private static final String FRAGMENT_LOGGER_SUFFIX = "QueriesImpl";
-  private static final String LABEL_SEPARATOR = ": ";
-  private static final String STATEMENT_START = LABEL_SEPARATOR + "SELECT ";
+  private static final String STATEMENT_START = "SELECT ";
   private static final Pattern MARKER = Pattern.compile("\\$\\d+");
   private static final Pattern REDACTED_BINDING = Pattern.compile(" {2}" + MARKER.pattern() + " = <redacted>");
 
@@ -37,7 +36,7 @@ public final class QueryPreviewLog implements AutoCloseable {
 
     for (ILoggingEvent event : previews.events()) {
       if (event.getLoggerName().endsWith(FRAGMENT_LOGGER_SUFFIX)) {
-        recordedPreviews.add(QueryPreview.parse(event.getFormattedMessage()));
+        recordedPreviews.add(QueryPreview.parse(LogCapture.keyValueOf(event, "sqlPreview")));
       }
     }
 
@@ -51,16 +50,13 @@ public final class QueryPreviewLog implements AutoCloseable {
 
   public record QueryPreview(String statement, List<String> bindingLines) {
 
-    static QueryPreview parse(String message) {
-      List<String> lines = message.lines().toList();
-      String header = lines.getFirst();
-      int statementStart = header.indexOf(STATEMENT_START);
+    static QueryPreview parse(String preview) {
+      List<String> lines = preview.lines().toList();
+      String statement = lines.getFirst();
 
-      if (statementStart < 0) {
-        throw new AssertionError("no SELECT statement in the preview: " + message);
+      if (!statement.startsWith(STATEMENT_START)) {
+        throw new AssertionError("no SELECT statement in the preview: " + preview);
       }
-
-      String statement = header.substring(statementStart + LABEL_SEPARATOR.length());
 
       return new QueryPreview(statement, List.copyOf(lines.subList(1, lines.size())));
     }

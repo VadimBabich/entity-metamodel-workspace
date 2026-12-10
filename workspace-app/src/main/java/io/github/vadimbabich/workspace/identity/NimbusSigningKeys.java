@@ -95,8 +95,8 @@ class NimbusSigningKeys implements SigningKeys {
   private static void logFailedFetch(Event<RetryingJWKSetSource<SecurityContext>, SecurityContext> event) {
     if (event instanceof RetryingJWKSetSource.RetrialEvent<SecurityContext> retrial) {
       LOG.atWarn()
-          .addArgument(() -> retrial.getException().toString())
-          .log("Fetching the signing keys failed; retrying once: {}");
+          .addKeyValue("error.message", () -> retrial.getException().toString())
+          .log("Fetching the signing keys failed; retrying once");
     }
   }
 

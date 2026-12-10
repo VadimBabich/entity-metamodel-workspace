@@ -185,6 +185,6 @@ class ListingCursorsTest {
   }
 
   private static ListingFilters onlyFilesOfAtLeastTenBytes() {
-    return new ListingFilters(10L, null, null, null, null, null, List.of(), List.of(), null, null, List.of());
+    return new ListingFilters(10L, null, null, null, null, null, List.of(), List.of(), List.of(), null, List.of());
   }
 }

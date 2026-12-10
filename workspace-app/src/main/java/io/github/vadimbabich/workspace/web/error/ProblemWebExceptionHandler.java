@@ -46,7 +46,11 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
     HttpStatusCode status = errorResponse.getStatusCode();
 
     if (status.is5xxServerError()) {
-      LOG.warn("Request {} answered {} {}", exchange.getRequest().getId(), status.value(), problem.getType());
+      LOG.atWarn()
+          .addKeyValue("http.request.id", exchange.getRequest().getId())
+          .addKeyValue("http.response.status_code", status.value())
+          .addKeyValue("problemType", String.valueOf(problem.getType()))
+          .log("A request was answered with a server error");
     }
 
     exchange.getResponse().getHeaders().addAll(errorResponse.getHeaders());
@@ -55,7 +59,10 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
   }
 
   private Mono<Void> writeUnexpectedFailure(ServerWebExchange exchange, Throwable failure) {
-    LOG.error("Request {} failed unexpectedly", exchange.getRequest().getId(), failure);
+    LOG.atError()
+        .addKeyValue("http.request.id", exchange.getRequest().getId())
+        .setCause(failure)
+        .log("A request failed unexpectedly");
 
     ProblemDetail internalError = ProblemDetail.forStatus(HttpStatus.INTERNAL_SERVER_ERROR);
     ProblemDetail problem = problems.completed(internalError, exchange);

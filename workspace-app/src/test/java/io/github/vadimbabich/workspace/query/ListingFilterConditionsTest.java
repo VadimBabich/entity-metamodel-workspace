@@ -37,7 +37,7 @@ class ListingFilterConditionsTest {
   @DisplayName("a size bound also limits the listing to files: a folder has no size of its own")
   void aSizeBoundAlsoLimitsTheListingToFiles() {
     ListingFilters atLeastAHundredBytes = new ListingFilters(
-        100L, null, null, null, null, null, List.of(), List.of(), null, null, List.of());
+        100L, null, null, null, null, null, List.of(), List.of(), List.of(), null, List.of());
 
     RenderedStatement statement = rendered(atLeastAHundredBytes);
 
@@ -52,7 +52,7 @@ class ListingFilterConditionsTest {
     Instant from = Instant.parse("2026-03-01T00:00:00Z");
     Instant before = Instant.parse("2026-04-01T00:00:00Z");
     ListingFilters createdAndModifiedInMarch = new ListingFilters(
-        null, null, from, before, from, before, List.of(), List.of(), null, null, List.of());
+        null, null, from, before, from, before, List.of(), List.of(), List.of(), null, List.of());
 
     RenderedStatement statement = rendered(createdAndModifiedInMarch);
 
@@ -67,7 +67,7 @@ class ListingFilterConditionsTest {
   void mediaKindsAndContentTypesEachMatchAnyOfTheValuesGiven() {
     ListingFilters imagesOrTextOfTwoTypes = new ListingFilters(
         null, null, null, null, null, null, List.of((short) 3, (short) 5), List.of("image/png", "text/plain"),
-        null, null, List.of());
+        List.of(), null, List.of());
 
     RenderedStatement statement = rendered(imagesOrTextOfTwoTypes);
 
@@ -81,7 +81,7 @@ class ListingFilterConditionsTest {
   void everyFilterTogetherComesInOneOrder() {
     Instant from = Instant.parse("2026-03-01T00:00:00Z");
     ListingFilters everyFilter = new ListingFilters(
-        100L, null, from, null, null, null, List.of((short) 5), List.of("text/plain"), "text/", "report",
+        100L, null, from, null, null, null, List.of((short) 5), List.of("text/plain"), List.of("text/"), "report",
         List.of(new MetadataPair("project", "apollo")));
 
     RenderedStatement statement = rendered(everyFilter);
@@ -98,7 +98,7 @@ class ListingFilterConditionsTest {
   @DisplayName("a metadata pair also requires that the caller may read the item, once for any number of pairs")
   void aMetadataPairAlsoRequiresThatTheCallerMayReadTheItem() {
     ListingFilters twoPairs = new ListingFilters(
-        null, null, null, null, null, null, List.of(), List.of(), null, null,
+        null, null, null, null, null, null, List.of(), List.of(), List.of(), null,
         List.of(new MetadataPair("project", "apollo"), new MetadataPair("status", "draft")));
 
     RenderedStatement statement = rendered(twoPairs);
@@ -112,7 +112,7 @@ class ListingFilterConditionsTest {
   @DisplayName("without a metadata pair the caller's right to read is not asked for")
   void withoutAMetadataPairTheRightToReadIsNotAskedFor() {
     ListingFilters bySearchText = new ListingFilters(
-        null, null, null, null, null, null, List.of(), List.of(), null, "report", List.of());
+        null, null, null, null, null, null, List.of(), List.of(), List.of(), "report", List.of());
 
     RenderedStatement statement = rendered(bySearchText);
 
@@ -124,12 +124,25 @@ class ListingFilterConditionsTest {
   @DisplayName("a content-type prefix matches its wildcard characters as written")
   void aContentTypePrefixMatchesItsWildcardCharactersAsWritten() {
     ListingFilters byPrefix = new ListingFilters(
-        null, null, null, null, null, null, List.of(), List.of(), "text/x_50%\\", null, List.of());
+        null, null, null, null, null, null, List.of(), List.of(), List.of("text/x_50%\\"), null, List.of());
 
     RenderedStatement statement = rendered(byPrefix);
 
     assertThat(statement.sql()).endsWith(" WHERE \"node\".\"content_type\" LIKE $1");
     assertThat(statement.values()).containsExactly("text/x\\_50\\%\\\\%");
+  }
+
+  @Test
+  @DisplayName("content-type prefixes match any of them, in parentheses, so the or cannot widen past the listing's and")
+  void contentTypePrefixesMatchAnyOfThemInParentheses() {
+    ListingFilters imagesOrTexts = new ListingFilters(
+        100L, null, null, null, null, null, List.of(), List.of(), List.of("text/", "image/"), null, List.of());
+
+    RenderedStatement statement = rendered(imagesOrTexts);
+
+    assertThat(statement.sql()).endsWith(
+        " AND ((\"node\".\"content_type\" LIKE $3) OR (\"node\".\"content_type\" LIKE $4))");
+    assertThat(statement.values()).containsExactly((short) 1, 100L, "image/%", "text/%");
   }
 
   private static R2dbcMappingContext mappingContextKnowingMetadata() {

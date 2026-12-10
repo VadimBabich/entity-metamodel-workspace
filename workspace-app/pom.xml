@@ -14,6 +14,13 @@
   <name>workspace app</name>
   <description>The Spring Boot application: WebFlux handlers implementing the generated contract.</description>
 
+  <properties>
+    <!-- The integration tests' console format and environment, given to failsafe and to PIT's test JVM alike, which
+         does not read failsafe's settings. -->
+    <it.log-format>ecs</it.log-format>
+    <it.environment>integration-test</it.environment>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.github.vadimbabich.workspace</groupId>
@@ -164,6 +171,10 @@
             <!-- The number of distinct integration-test configurations, each a Spring context with its own
                  PostgreSQL. ContextBudgetIT fails above it; a commit that adds a configuration raises it. -->
             <it.context-budget>1</it.context-budget>
+            <!-- The container's console format for the whole suite: Logback is configured once per JVM, so a
+                 context asking for another format would keep this one. -->
+            <LOG_FORMAT>${it.log-format}</LOG_FORMAT>
+            <WORKSPACE_ENVIRONMENT>${it.environment}</WORKSPACE_ENVIRONMENT>
           </systemPropertyVariables>
         </configuration>
         <executions>
@@ -211,6 +222,8 @@
               <threads>4</threads>
               <jvmArgs>
                 <value>${mockito.agent}</value>
+                <value>-DLOG_FORMAT=${it.log-format}</value>
+                <value>-DWORKSPACE_ENVIRONMENT=${it.environment}</value>
               </jvmArgs>
               <outputFormats>
                 <param>HTML</param>

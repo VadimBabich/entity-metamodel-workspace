@@ -42,7 +42,10 @@ class AppUserQueriesImpl implements AppUserQueries {
     FluentSelect<AppUser> userWithSub = FluentSelect.from(AppUser__.ENTITY)
         .where(AppUser__.SUB.is(sub));
 
-    LOG.atDebug().addArgument(() -> renderer.render(userWithSub).preview()).log("withSub: {}");
+    LOG.atDebug()
+        .addKeyValue("queryName", "withSub")
+        .addKeyValue("sqlPreview", () -> renderer.render(userWithSub).preview())
+        .log("query");
 
     return executor.one(userWithSub);
   }

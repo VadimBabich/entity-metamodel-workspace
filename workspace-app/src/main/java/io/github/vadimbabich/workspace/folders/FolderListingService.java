@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.folders;
 
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
+import io.github.vadimbabich.workspace.folders.ListingScope.SharedWithTheCaller;
 import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.identity.Caller;
@@ -34,9 +35,15 @@ class FolderListingService {
       Caller caller, ListingOrder order, ListingFilters filters, int limit, @Nullable String cursor) {
     ListingQuery topLevel = ListingQuery.of(caller, new TopLevel(), order, filters);
 
-    return nodes.rootOf(caller.companyId())
-        .switchIfEmpty(Mono.error(() -> new IllegalStateException("the caller's company has no root folder")))
-        .flatMap(rootId -> visiblePage(topLevel, rootId, cursor, limit));
+    return pageUnderTheRoot(topLevel, cursor, limit);
+  }
+
+  @Transactional(readOnly = true)
+  Mono<VisibleNodePage> sharedItems(Caller caller, int limit, @Nullable String cursor) {
+    ListingQuery sharedItems = ListingQuery.of(
+        caller, new SharedWithTheCaller(), ListingOrder.NAME_ASCENDING, ListingFilters.NONE);
+
+    return pageUnderTheRoot(sharedItems, cursor, limit);
   }
 
   @Transactional(readOnly = true)
@@ -53,6 +60,12 @@ class FolderListingService {
     ListingQuery subtree = ListingQuery.of(caller, new SubtreeOf(folderId), order, filters);
 
     return pageInListableFolder(subtree, folderId, cursor, limit);
+  }
+
+  private Mono<VisibleNodePage> pageUnderTheRoot(ListingQuery query, @Nullable String cursor, int limit) {
+    return nodes.rootOf(query.companyId())
+        .switchIfEmpty(Mono.error(() -> new IllegalStateException("the caller's company has no root folder")))
+        .flatMap(rootId -> visiblePage(query, rootId, cursor, limit));
   }
 
   private Mono<VisibleNodePage> pageInListableFolder(
@@ -88,12 +101,12 @@ class FolderListingService {
     return anchorIsVisible.then(Mono.defer(() -> nodes.pageAfter(folder, order, anchorId, limit)));
   }
 
-  // A subtree's anchor is checked by its id: asking whether it is still in the subtree would walk the subtree a
-  // second time for every page after the first. The cursor is already bound to the caller, the folder and the query.
+  // A subtree's or a shared list's anchor is checked by its id: asking whether it is still in the list would compute
+  // the list a second time for every page after the first. The cursor is already bound to the caller and the query.
   private Mono<Boolean> anchorIsStillVisible(ListedFolder folder, long anchorId) {
     return switch (folder.scope()) {
       case TopLevel _, ChildrenOf _ -> nodes.isVisibleChildIn(folder, anchorId);
-      case SubtreeOf _ -> nodes.isVisibleItem(folder.companyId(), anchorId);
+      case SubtreeOf _, SharedWithTheCaller _ -> nodes.isVisibleItem(folder.companyId(), anchorId);
     };
   }
 

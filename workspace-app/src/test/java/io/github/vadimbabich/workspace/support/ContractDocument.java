@@ -12,7 +12,7 @@ import org.yaml.snakeyaml.Yaml;
 
 public final class ContractDocument {
 
-  private static final Path CONTRACT = Path.of("../workspace-contract/src/main/openapi/workspace.yaml");
+  public static final Path AUTHORED_DOCUMENT = Path.of("../workspace-contract/src/main/openapi/workspace.yaml");
   private static final Set<String> HTTP_METHODS =
       Set.of("get", "put", "post", "delete", "patch", "head", "options", "trace");
   private static final String BEARER_SCHEME = "bearerAuth";
@@ -22,7 +22,7 @@ public final class ContractDocument {
 
   public static Map<?, ?> document() {
     try {
-      return mapOf(new Yaml().load(Files.readString(CONTRACT)));
+      return mapOf(new Yaml().load(Files.readString(AUTHORED_DOCUMENT)));
     } catch (IOException unreadable) {
       throw new UncheckedIOException(unreadable);
     }

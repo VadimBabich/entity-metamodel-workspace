@@ -5,8 +5,10 @@ import static io.github.vadimbabich.workspace.support.FailingEndpoints.FILTER_FA
 import static io.github.vadimbabich.workspace.support.FailingEndpoints.FILTER_UNAVAILABLE;
 import static io.github.vadimbabich.workspace.support.FailingEndpoints.RETRY_AFTER_SECONDS;
 import static io.github.vadimbabich.workspace.support.FailingEndpoints.INTERNAL_DETAIL;
+import static io.github.vadimbabich.workspace.support.FailingEndpoints.NON_UNIQUE_ROW;
 import static io.github.vadimbabich.workspace.support.FailingEndpoints.LIBRARY_ARGUMENT_FAILURE;
 import static io.github.vadimbabich.workspace.support.FailingEndpoints.UNEXPECTED_FAILURE;
+import static io.github.vadimbabich.workspace.support.LogCapture.keyValueOf;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.qos.logback.classic.Level;
@@ -23,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -172,7 +175,7 @@ class ErrorResponsesIT {
       List<ILoggingEvent> errorLines = applicationLog.events();
 
       assertThat(errorLines).hasSize(1);
-      assertThat(errorLines.getFirst().getFormattedMessage()).contains(String.valueOf(problem.get("requestId")));
+      assertThat(keyValueOf(errorLines.getFirst(), "http.request.id")).isEqualTo(problem.get("requestId"));
       assertThat(errorLines.getFirst().getThrowableProxy()).isNotNull();
     }
   }
@@ -188,7 +191,7 @@ class ErrorResponsesIT {
       List<ILoggingEvent> errorLines = applicationLog.events();
 
       assertThat(errorLines).hasSize(1);
-      assertThat(errorLines.getFirst().getFormattedMessage()).contains(String.valueOf(problem.get("requestId")));
+      assertThat(keyValueOf(errorLines.getFirst(), "http.request.id")).isEqualTo(problem.get("requestId"));
     }
   }
 
@@ -201,9 +204,8 @@ class ErrorResponsesIT {
 
       assertThat(warningLines).hasSize(1);
       assertThat(warningLines.getFirst().getLevel()).isEqualTo(Level.WARN);
-      assertThat(warningLines.getFirst().getFormattedMessage())
-          .contains(String.valueOf(problem.get("requestId")))
-          .contains("503");
+      assertThat(keyValueOf(warningLines.getFirst(), "http.request.id")).isEqualTo(problem.get("requestId"));
+      assertThat(keyValueOf(warningLines.getFirst(), "http.response.status_code")).isEqualTo("503");
     }
   }
 
@@ -234,6 +236,17 @@ class ErrorResponsesIT {
     Map<String, Object> problem = problemFrom(response, HttpStatus.INTERNAL_SERVER_ERROR);
 
     assertThat(problem).containsEntry("type", ABOUT_BLANK);
+  }
+
+  @Test
+  @DisplayName("two rows where one is expected are a broken invariant: the generic 500, naming nothing of the rows")
+  void twoRowsWhereOneIsExpectedAreAGenericServerError() {
+    WebTestClient.ResponseSpec response = authenticatedGet(NON_UNIQUE_ROW);
+
+    Map<String, Object> problem = problemFrom(response, HttpStatus.INTERNAL_SERVER_ERROR);
+
+    assertThat(problem).containsEntry("type", ABOUT_BLANK);
+    assertThat(problem.toString()).doesNotContain(INTERNAL_DETAIL);
   }
 
   @Test

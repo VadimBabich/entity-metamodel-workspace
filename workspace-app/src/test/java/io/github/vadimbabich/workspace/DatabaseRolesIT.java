@@ -123,12 +123,14 @@ class DatabaseRolesIT {
             "acl.caller SELECT",
             "acl.folder_branch SELECT",
             "acl.node_permission SELECT",
+            "acl.shared_permission SELECT",
             "acl.subtree_permission SELECT",
             "public.app_user INSERT",
             "public.app_user SELECT",
             "public.app_user UPDATE",
             "public.company SELECT",
-            "public.node SELECT"))
+            "public.node SELECT",
+            "public.version SELECT"))
         .verifyComplete();
   }
 

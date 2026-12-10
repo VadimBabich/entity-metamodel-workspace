@@ -18,16 +18,17 @@ public record ListingFilters(
     @Nullable Instant modifiedBefore,
     List<Short> mediaKindCodes,
     List<String> contentTypes,
-    @Nullable String contentTypePrefix,
+    List<String> contentTypePrefixes,
     @Nullable String searchText,
     List<MetadataPair> metadataPairs) {
 
   public static final ListingFilters NONE =
-      new ListingFilters(null, null, null, null, null, null, List.of(), List.of(), null, null, List.of());
+      new ListingFilters(null, null, null, null, null, null, List.of(), List.of(), List.of(), null, List.of());
 
   public ListingFilters {
     mediaKindCodes = distinctAndSorted(mediaKindCodes);
     contentTypes = distinctAndSorted(contentTypes);
+    contentTypePrefixes = distinctAndSorted(contentTypePrefixes);
     metadataPairs = distinctAndSorted(metadataPairs);
   }
 
@@ -35,7 +36,7 @@ public record ListingFilters(
     return sizeAtLeast != null || sizeAtMost != null;
   }
 
-  /** The filters that are set, written unambiguously; empty when none is. A cursor is bound to it. */
+  /** The filters that are set, written unambiguously; empty when none is. */
   public String canonicalForm() {
     StringBuilder canonical = new StringBuilder();
 
@@ -48,7 +49,7 @@ public record ListingFilters(
     appendField(canonical, "modifiedBefore", modifiedBefore);
     appendList(canonical, "mediaKind", mediaKindCodes);
     appendList(canonical, "contentType", contentTypes);
-    appendField(canonical, "contentTypePrefix", contentTypePrefix);
+    appendList(canonical, "contentTypePrefix", contentTypePrefixes);
     appendField(canonical, "q", searchText);
     appendList(canonical, "metadata", metadataKeysThenValues());
 

@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.support;
 
+import io.github.vadimbabich.entitymetamodel.runtime.NonUniqueRowException;
 import io.github.vadimbabich.workspace.identity.Caller;
 import java.security.Principal;
 import java.util.Map;
@@ -24,6 +25,7 @@ public class FailingEndpoints {
   public static final String UNEXPECTED_FAILURE = "/test/failures/unexpected";
   public static final String FAILURE_THREE_OPERATORS_DEEP = "/test/failures/three-operators-deep";
   public static final String LIBRARY_ARGUMENT_FAILURE = "/test/failures/library-argument";
+  public static final String NON_UNIQUE_ROW = "/test/failures/non-unique-row";
   public static final String INTERNAL_DETAIL = "internal-detail-that-must-not-leave-the-server";
   public static final String FILTER_FAILURE = "/test/failures/in-filter";
   public static final String FILTER_UNAVAILABLE = "/test/failures/in-filter-unavailable";
@@ -85,6 +87,11 @@ public class FailingEndpoints {
 
     private static Map<String, Object> describe(Object securityContextPrincipal, Principal exchangePrincipal) {
       return Map.of("principal", securityContextPrincipal, "exchangePrincipalName", exchangePrincipal.getName());
+    }
+
+    @GetMapping(NON_UNIQUE_ROW)
+    Mono<String> nonUniqueRow() {
+      return Mono.error(new NonUniqueRowException(INTERNAL_DETAIL));
     }
 
     @GetMapping(LIBRARY_ARGUMENT_FAILURE)
