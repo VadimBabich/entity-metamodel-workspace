@@ -29,6 +29,8 @@ class SourceVocabularyTest {
           + "|write_default_policy\\s*\\(");
   private static final Pattern FUNCTION_DEFINITION = Pattern.compile(
       "create\\s+(or\\s+replace\\s+)?(function|procedure)\\b[^$]*(\\$\\w*\\$).*?\\3", Pattern.DOTALL);
+  private static final Pattern FUNCTION_ALTERATION = Pattern.compile(
+      "^\\s*alter\\s+(function|procedure)\\b[^;]*;", Pattern.MULTILINE);
 
   @Test
   void noMainCodeStatementNamesACollation() throws IOException {
@@ -72,7 +74,7 @@ class SourceVocabularyTest {
 
     assertThat(migrationsGrantingAccess)
         .as("grants and policies belong to the compose seed and to test fixtures, never to the schema's history;"
-            + " a function a migration only defines may write them")
+            + " a function a migration only defines or alters may write them")
         .isEmpty();
   }
 
@@ -84,7 +86,9 @@ class SourceVocabularyTest {
       "do $$ begin insert into acl.access_policy (company_id) values (1); end $$;",
       "do $body$ begin insert into acl.access_policy (company_id) values (1); end $body$;",
       "select acl.write_default_policy(company_id) from company;",
-      "create function acl.f() returns void language sql as $$ select 1 $$;\nselect acl.write_default_policy(1);"
+      "create function acl.f() returns void language sql as $$ select 1 $$;\nselect acl.write_default_policy(1);",
+      "alter function acl.write_default_policy(bigint) set search_path = public;\nselect acl.write_default_policy(1);",
+      "-- like v18, we alter function settings here\nselect acl.write_default_policy(1);"
   })
   void aMigrationStatementThatWritesAPolicyIsCaught(String migrationText) {
     assertThat(writesAccessRules(migrationText)).isTrue();
@@ -98,7 +102,8 @@ class SourceVocabularyTest {
           $$;""",
       "create or replace function acl.g() returns void language plpgsql as $fn$ begin "
           + "insert into acl.access_policy (company_id) values (1); end $fn$;",
-      "create table acl.access_policy (company_id bigint);"
+      "create table acl.access_policy (company_id bigint);",
+      "alter function acl.write_default_policy(bigint) set search_path = pg_catalog, public, pg_temp;"
   })
   void aFunctionAMigrationOnlyDefinesMayWriteAPolicy(String migrationText) {
     assertThat(writesAccessRules(migrationText)).isFalse();
@@ -137,7 +142,8 @@ class SourceVocabularyTest {
   }
 
   private static boolean writesAccessRules(String migrationText) {
-    String statementsRun = FUNCTION_DEFINITION.matcher(migrationText).replaceAll("");
+    String withoutDefinitions = FUNCTION_DEFINITION.matcher(migrationText).replaceAll("");
+    String statementsRun = FUNCTION_ALTERATION.matcher(withoutDefinitions).replaceAll("");
 
     return WRITE_TO_ACCESS_RULES.matcher(statementsRun).find();
   }
