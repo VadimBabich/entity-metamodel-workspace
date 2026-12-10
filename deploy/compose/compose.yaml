@@ -27,7 +27,7 @@ services:
     ports:
       - "127.0.0.1:${WORKSPACE_DB_PORT:-15432}:5432"
     volumes:
-      # Data lives in <major>/docker below this mount: a new major version starts an empty cluster.
+      # Data lives in <major>/docker below this mount; the image refuses to start beside an older major's cluster.
       - postgres-data:/var/lib/postgresql
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
@@ -115,6 +115,8 @@ services:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_AUTH_ANONYMOUS_ENABLED: "false"
+      # Prometheus scrapes every 15 s; a faster refresh only redraws the same samples.
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 15s
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
@@ -143,6 +145,7 @@ services:
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/workspace/protocol/openid-connect/certs
       CURSOR_KEY: ${CURSOR_KEY:-workspace-cursor-key-local-development-only}
       LOG_FORMAT: ecs
+      WORKSPACE_ENVIRONMENT: compose
       MANAGEMENT_PORT: "9091"
     ports:
       - "127.0.0.1:8080:8080"

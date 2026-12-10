@@ -3,20 +3,20 @@
 ## Purpose
 
 A reference application for entity-metamodel. Each part either exercises the library in a realistic
-setting or is something a realistic application of this kind needs. Parts that show nothing of the
-library stay small and optional.
+setting or is something an application of this kind needs. Parts that show nothing of the library
+stay small and optional.
 
 ## Building blocks
 
 | Block | Technology | Notes |
 |---|---|---|
-| API | OpenAPI 3.1 document → generated Spring WebFlux interfaces | contract first; the document is the source |
+| API | OpenAPI 3.1 → generated Spring WebFlux interfaces | contract first; served as written at `/openapi/workspace.yaml`, Swagger UI at `/docs/index.html`; ids are opaque strings |
 | Application | Spring Boot 4.2, WebFlux, Java 25 | reactive end to end |
 | Queries | entity-metamodel 2.0.0-RC1 from Maven Central | typed `FluentSelect` over generated metamodels |
 | Persistence | PostgreSQL 19, Spring Data R2DBC; Flyway over JDBC for migrations only | one `node` table for folders and files |
-| File bytes | an S3-compatible store (Versity Gateway locally) | metadata in PostgreSQL, bytes in S3 |
-| Identity | Keycloak (OIDC); the application is an OAuth 2 resource server | tokens validated for issuer, audience and authorized party |
-| Observability | Micrometer → Prometheus → Grafana; structured (ECS) logs | `/actuator/prometheus` |
+| File bytes | S3-compatible store (Versity Gateway locally) | metadata in PostgreSQL, bytes in S3 |
+| Identity | Keycloak (OIDC); the application is an OAuth 2 resource server | tokens checked for issuer, audience and authorized party |
+| Observability | Micrometer → Prometheus → Grafana; ECS logs | `/actuator/prometheus`, series tagged `application`, latency as a histogram; see `docs/logging.md` |
 
 ## Modules
 
@@ -31,225 +31,199 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 
 | Table | Holds | Written by |
 |---|---|---|
-| `company` | one row per Keycloak organization, found by its alias; inserting one creates its root folder | the seed (migration role) |
-| `node` | folders and files in one table, so a folder's listing is one index-ordered query; a company's items sit under one nameless root, and a name is unique among a folder's live children | the seed, until write operations exist |
-| `app_user` | one row per user, keyed by the token's `sub`, created on the first request of a caller with an API role | the application |
-| `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; a company's default sits on its root | the seed, until policy operations exist |
+| `company` | one row per Keycloak organization, found by alias; inserting one creates its root folder | the seed |
+| `node` | folders and files in one table, so a listing is one index-ordered query; each company has one nameless root holding folders only; names are unique among a folder's live children | the seed |
+| `app_user` | one row per token `sub`, created on a caller's first request with an API role | the application |
+| `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed |
+| `version` | one immutable content state of a file; the newest sets the file's size and last modification through a trigger | the seed |
+| `blob` | one stored object's key, written once | the seed |
 
-Every table carries `company_id`, and every foreign key includes it, so no row can point into
-another company. Trashing a node sets `deleted_at`; nothing is ever deleted. An item under a trashed
-folder gets no access, so no read returns it.
+Every table carries `company_id` and every foreign key includes it, so no row can point into another
+company. Trashing sets `deleted_at`; nothing is deleted. Items under a trashed folder get no access.
 
-**Row security.** On `node` and `acl.access_policy`, the application role sees only the rows of the
-company its transaction sets, and nothing when none is set. This catches a statement that forgets
-the company predicate; every statement still carries one. It does not stop code that can run
-arbitrary SQL, since that code can set the company itself. A missing setting reads as missing data,
-not as an error.
+**Row security** on `node`, `acl.access_policy`, `version` and `blob` shows the application role
+only the company its transaction sets, and nothing when none is set. It catches a statement that
+forgets the company predicate, though every statement still carries one; it cannot stop code that
+runs arbitrary SQL. A missing setting reads as missing data, not an error. `company` and `app_user`
+have none, because they are read before the company is known, so a statement on `app_user` carries
+the predicate itself.
 
-`company` and `app_user` have no row security: the caller's company and user are looked up before
-the company is known. A statement on `app_user` must carry the company predicate itself. A trigger
-inserts a new company's root folder with the inserting role's rights, so today only the migration
-role, which the policies do not bind, can create a company.
-
-**Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` serves
-requests: it reads `company`, `node`, `acl.access_policy` and the views `acl.caller` and
-`acl.node_permission`, and writes only `app_user`. Neither is a superuser.
+**Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
+`company`, `node`, `acl.access_policy`, `version` and the `acl` views, writes only `app_user`, and
+has no grant on `blob`. Neither is a superuser. The root-folder and newest-version triggers run with
+the inserting role's rights and write `node`, so until write operations exist only the migration
+role creates companies and versions.
 
 ## Who sees what
 
-- **Company:** from the token's organization claim. A token with no organization, several, or one
-  the database does not know gets 401.
-- **Roles:** `list`, `read`, `write`, `delete` and `assign`, client roles of `workspace-api`, each
-  including the ones before it. The contract names each operation's role and generates the check. A
-  caller with no role gets 403 before the application looks them up.
-- **Permissions per item** (visible, list, read, write, delete, assign) come from the view
-  `acl.node_permission`, for the caller named in the transaction's settings. A policy matches a
-  caller whose attributes contain its own. Scopes fold from the top down, and a policy never lowers
-  the owner of its scope or of a folder above it. The role caps the level; an owner always sees
-  their own items.
+- **Company** comes from the token's organization claim. None, several, or an unknown one: 401.
+- **Roles** `list`, `read`, `write`, `delete`, `assign` are client roles of `workspace-api`, each
+  including the ones before it. The contract names each operation's role; a caller with none gets
+  403 before the application looks them up.
+- **Per-item permissions** come from the view `acl.node_permission` for the caller named in the
+  transaction. A policy matches a caller whose attributes contain its own. Scopes fold top-down, a
+  policy never lowers the owner of its scope or a folder above it, the role caps the level, and an
+  owner always sees their own items.
 - **The top level** lists the root's folders the caller may see.
+- **Shared with me** lists what the caller may see, through the item's own policy or as owner, in a
+  folder they may not list. It names no parent. `acl.shared_permission` decides each candidate's
+  folder once; joining `acl.node_permission` directly would compute every item of the company. Each
+  page computes the whole list: about 60 ms for 10,000 shared of 20,000 items, 290 ms for 50,000 of
+  100,000.
+- **An item by id** answers what a listing would, names its parent only when the caller may list it,
+  and adds the current version when the caller may read the file and the view is not `BASIC`. Its
+  ETag hashes the JSON the caller receives, permissions included; a matching `If-None-Match` gets
+  304, which saves the transfer, not the query.
+- **A file's versions** come a page at a time, newest first, with the total. A folder is not found;
+  a file the caller may see but not read gets 403.
 - **Not found and not allowed look the same:** an absent, trashed or foreign item, a file where a
   folder is expected, and a folder the caller may not list all get 404 `item-not-found`.
 
-The permission view is joined into each listing statement, not applied afterwards, so hidden rows
-never shorten a page. The application reads no groups or memberships and calls no Keycloak Admin
-API.
+The permission view is joined into each listing statement, so hidden rows never shorten a page. The
+application reads no groups and calls no Keycloak Admin API.
 
 ## Listings
 
 ### Order and paging
 
-Listings page by keyset, folders first, in the order `sort` names: name, size, modified or type (the
-media kind), either way, optionally followed by name either way. A single key breaks ties by name.
-Each of the fourteen orders is a `ListingOrder` constant with its own index. A key or pair not
-offered gets 400 `unsupported-sort`.
+Listings page by keyset, folders first, by name, size, modified or media kind, either way,
+optionally followed by name. A single key breaks ties by name. Each of the fourteen orders is a
+`ListingOrder` with its own index; anything else gets 400 `unsupported-sort`.
 
-Every column of an order runs one way, so a page resumes after its anchor with one row comparison in
-the index condition; `ListingKeyset` builds it from the order's own columns. A name cannot be
-reversed, so the other columns turn around it: `node` stores `kind_rank_reversed`,
-`size_bytes_reversed`, `modified_at_reversed` and `media_kind_reversed` as generated columns. They
-are stored rather than index expressions because under row security PostgreSQL gives an index only
-leakproof conditions. Comparing plain columns is leakproof; negating one is not, and an expression
-index would make every page read the folder from its start. The plan tests therefore run as the
-application role, never as the tables' owner.
+Every column of an order runs one way, so a page resumes after its anchor with one row comparison
+(`ListingKeyset`). Names cannot be reversed, so `node` stores reversed copies of the other columns
+as generated columns (`kind_rank_reversed`, `size_bytes_reversed`, `modified_at_reversed`,
+`media_kind_reversed`). They are stored, not index expressions, because under row security
+PostgreSQL gives an index only leakproof conditions: comparing columns is leakproof, negating one is
+not, and an expression index would read the folder from its start on every page. The plan tests
+therefore run as the application role, never the owner.
 
-A page with a successor carries `nextCursor`, 76 URL-safe characters: a format version, the id of
-the page's last item, and an HMAC-SHA256 keyed hash of the caller, company, folder and order. It
-holds no name and nothing that identifies the caller. A cursor never grants access: every page
-checks access again, and the cursor's item must still be visible to the caller in that folder. It
-need not still match the filters; the next page resumes after its place in the order.
+`nextCursor` is 76 URL-safe characters: a format version, the last item's id, and an HMAC-SHA256 of
+caller, company, folder, order and the filters that are set. It identifies no caller and grants
+nothing: each page checks access again, and the cursor's item must still be visible in that folder.
 
 | Misuse | Answer |
 |---|---|
-| tampered, not a cursor, signed with another key, or its item is trashed, moved or no longer visible | 400 `invalid-cursor` |
-| reused by another caller, on another folder, or between a folder and the top level | 400 `cursor-of-another-query` |
+| tampered, not a cursor, signed with another key, or its item trashed, moved or hidden | 400 `invalid-cursor` |
+| another caller, folder or filter set, or a folder's cursor at the top level | 400 `cursor-of-another-query` |
 
 Paging takes no snapshot: an item renamed or moved between pages may be skipped or listed twice.
 
 ### Query parameters
 
-A parameter the operation does not declare gets 400 `invalid-request`, with the first one named in
-the problem's `parameter` member; a misspelt filter must not act as no filter. The declared names
-come from the generated handler. The rule covers only the application's controllers, so the actuator
-keeps its own parameters (`includedNames` on the management port). The exception handler is unscoped
-on purpose: it only shapes error bodies, and the actuator's errors never reach it.
+An undeclared parameter gets 400 `invalid-request` naming it in the problem's `parameter` member, so
+a misspelt filter never acts as no filter. The rule covers only the application's controllers; the
+actuator keeps its own parameters. The error handler is unscoped on purpose: it only shapes error
+bodies, and actuator errors never reach it.
 
 ### Filters
 
-The listings take flat named filters joined by `and`: `sizeGte`, `sizeLte`, `createdFrom` and
-`modifiedFrom` (inclusive), `createdBefore` and `modifiedBefore` (exclusive), `mediaKind`,
-`contentType` and `contentTypePrefix`. An item matches only on properties it has. A folder has
-creation and modification times but no size, media kind or content type, so the date filters can
-list it and the others cannot, and it carries no `sizeBytes`.
+Flat named filters, joined by `and`: `sizeGte`, `sizeLte`, `createdFrom`/`modifiedFrom` (inclusive),
+`createdBefore`/`modifiedBefore` (exclusive), `mediaKind`, `contentType`, `contentTypePrefix`.
+Several values of one list filter match any; several `metadata` pairs must all hold. A folder has
+times but no size, media kind or content type, so only the date filters can match it. Bounds that
+exclude each other give an empty page.
 
-Content types follow RFC 6838's name grammar, are stored in lower case and compare in either case; a
-`_` in a prefix matches only itself. Bounds that exclude each other give an empty page. A filtered
-page seeks on its order's index and filters the rows it reads. The cursor binds the filters that are
-set, so a cursor reused under other filters gets `cursor-of-another-query`. An unfiltered cursor
-stays valid when the API gains a filter.
+Content types follow RFC 6838, are stored lower case and compare in either case; `_` in a prefix
+matches only itself. A filtered page seeks on its order's index, except under a content-type prefix,
+which scans the folder's rows and sorts them (`ListingPlanIT`). An unfiltered cursor stays valid
+when the API gains a filter.
 
 ### Name search
 
-`q` matches names by pg_trgm word similarity, so a misspelling still finds its file. The threshold,
-0.4, is a startup option of every connection (`spring.r2dbc.properties.options`). Up to about three
-characters it acts as a prefix match on any word of the name. Without a sort the closest match comes
-first, folders still first, ties by name; with a sort, `q` only filters.
+`q` matches names by pg_trgm word similarity, threshold 0.4 set per connection
+(`spring.r2dbc.properties.options`), so a misspelling still finds its file; up to about three
+characters it acts as a word-prefix match. Without a sort the closest match comes first, folders
+still first; with a sort, `q` only filters. The text is bound, never part of the SQL.
 
-There is no trigram index. The match operators are not leakproof, so under row security the
-application role could not use one, and it would slow every write for nothing. A search filters the
-rows of its folder, and a closest-first page sorts the matches, the one order not read from an
-index. Its cost is bounded by the folder's children. The search text is bound, never part of the
-SQL, and it travels in the URL.
+There is no trigram index: the operators are not leakproof, so the application role could not use
+one, and it would slow every write. A search costs at most its folder's children.
 
 ### User metadata
 
-An item carries a flat map of strings: at most 20 pairs, a key of 1 to 128 characters without a
-colon, a value of at most 256. The database enforces it. `metadata=key:value`, up to five times,
-lists items holding every pair; folders match on their own metadata. Each value is bound whole, so
-it may contain commas; several pairs are several parameters.
+At most 20 string pairs per item, keys of 1–128 characters without a colon, values up to 256; the
+database enforces it. `metadata=key:value`, up to five times, lists items holding every pair. Each
+pair is bound whole, so a value may contain commas, and matched by jsonb containment built by the
+database. No index serves it, for the same reason as search. Pairs travel in the URL, so metadata is
+not for confidential data.
 
-The match is jsonb containment. Key and value are bound and the database builds the JSON, so the
-application parses none of it. No index serves it, for the same reason as search: containment is not
-leakproof. Pairs travel in the URL, so metadata is not for confidential data.
-
-Metadata needs `read`. A caller who may only list an item sees an empty map, and a metadata search
-finds only items the caller can read. Creator and last modifier need only `list`.
+Metadata needs `read`: a caller who may only list an item sees an empty map, and a metadata search
+finds only readable items. Creator and modifier need only `list`.
 
 ## The subtree and the tree
 
-`GET /folders/{id}/descendants` pages through everything below a folder. `GET /folders/{id}/tree`
-returns the folders below it as a bounded tree. Both hold what browsing reaches: the children of the
-folder and of every live folder below it that the caller may list. An item below a folder the caller
-may not list is in neither, just as it is in no children listing. The tests use the folder-by-folder
-walk of children listings as their oracle.
+`GET /folders/{id}/descendants` pages through everything below a folder; `GET /folders/{id}/tree`
+returns its folders as a bounded tree. Both hold exactly what browsing reaches, and the tests check
+them against a folder-by-folder walk of children listings.
 
 ### The walk
 
-The walk is a database function, `acl.listable_folders`, next to the permission view it must agree
-with. It reads each listable folder's path once and passes that access down to the children. The
-permission view would read the path again for every item, which measured ten times slower on a
-subtree. A view cannot take an argument, so `acl.subtree_permission` offers every folder as
-`root_id`; a query names one root and the walk runs once, as a plan test checks.
-
-Both walks end even on a folder that is its own ancestor. No operation creates one, but the schema
-does not forbid it, so the walk up stops after 1,000 folders and the walk down refuses beyond 1,000
-levels. Otherwise such a row would keep every statement that met it running.
+`acl.listable_folders` sits next to the permission view it must agree with. It reads each listable
+folder's path once and passes access down; the view would read the path per item, ten times slower.
+`acl.subtree_permission` offers every folder as `root_id`, and a query naming one root runs the walk
+once. A folder that is its own ancestor cannot be created, but the schema allows it, so the walk up
+stops after 1,000 folders and the walk down refuses beyond 1,000 levels.
 
 ### The subtree
 
-The subtree takes the same `sort`, filters, `q` and `metadata` as a children listing, folders first
-across the whole subtree, and each item carries its `parentId`. A page after the first checks its
-cursor's item by id only, that it is live and visible. Checking it is still in the subtree would
-walk the subtree again on every page, and the cursor is already bound to caller, folder and query.
+The subtree takes the same `sort`, filters, `q` and `metadata` as a children listing, and each item
+carries its `parentId`. A later page checks its cursor's item by id only, since checking subtree
+membership would walk the subtree again.
 
-No index can order across folders, so every page reads and sorts the whole subtree: about 6 µs an
-item as the application role, 140 ms a page over 22,000 items and 1.4 s over 222,000. Nothing caps a
-subtree's size. If larger ones are needed, the fix is to store each item's deciding scope.
+No index orders across folders, so every page reads and sorts the whole subtree: about 140 ms over
+22,000 items and 1.4 s over 222,000. Nothing caps a subtree's size; if larger ones are needed, store
+each item's deciding scope.
 
-**Read limits.** Such a read holds a connection that long, and all companies share one pool of ten.
-`SubtreeReadLimits` admits one subtree read per caller and three per instance
-(`workspace.subtree.reads-per-caller`, `reads-per-instance`). The next is refused before it takes a
-connection: 429 `too-many-subtree-reads` for the caller, 503 `subtree-reads-at-capacity` for the
-instance, each with `Retry-After: 2`, the slowest measured read rounded up
-(`workspace.subtree.retry-after`). On 222,000 files, a 14 ms listing took 2.0 s behind ten
-concurrent subtree reads without the limits, and 21 ms with them. The counts are per instance. A
-statement timeout would not have helped: each of those reads ends within 1.4 s.
+**Read limits.** All companies share a pool of ten connections. `SubtreeReadLimits` admits one
+subtree read per caller and three per instance, refusing the next before it takes a connection: 429
+`too-many-subtree-reads` or 503 `subtree-reads-at-capacity`, with `Retry-After: 2`, the slowest
+measured read rounded up (`workspace.subtree.*`). Behind ten concurrent subtree reads a 14 ms
+listing took 2.0 s without the limits and 21 ms with them; a statement timeout would not have
+helped, since each read ends within 1.4 s.
 
-**Statement timeout.** Every application connection starts with `statement_timeout=20s`
-(`spring.r2dbc.properties.options`), ten times the slowest measured read. It covers a read that does
-not end, such as one stuck behind a lock or over a far larger subtree: the server cancels it, and
-the connection and slot come back together. The request gets 500, because PostgreSQL's code 57014
-does not say whether a retry would help. The bound is per statement; a page runs up to three, and
-only the last reads the subtree. The driver sends the setting as a startup parameter, which a pooler
-such as PgBouncer refuses unless told to track it.
+The shared list has its own budget (`SharedItemReadLimits`, `workspace.shared-items.*`, 429
+`too-many-shared-item-reads`, 503 `shared-item-reads-at-capacity`), so slow subtree reads cannot
+take its slots. Forty of one caller's shared-list reads in flight slowed another caller's top-level
+listing from about 17 ms to 131 ms on 20,201 items.
 
-**Cancellation.** A read keeps its slot until it ends, not until its client leaves. PostgreSQL runs
-an abandoned statement to the end (measured: still active a second after the client gave up). When
-slots were freed on cancellation, one caller aborting each request ran ten statements at once, the
-whole pool. `SubtreeReadLimits` therefore shields the read from the client's cancellation. The cost:
-a caller who abandons a subtree read waits for it to end before the next, at most the statement
-timeout and 1.4 s on the largest subtree measured.
+**Statement timeout.** Every connection starts with `statement_timeout=20s`, ten times the slowest
+measured read; a stuck read is cancelled and its connection and slot come back. The request gets
+500, since code 57014 does not say whether a retry helps. A pooler such as PgBouncer must be told to
+track this startup parameter.
 
-**Read timeout.** The server can only cancel what it can reach. A connection that goes silent, as
-after a failover without a reset, would hold its slot until a restart, and the driver has no read
-timeout. So the read has a last bound, `workspace.subtree.read-timeout`, 70 s: longer than a page's
-three statements can take, so it never abandons a statement the server is still running.
+**Cancellation.** A read keeps its slot until it ends, not until its client leaves, because
+PostgreSQL runs an abandoned statement to the end. Freeing slots on cancellation let one caller fill
+the pool by aborting requests. The cost: a caller who abandons a subtree read waits for it before
+the next.
+
+**Read timeout.** A connection that goes silent, as after a failover, would hold its slot forever,
+and the driver has no read timeout. `workspace.subtree.read-timeout`, 70 s, is the last bound:
+longer than a page's three statements can take.
 
 ### The tree
 
-The tree holds folders only, nearest level first and each level by name, to a `depth` of 1 to 10
-(default 2) and up to `workspace.tree.folder-limit` folders (1,000). It holds whole levels: if the
-next level would pass the limit, it is left out and `truncated` is true. A folder with more
-subfolders than the limit therefore has an empty, truncated tree; its children listing pages through
-them.
-
-The walk goes one level at a time and stops at the limit, so whole levels and the cost bound hold by
-construction. A recursive query would not guarantee them: its level-by-level output is an
-implementation detail. Measured: 22 ms for 110 folders, about 150 ms at the limit, at depth 4 and 10
-alike. Each folder says whether it has subfolders the caller may list (`acl.folder_branch`), so a
-client shows an expander only where needed and loads a deeper part as that folder's tree.
+Folders only, nearest level first and each level by name, to a `depth` of 1–10 (default 2) and at
+most `workspace.tree.folder-limit` folders (1,000). It holds whole levels: a level that would pass
+the limit is left out and `truncated` is true, so a folder with more subfolders than the limit has
+an empty, truncated tree and its children listing pages through them. The walk goes one level at a
+time, which a recursive query would not guarantee; about 150 ms at the limit. Each folder says
+whether it has listable subfolders (`acl.folder_branch`), so a client shows an expander only where
+needed.
 
 ## Operating notes
 
-**Migrations.** The migrations that add these columns and indexes rewrite `node` and build each
-index in one transaction, holding the table throughout. That is fine for an empty or small database,
-which is all this application has. Before upgrading a populated one, move the index builds to
-non-transactional migrations with `create index concurrently`.
+**Migrations.** The index migrations rewrite `node` in one transaction, which is fine for a small
+database. Before upgrading a populated one, move index builds to `create index concurrently`. There
+is no `lock_timeout`: only a migration locks `node`, and a read waits for it up to the statement
+timeout, then gets 500. On a real-sized table, run migrations outside application start-up; they use
+their own connection and have no timeout.
 
-There is no `lock_timeout`: the application writes no item, so only a migration locks `node`. A read
-waits for it up to the statement timeout and then gets 500. A migration holding the lock longer
-breaks listings on the instances still running until it ends, so on a real-sized table it belongs
-outside application start-up. Migrations use their own connection and have no timeout.
+**Index cost.** Every index slows writes, so each order must earn its index. Drop one only when both
+`workspace_listings_total{order="…"}` (a key alone and the key followed by `name` count as one) and
+`pg_stat_user_indexes.idx_scan` (counted since the last statistics reset) show it unused over a
+meaningful period. The four indexes that enforce a rule (`node_pkey`, `node_live_name`,
+`node_one_root`, `node_company_id_node_id_key`) stay.
 
-**Index cost.** Every index slows writes to `node`, so each order must earn its index. Two numbers
-decide it: `workspace_listings_total{order="…"}` counts pages served per order (a key alone and the
-same key followed by `name` count as one), and `pg_stat_user_indexes.idx_scan` counts scans of each
-index by any statement. Drop an order's index only when both show it unused over a meaningful
-period; `idx_scan` counts from the last statistics reset. The four indexes that enforce a rule
-(`node_pkey`, `node_live_name`, `node_one_root`, `node_company_id_node_id_key`) stay regardless.
-
-**Prepared statements.** Listings depend on reused prepared statements: the driver caches them per
-connection, and PostgreSQL then runs a generic plan without replanning. With fresh plans forced on
-every execution, listing throughput halved. Anything that defeats the cache does the same: turning
-off the driver's statement cache, a pooler that drops prepared statements between transactions, or
-connections so short-lived that each plans anew.
+**Prepared statements.** Listings rely on the driver's per-connection statement cache and
+PostgreSQL's generic plans; forcing fresh plans halved throughput. A disabled cache, a pooler that
+drops prepared statements, or very short-lived connections cost the same.
