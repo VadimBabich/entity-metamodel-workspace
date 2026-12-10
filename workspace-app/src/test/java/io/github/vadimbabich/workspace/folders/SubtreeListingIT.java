@@ -5,6 +5,7 @@ import static io.github.vadimbabich.workspace.support.ListingRequests.descendant
 import static io.github.vadimbabich.workspace.support.ListingRequests.everyPageOf;
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectRefusal;
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
+import static io.github.vadimbabich.workspace.support.ListingRequests.wireIdOf;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.CURSOR_OF_ANOTHER_QUERY;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_CURSOR;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.ITEM_NOT_FOUND;
@@ -104,11 +105,11 @@ class SubtreeListingIT {
     NodePage subtree = pageAt(client, descendantsPath(projects), alice());
 
     assertThat(subtree.getItems()).extracting(Node::getName, Node::getParentId).containsExactly(
-        tuple("Alpha", projects),
-        tuple("Deep", alpha),
-        tuple("alpha.txt", alpha),
-        tuple("deep-note.txt", deep),
-        tuple("readme.txt", projects));
+        tuple("Alpha", wireIdOf(projects)),
+        tuple("Deep", wireIdOf(alpha)),
+        tuple("alpha.txt", wireIdOf(alpha)),
+        tuple("deep-note.txt", wireIdOf(deep)),
+        tuple("readme.txt", wireIdOf(projects)));
     assertThat(subtree.getNextCursor()).isNull();
   }
 
@@ -121,7 +122,7 @@ class SubtreeListingIT {
   @DisplayName("holds exactly the items, with the capabilities, that walking the children listings reaches")
   void holdsExactlyWhatWalkingTheChildrenListingsReaches(JwtMutator caller) {
     List<Node> reachedByBrowsing = new ArrayList<>();
-    collectByBrowsing(projects, caller, reachedByBrowsing);
+    collectByBrowsing(wireIdOf(projects), caller, reachedByBrowsing);
 
     List<Node> subtree = everyPageOf(client, descendantsPath(projects), caller);
 
@@ -353,7 +354,7 @@ class SubtreeListingIT {
         .orElseThrow(() -> new AssertionError("alice has no user row yet"));
   }
 
-  private void collectByBrowsing(long folderId, JwtMutator caller, List<Node> reached) {
+  private void collectByBrowsing(String folderId, JwtMutator caller, List<Node> reached) {
     for (Node child : everyPageOf(client, childrenPath(folderId), caller)) {
       reached.add(child);
 

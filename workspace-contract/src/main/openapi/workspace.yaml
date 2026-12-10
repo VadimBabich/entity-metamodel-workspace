@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.19.0
+  version: 0.20.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application. Server interfaces are generated from this document;
@@ -438,8 +438,8 @@ components:
         in the operation's description and in its security requirement.
     ItemNotFound:
       description: >
-        item-not-found: no item with this id exists in the caller's company, it is trashed, it is not a
-        folder, or the caller may not list it. The four cases answer alike.
+        item-not-found: the id names no item, no item with this id exists in the caller's company, it is trashed,
+        it is not a folder, or the caller may not list it. The cases answer alike.
     IdentityProviderUnavailable:
       description: >
         identity-provider-unavailable: the keys that verify the bearer token cannot be obtained from
@@ -462,10 +462,13 @@ components:
 
   schemas:
     Identifier:
-      type: integer
-      format: int64
-      minimum: 1
-      maximum: 9007199254740991
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^[A-Za-z0-9_-]+$'
+      description: >
+        Identifies one resource. Opaque: compare it as a whole, case-sensitively; do not parse it, order by it or
+        build one. Its length and characters may change within these limits.
 
     Cursor:
       type: string

@@ -25,6 +25,7 @@ import io.github.vadimbabich.workspace.support.QueryPreviewLog.QueryPreview;
 import io.github.vadimbabich.workspace.support.StatementLog;
 import io.github.vadimbabich.workspace.support.TestCallers;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import io.github.vadimbabich.workspace.web.WireIdentifiers;
 import io.r2dbc.spi.Readable;
 import java.util.List;
 import java.util.Map;
@@ -256,7 +257,7 @@ class FolderListingIT {
       Capabilities ownRow = callers.readAs(heidisSettings, """
               select can_list, can_read, can_write, can_delete, can_assign from acl.node_permission
               where node_id = %d
-              """.formatted(child.getId()), FolderListingIT::capabilitiesOf)
+              """.formatted(WireIdentifiers.storedIdOf(child.getId())), FolderListingIT::capabilitiesOf)
           .single()
           .block();
 
