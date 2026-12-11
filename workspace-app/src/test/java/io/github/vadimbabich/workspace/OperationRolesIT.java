@@ -56,7 +56,8 @@ class OperationRolesIT {
           .expectBody()
           .jsonPath("$.type").isEqualTo(ProblemTypes.PERMISSION_DENIED)
           .jsonPath("$.title").isEqualTo("Permission denied")
-          .jsonPath("$.status").isEqualTo(HttpStatus.FORBIDDEN.value());
+          .jsonPath("$.status").isEqualTo(HttpStatus.FORBIDDEN.value())
+          .jsonPath("$.traceId").value(String.class, traceId -> assertThat(traceId).matches("[0-9a-f]{32}"));
     }
   }
 

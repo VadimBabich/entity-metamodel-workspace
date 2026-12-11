@@ -31,6 +31,8 @@ readonly ATTEMPTS=60
 readonly RETRY_INTERVAL_SECONDS=2
 readonly LOG_ATTEMPTS=3
 readonly UNKNOWN_FOLDER_ID=9007199254740991
+readonly CLIENT_TRACE_ID='0af7651916cd43dd8448eb211c80319c'
+readonly CLIENT_TRACEPARENT="00-${CLIENT_TRACE_ID}-b7ad6b7169203331-01"
 readonly ACME_TOP_LEVEL_FOLDERS=3
 readonly GLOBEX_TOP_LEVEL_FOLDERS=1
 readonly HANDBOOK_ITEMS='FOLDER:drafts,FILE:brief.txt,FILE:budget.txt'
@@ -117,6 +119,7 @@ import sys
 REFUSAL_MESSAGE = "A valid token was refused"
 SERVICE_MEMBERS = ("name", "version", "environment")
 expected_refusals = int(sys.argv[1])
+expected_trace_id = sys.argv[2]
 
 lines = sys.stdin.read().splitlines()
 first_line = json.loads(lines[0])
@@ -146,6 +149,11 @@ for line in lines:
 
 if len(refusals) != expected_refusals:
     sys.exit("expected " + str(expected_refusals) + " refusal lines, found " + str(len(refusals)))
+
+refusal_trace_id = refusals[-1].get("trace", {}).get("id")
+
+if refusal_trace_id != expected_trace_id:
+    sys.exit("the refusal line carries trace.id " + str(refusal_trace_id) + ", the request sent " + expected_trace_id)
 
 print(refusals[-1]["http"]["request"]["id"])
 '
@@ -635,7 +643,8 @@ check_log_lines() {
   disable_user ivan
 
   # The status is captured rather than failed on, so ivan is enabled again before any failure is reported.
-  refused_response="$(api_get "${ivan_token}" "${TOP_LEVEL_PATH}")" || request_status=$?
+  refused_response="$(http_call -H "Authorization: Bearer ${ivan_token}" -H "traceparent: ${CLIENT_TRACEPARENT}" \
+    "${API_URL}${TOP_LEVEL_PATH}")" || request_status=$?
 
   enable_user ivan
 
@@ -652,11 +661,11 @@ check_log_lines() {
   application_log="$(application_log_lines)"
 
   if ! refused_request_id="$(printf '%s\n' "${application_log}" \
-    | python3 -c "${REFUSED_REQUEST_LINE}" "$((refusals_before + 1))")"; then
+    | python3 -c "${REFUSED_REQUEST_LINE}" "$((refusals_before + 1))" "${CLIENT_TRACE_ID}")"; then
     fail "the application's log is not the ECS lines it should be; the reason is above"
   fi
 
-  log_info "the first log line names the service and the refused request ${refused_request_id} has its own line"
+  log_info "the first log line names the service; the refused request ${refused_request_id} has its own line, in the client's trace"
 }
 
 application_log_lines() {

@@ -12,6 +12,16 @@ With `LOG_FORMAT` empty, a developer's console uses the pattern in `application.
 followed by the key-value pairs as `key="value"`, with every line break written as `\n` so a value
 cannot forge a line. `LOG_FORMAT=ecs` reproduces the container's output locally.
 
+## Tracing
+
+Every line written while a request is served carries `trace.id` and `span.id`, also on a Reactor thread after
+an I/O boundary. A request with a W3C `traceparent` header continues that trace, as does an older client's B3
+header (`b3` or `X-B3-*`), whose trace id may have 16 hex characters instead of 32; a request with neither
+starts its own. Every error response carries the trace id as its `traceId` member, so a support request can
+quote it. Both ids are nested like the other members: `jq '.trace.id'` reads the trace id. A client chooses
+the trace id it sends, so `http.request.id`, which the server assigns, is the key that names one request. No
+span leaves the application: no exporter is configured.
+
 ## How a line is written
 
 Through SLF4J's fluent API: a constant message and every variable as a key-value pair, so the message

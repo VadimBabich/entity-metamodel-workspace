@@ -290,6 +290,7 @@ class ErrorResponsesIT {
         .containsEntry("status", expectedStatus.value())
         .containsKey("detail");
     assertThat(String.valueOf(problem.get("requestId"))).isNotBlank().isNotEqualTo("null");
+    assertThat(String.valueOf(problem.get("traceId"))).matches("[0-9a-f]{32}");
     return problem;
   }
 }

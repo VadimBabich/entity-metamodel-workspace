@@ -5,6 +5,7 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
 import org.springframework.context.annotation.Import;
@@ -22,6 +23,7 @@ import org.springframework.context.annotation.Import;
     "spring.security.oauth2.resourceserver.jwt.audiences=" + TestTokens.AUDIENCE,
     "workspace.listing.cursor-key=workspace-cursor-key-for-integration-tests-only"})
 @AutoConfigureWebTestClient
+@AutoConfigureTracing
 @Import({TestDatabase.class, TestTokens.class, FailingEndpoints.class})
 public @interface WorkspaceIntegrationTest {
 }

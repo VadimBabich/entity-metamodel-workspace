@@ -41,6 +41,12 @@ class LogLinesIT {
   private static final String PROBE_SEARCH_TEXT = "private-search-text";
   private static final String FORGED_LINE = "{\"message\":\"a forged line\"}";
   private static final String PROBLEM_HANDLER = "io.github.vadimbabich.workspace.web.error.ProblemWebExceptionHandler";
+  private static final String TRACE_ID = "[0-9a-f]{32}";
+  private static final String SPAN_ID = "[0-9a-f]{16}";
+  private static final String CLIENT_TRACE_ID = "0af7651916cd43dd8448eb211c80319c";
+  private static final String CLIENT_TRACEPARENT = "00-" + CLIENT_TRACE_ID + "-b7ad6b7169203331-01";
+  private static final String OLDER_CLIENT_TRACE_ID = "463ac35c9f6413ad";
+  private static final String OLDER_CLIENT_B3 = OLDER_CLIENT_TRACE_ID + "-0020000000000001-1";
   private static final ParameterizedTypeReference<Map<String, Object>> PROBLEM = new ParameterizedTypeReference<>() {
   };
 
@@ -109,6 +115,69 @@ class LogLinesIT {
     assertThat(errorLine.path("log").path("level").asString()).isEqualTo("ERROR");
     assertThat(errorLine.path("http").path("request").path("id").asString()).isEqualTo(requestId);
     assertThat(errorLine.path("message").asString()).doesNotContain(requestId);
+  }
+
+  @Test
+  @DisplayName("a line written on a Reactor thread while a request is served carries the request's trace and span ids")
+  void aReactorThreadLineCarriesTheTraceAndSpanIds(CapturedOutput output) {
+    long projects = fixtures.seedAcmeWithFolder("Projects");
+
+    atDebug(NODE_QUERIES, () -> client.mutateWith(alice()).get().uri(childrenPath(projects)).exchange()
+        .expectStatus().isOk());
+
+    JsonNode pageLine = onlyLineWhere(output, "queryName", "firstPageIn");
+
+    assertThat(pageLine.path("process").path("thread").path("name").asString()).startsWith("reactor-");
+    assertThat(pageLine.path("trace").path("id").asString()).matches(TRACE_ID);
+    assertThat(pageLine.path("span").path("id").asString()).matches(SPAN_ID);
+    assertThat(pageLine.has("traceId")).isFalse();
+    assertThat(pageLine.has("spanId")).isFalse();
+  }
+
+  @Test
+  @DisplayName("a request with a traceparent header continues that trace in its lines and in its problem body")
+  void aTraceparentHeaderIsContinuedInTheLinesAndTheProblemBody(CapturedOutput output) {
+    fixtures.seedAcme();
+
+    Map<String, Object> problem = client.mutateWith(TestCallers.acmeMember()).get().uri(FILTER_UNAVAILABLE)
+        .header("traceparent", CLIENT_TRACEPARENT)
+        .exchange()
+        .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+        .expectBody(PROBLEM)
+        .returnResult()
+        .getResponseBody();
+
+    JsonNode warning = onlyProblemHandlerLineIn(output);
+
+    assertThat(problem).containsEntry("traceId", CLIENT_TRACE_ID);
+    assertThat(warning.path("trace").path("id").asString()).isEqualTo(CLIENT_TRACE_ID);
+  }
+
+  @Test
+  @DisplayName("an older client's b3 header is continued too, with its 16-character trace id")
+  void anOlderClientsB3HeaderIsContinued() {
+    fixtures.seedAcme();
+
+    Map<String, Object> problem = client.mutateWith(TestCallers.acmeMember()).get().uri(FILTER_UNAVAILABLE)
+        .header("b3", OLDER_CLIENT_B3)
+        .exchange()
+        .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+        .expectBody(PROBLEM)
+        .returnResult()
+        .getResponseBody();
+
+    assertThat(problem).containsEntry("traceId", OLDER_CLIENT_TRACE_ID);
+  }
+
+  @Test
+  @DisplayName("an error response carries the trace id its error line carries")
+  void anErrorResponseCarriesTheTraceIdOfItsErrorLine(CapturedOutput output) {
+    Map<String, Object> problem = problemAt(UNEXPECTED_FAILURE, HttpStatus.INTERNAL_SERVER_ERROR);
+
+    JsonNode errorLine = onlyProblemHandlerLineIn(output);
+
+    assertThat(String.valueOf(problem.get("traceId"))).matches(TRACE_ID);
+    assertThat(errorLine.path("trace").path("id").asString()).isEqualTo(problem.get("traceId"));
   }
 
   @Test
