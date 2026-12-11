@@ -61,6 +61,12 @@ jobs:
       - name: Fail on a dashboard job that prometheus.yml does not define
         run: .github/scripts/check-dashboard-jobs.sh
 
+      - name: Fail on a Prometheus configuration or alert rule that does not load or misfires
+        run: .github/scripts/check-prometheus-rules.sh
+
+      - name: Fail on a threshold-coloured panel not bound to its alert rule
+        run: .github/scripts/check-dashboard-alerts.sh
+
   history:
     name: Linear history, no assistant attribution
     runs-on: ubuntu-latest
