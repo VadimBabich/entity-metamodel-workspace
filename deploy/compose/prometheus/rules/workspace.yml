@@ -1,0 +1,20 @@
+# Only the compose job alerts: workspace-host is the optional process started from an IDE, absent most of the time.
+# While that process is scraped, the compose application is absent by design and its scrape down is no alarm.
+groups:
+  - name: workspace-verdict
+    rules:
+      - alert: WorkspaceScrapeDown
+        expr: up{job="workspace"} == 0 unless on () up{job="workspace-host"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Prometheus cannot scrape the workspace application
+
+      - alert: WorkspaceDatabasePoolExhausted
+        expr: sum by (job) (r2dbc_pool_pending_connections{job="workspace"}) >= 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Requests of the workspace application wait for a database connection

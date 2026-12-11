@@ -48,7 +48,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "tier: verdict\nrole: indicator\nsignal: collection-health\nlimit: 1 up · Prometheus up series\npolarity: low-is-bad\n\nCan the other panels be trusted? DOWN means Prometheus cannot scrape $job, so everything else is empty or stale.\nThe scrape error is under Prometheus → Status → Targets.",
+      "description": "tier: verdict\nrole: indicator\nsignal: collection-health\nalert: WorkspaceScrapeDown\npolarity: low-is-bad\n\nCan the other panels be trusted? DOWN means Prometheus has not scraped $job for a minute, the condition WorkspaceScrapeDown fires on (it watches the workspace job only), so everything else is empty or stale.\nThe scrape error is under Prometheus → Status → Targets.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -142,7 +142,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "min(up{job=\"$job\"}) or vector(0)",
+          "expr": "min(max_over_time(up{job=\"$job\"}[75s])) or vector(0)",
           "instant": false,
           "legendFormat": "up",
           "range": true,
@@ -151,7 +151,13 @@
       ],
       "timeFrom": "15m",
       "title": "Scrape Health",
-      "type": "stat"
+      "type": "stat",
+      "links": [
+        {
+          "title": "WorkspaceScrapeDown in Prometheus",
+          "url": "http://localhost:9090/alerts?search=WorkspaceScrapeDown"
+        }
+      ]
     },
     {
       "datasource": {
@@ -483,7 +489,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "tier: verdict\nrole: indicator\nsignal: saturation\nlimit: 1 connections · r2dbc_pool_pending_connections\n\nIs $job waiting for database connections?\nAbove 0 the pool is exhausted and latency grows with the queue. The scale ends at the pool size.",
+      "description": "tier: verdict\nrole: indicator\nsignal: saturation\nalert: WorkspaceDatabasePoolExhausted\n\nIs $job waiting for database connections?\nAt 1 or more for two minutes the pool is exhausted and WorkspaceDatabasePoolExhausted fires; latency grows with the queue. The scale ends at the pool size.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -572,7 +578,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(r2dbc_pool_pending_connections{job=\"$job\"}) and on () (min(up{job=\"$job\"}) == 1) or on () vector(-1)",
+          "expr": "sum(min_over_time(r2dbc_pool_pending_connections{job=\"$job\"}[135s])) and on () (min(up{job=\"$job\"}) == 1) or on () vector(-1)",
           "instant": false,
           "legendFormat": "pending",
           "range": true,
@@ -581,7 +587,13 @@
       ],
       "timeFrom": "15m",
       "title": "R2DBC Pool Pending",
-      "type": "stat"
+      "type": "stat",
+      "links": [
+        {
+          "title": "WorkspaceDatabasePoolExhausted in Prometheus",
+          "url": "http://localhost:9090/alerts?search=WorkspaceDatabasePoolExhausted"
+        }
+      ]
     },
     {
       "datasource": {

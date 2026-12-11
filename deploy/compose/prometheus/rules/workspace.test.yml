@@ -1,0 +1,93 @@
+rule_files:
+  - workspace.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: the application's scrape is down for a minute
+    interval: 15s
+    input_series:
+      - series: 'up{job="workspace", instance="app:9091", source="compose"}'
+        values: '1 0x8'
+      - series: 'up{job="workspace-host", instance="host.docker.internal:9091", source="host"}'
+        values: '0x8'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: WorkspaceScrapeDown
+        exp_alerts: []
+      - eval_time: 75s
+        alertname: WorkspaceScrapeDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: workspace
+              instance: app:9091
+              source: compose
+            exp_annotations:
+              summary: Prometheus cannot scrape the workspace application
+    promql_expr_test:
+      - expr: 'min(max_over_time(up{job="workspace"}[75s])) or vector(0)'
+        eval_time: 60s
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: 'min(max_over_time(up{job="workspace"}[75s])) or vector(0)'
+        eval_time: 75s
+        exp_samples:
+          - labels: '{}'
+            value: 0
+
+  - name: the application runs on the host, so the compose job's scrape is down by design
+    interval: 15s
+    input_series:
+      - series: 'up{job="workspace", instance="app:9091", source="compose"}'
+        values: '0x12'
+      - series: 'up{job="workspace-host", instance="host.docker.internal:9091", source="host"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 180s
+        alertname: WorkspaceScrapeDown
+        exp_alerts: []
+
+  - name: requests wait for a database connection for two minutes
+    interval: 15s
+    input_series:
+      - series: 'r2dbc_pool_pending_connections{job="workspace", instance="app:9091", name="connectionFactory"}'
+        values: '0 2x12'
+      - series: 'r2dbc_pool_pending_connections{job="workspace-host", instance="host.docker.internal:9091", name="connectionFactory"}'
+        values: '5x12'
+      - series: 'up{job="workspace", instance="app:9091", source="compose"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 120s
+        alertname: WorkspaceDatabasePoolExhausted
+        exp_alerts: []
+      - eval_time: 135s
+        alertname: WorkspaceDatabasePoolExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: workspace
+            exp_annotations:
+              summary: Requests of the workspace application wait for a database connection
+    promql_expr_test:
+      - expr: 'sum(min_over_time(r2dbc_pool_pending_connections{job="workspace"}[135s])) and on () (min(up{job="workspace"}) == 1) or on () vector(-1)'
+        eval_time: 120s
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: 'sum(min_over_time(r2dbc_pool_pending_connections{job="workspace"}[135s])) and on () (min(up{job="workspace"}) == 1) or on () vector(-1)'
+        eval_time: 135s
+        exp_samples:
+          - labels: '{}'
+            value: 2
+
+  - name: a short wait for a connection does not alert
+    interval: 15s
+    input_series:
+      - series: 'r2dbc_pool_pending_connections{job="workspace", instance="app:9091", name="connectionFactory"}'
+        values: '0 3x4 0x8'
+    alert_rule_test:
+      - eval_time: 75s
+        alertname: WorkspaceDatabasePoolExhausted
+        exp_alerts: []

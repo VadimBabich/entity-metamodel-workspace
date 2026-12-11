@@ -6,7 +6,7 @@ credential is a development default, ports are bound to 127.0.0.1, and Keycloak 
 | Profile | Services |
 |---|---|
 | (none) | PostgreSQL 19 (`postgres`), Keycloak 26 with its own PostgreSQL, Versity S3 Gateway (`s3`) |
-| `observability` | Prometheus, Grafana with a provisioned data source and an overview dashboard |
+| `observability` | Prometheus with the alert rules, Grafana with a provisioned data source and an overview dashboard |
 | `app` | the application, built from `workspace-app/target/*.jar` (run `./mvnw package` first) |
 
 ```bash
@@ -21,7 +21,7 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 - refusals and hiding work: 403 without a role, 404 for another company's or a hidden folder;
 - paging by cursor, the subtree and the folder tree;
 - ECS log lines, including the refusal of a disabled user;
-- the management scrape and Prometheus.
+- the management scrape, and Prometheus evaluating the alert rules.
 
 `perf-smoke.sh` then runs k6 against the stack, with load and failure threshold in `perf/smoke.js`;
 it prints the 95th percentile but never fails on it. CI runs both on every push.
@@ -121,6 +121,14 @@ folders:
 globex gets `globex-projects`, owned by bob. Each folder holds a subfolder and two files with one
 version each; nothing writes bytes yet, so storage keys name no object. `smoke-test.sh` runs both
 seeds.
+
+## Alert rules
+
+`prometheus/rules/workspace.yml` is the one rule source: `WorkspaceScrapeDown` (no scrape of the
+`workspace` job for a minute) and `WorkspaceDatabasePoolExhausted` (requests waiting for a database
+connection for two minutes). A firing alert shows under Prometheus → Alerts only; nothing is sent.
+The dashboard's coloured tiles name their rule and link to it. `workspace.test.yml` beside it holds
+the rules' unit tests, run with the configuration check by `.github/scripts/check-prometheus-rules.sh`.
 
 ## Ports
 

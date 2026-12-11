@@ -112,6 +112,31 @@ else:
     print("none")
 '
 
+# stdin: /api/v1/rules. Prints the alert names; exits 3 while a rule is not evaluated yet, and 1 naming any alert
+# that fails to evaluate or fires.
+readonly HEALTHY_ALERT_NAMES='
+import json, sys
+groups = json.load(sys.stdin)["data"]["groups"]
+unhealthy = []
+not_evaluated = False
+for group in groups:
+    for rule in group["rules"]:
+        if rule["type"] != "alerting":
+            continue
+        print(rule["name"])
+        if rule["health"] == "unknown":
+            not_evaluated = True
+        elif rule["health"] != "ok":
+            unhealthy.append("%s does not evaluate: %s" % (rule["name"], rule.get("lastError", "")))
+        elif rule["state"] == "firing":
+            unhealthy.append("%s fires on a healthy stack" % rule["name"])
+if unhealthy:
+    print("; ".join(unhealthy), file=sys.stderr)
+    sys.exit(1)
+if not_evaluated:
+    sys.exit(3)
+'
+
 readonly REFUSED_REQUEST_LINE='
 import json
 import sys
@@ -770,6 +795,50 @@ check_prometheus_scrapes_the_application() {
   fail "Prometheus's target for the application is ${target_health} after ${ATTEMPTS} attempts"
 }
 
+alert_rules_verdict() {
+  local rules_response
+
+  if ! rules_response="$(curl -fs --connect-timeout "${CONNECT_TIMEOUT_SECONDS}" \
+    --max-time "${REQUEST_TIMEOUT_SECONDS}" "${PROMETHEUS_URL}/api/v1/rules")"; then
+    printf 'the rules API did not answer\n' >&2
+    return 1
+  fi
+
+  printf '%s' "${rules_response}" | python3 -c "${HEALTHY_ALERT_NAMES}" 2>&1
+}
+
+check_prometheus_loads_the_alert_rules() {
+  local attempt=1
+  local alert_names
+  local verdict_status
+
+  while [ "${attempt}" -le "${ATTEMPTS}" ]; do
+    verdict_status=0
+    alert_names="$(alert_rules_verdict)" || verdict_status=$?
+
+    if [ "${verdict_status}" -eq 0 ]; then
+      break
+    fi
+
+    if [ "${verdict_status}" -ne 3 ]; then
+      fail "the alert rules are not healthy: $(printf '%s' "${alert_names}" | tr '\n' ' ')"
+    fi
+
+    sleep "${RETRY_INTERVAL_SECONDS}"
+    attempt=$((attempt + 1))
+  done
+
+  if [ "${verdict_status}" -ne 0 ]; then
+    fail "Prometheus has not evaluated the alert rules after ${ATTEMPTS} attempts"
+  fi
+
+  if [ -z "${alert_names}" ]; then
+    fail "Prometheus holds no alert rule; rule_files in prometheus.yml or the rules mount is missing"
+  fi
+
+  log_info "Prometheus evaluates the alert rules, none firing: $(printf '%s' "${alert_names}" | tr '\n' ' ')"
+}
+
 # The management port is published only to the compose network, so the request is made from inside the container.
 check_management_endpoint_takes_its_own_parameters() {
   local filtered_scrape="${MANAGEMENT_URL}/actuator/prometheus?includedNames=jvm_memory_used_bytes"
@@ -812,6 +881,7 @@ main() {
   check_log_lines
   check_management_endpoint_takes_its_own_parameters
   check_prometheus_scrapes_the_application
+  check_prometheus_loads_the_alert_rules
   wait_for "Grafana" "${GRAFANA_URL}/api/health"
 
   log_info "all checks passed"
