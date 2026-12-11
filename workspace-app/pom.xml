@@ -19,6 +19,10 @@
          does not read failsafe's settings. -->
     <it.log-format>ecs</it.log-format>
     <it.environment>integration-test</it.environment>
+    <!-- Each fork starts its own Spring context and PostgreSQL container; -Dit.forks=1 runs one JVM. -->
+    <it.forks>3</it.forks>
+    <it.forked-summary>${project.build.directory}/failsafe-reports/failsafe-summary-forked.xml</it.forked-summary>
+    <it.budget-summary>${project.build.directory}/failsafe-reports/failsafe-summary-budget.xml</it.budget-summary>
   </properties>
 
   <dependencies>
@@ -173,11 +177,40 @@
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-clean-plugin</artifactId>
+        <executions>
+          <!-- Failsafe merges a summary into an existing file, so a past failure would fail every later build until
+               a clean. -->
+          <execution>
+            <id>clear-integration-test-records</id>
+            <phase>pre-integration-test</phase>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+            <configuration>
+              <excludeDefaultDirectories>true</excludeDefaultDirectories>
+              <filesets>
+                <fileset>
+                  <directory>${project.build.directory}/context-configurations</directory>
+                </fileset>
+                <fileset>
+                  <directory>${project.build.directory}/failsafe-reports</directory>
+                  <includes>
+                    <include>failsafe-summary*.xml</include>
+                  </includes>
+                </fileset>
+              </filesets>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
         <configuration>
           <systemPropertyVariables>
-            <!-- The number of distinct integration-test configurations, each a Spring context with its own
-                 PostgreSQL. ContextBudgetIT fails above it; a commit that adds a configuration raises it. -->
+            <!-- Each configuration starts a context and a PostgreSQL container in every fork. A commit that adds
+                 one raises this budget, or ContextBudgetCheck fails. -->
             <it.context-budget>1</it.context-budget>
             <!-- The container's console format for the whole suite: Logback is configured once per JVM, so a
                  context asking for another format would keep this one. -->
@@ -186,11 +219,40 @@
           </systemPropertyVariables>
         </configuration>
         <executions>
+          <!-- The id the Spring Boot parent gives its execution: another id would run the tests twice. -->
           <execution>
+            <id>default</id>
             <goals>
               <goal>integration-test</goal>
               <goal>verify</goal>
             </goals>
+            <configuration>
+              <forkCount>${it.forks}</forkCount>
+              <reuseForks>true</reuseForks>
+              <summaryFile>${it.forked-summary}</summaryFile>
+              <!-- Without both, verify ignores the budget check's result. -->
+              <summaryFiles>
+                <summaryFile>${it.forked-summary}</summaryFile>
+                <summaryFile>${it.budget-summary}</summaryFile>
+              </summaryFiles>
+            </configuration>
+          </execution>
+          <!-- Runs after every fork has ended. The explicit test overrides -Dit.test, so a single-class run is still
+               checked. -->
+          <execution>
+            <id>context-budget</id>
+            <goals>
+              <goal>integration-test</goal>
+            </goals>
+            <configuration>
+              <forkCount>1</forkCount>
+              <test>ContextBudgetCheck</test>
+              <failIfNoSpecifiedTests>true</failIfNoSpecifiedTests>
+              <summaryFile>${it.budget-summary}</summaryFile>
+              <systemPropertyVariables>
+                <it.forked-summary>${it.forked-summary}</it.forked-summary>
+              </systemPropertyVariables>
+            </configuration>
           </execution>
         </executions>
       </plugin>
@@ -222,10 +284,9 @@
               <targetTests>
                 <param>io.github.vadimbabich.workspace.*</param>
               </targetTests>
-              <!-- It counts the contexts of a whole Failsafe run and reads Failsafe's budget; PIT runs it without
-                   either. -->
+              <!-- It needs a Failsafe run's records and budget, which PIT does not provide. -->
               <excludedTestClasses>
-                <param>io.github.vadimbabich.workspace.ContextBudgetIT</param>
+                <param>io.github.vadimbabich.workspace.ContextBudgetCheck</param>
               </excludedTestClasses>
               <threads>4</threads>
               <jvmArgs>

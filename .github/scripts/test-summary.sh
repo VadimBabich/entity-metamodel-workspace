@@ -132,14 +132,13 @@ print()
 print("### Spring contexts")
 print()
 if not os.path.isfile(cache_file):
-    print("No statistics: ContextBudgetIT did not run.")
+    print("No statistics: ContextBudgetCheck did not run.")
 else:
     statistics = cache_statistics()
-    print("| Contexts loaded | Budget | Cache size | Cache maximum |")
-    print("|---|---|---|---|")
-    print("| %s | %s | %s | %s |" % (
-        statistics.get("missCount", "?"), statistics.get("budget", "?"),
-        statistics.get("size", "?"), statistics.get("maxSize", "?")))
+    print("| Context configurations | Budget | JVMs |")
+    print("|---|---|---|")
+    print("| %s | %s | %s |" % (
+        statistics.get("configurations", "?"), statistics.get("budget", "?"), statistics.get("jvms", "?")))
 print()
 
 print("### Coverage")

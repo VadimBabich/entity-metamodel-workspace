@@ -76,10 +76,11 @@ Optimise for scanning, not compactness.
   listed in `docs/logging.md` (a unit test compares them). ArchUnit refuses the classic `LOG.info(…)` calls.
 - Constructor injection, never field injection. **Java 25**, explicit types, no `var` in main code.
 - **Tests** are JUnit 6 (Jupiter) + AssertJ. Unit tests end in `Test` and load no Spring context.
-  Integration tests end in `IT`, carry `@WorkspaceIntegrationTest` and share one context and one
-  PostgreSQL container: no `@Container`, `@Testcontainers`, `Thread.sleep`, `@DirtiesContext`, or
-  `@MockitoBean` in an `IT` (ArchUnit enforces it). A test that needs another configuration raises
-  `it.context-budget` in `workspace-app/pom.xml` in the same commit, or `ContextBudgetIT` fails.
+  Integration tests end in `IT`, carry `@WorkspaceIntegrationTest` and run in three forked JVMs
+  (`-Dit.forks=1` for one), each sharing one context and one PostgreSQL container: no `@Container`,
+  `@Testcontainers`, `Thread.sleep`, `@DirtiesContext`, or `@MockitoBean` in an `IT` (ArchUnit enforces it).
+  A test that needs another configuration raises `it.context-budget` in `workspace-app/pom.xml` in the same
+  commit, or `ContextBudgetCheck`, run after every fork, fails.
   Coverage is reported, never gated. A module that gains its first test also declares Mockito and
   the dependency plugin's `properties` goal: the parent's `argLine` names Mockito's jar.
 
