@@ -29,6 +29,8 @@ class LogFormatsTest {
   private static final Pattern KEY_VALUE_CALL = Pattern.compile("addKeyValue\\(");
   private static final Pattern LOG_CALL = Pattern.compile("\\.log\\(");
   private static final Pattern LITERAL_LOG_CALL = Pattern.compile("\\.log\\(\"[^\"]*\"\\)");
+  private static final Pattern ERROR_KEY_IN_CODE = Pattern.compile("addKeyValue\\(\\s*\"error\\.");
+  private static final Pattern CAUSE_CALL = Pattern.compile("\\.setCause\\(");
   private static final Pattern KEY_IN_DOCUMENT = Pattern.compile("^\\| `([^`]+)` \\|", Pattern.MULTILINE);
 
   @Test
@@ -74,6 +76,19 @@ class LogFormatsTest {
       assertThat(KEY_VALUE_CALL.matcher(code).results().count())
           .as("%s: addKeyValue( calls whose key is a string literal", source)
           .isEqualTo(KEY_IN_CODE.matcher(code).results().count());
+    }
+  }
+
+  @Test
+  void noSourceCombinesACauseWithAnErrorKeyBecauseTheEcsLineWouldBeDropped() throws IOException {
+    for (Path source : mainSources()) {
+      String code = Files.readString(source);
+      boolean logsACause = CAUSE_CALL.matcher(code).find();
+      boolean logsAnErrorKey = ERROR_KEY_IN_CODE.matcher(code).find();
+
+      assertThat(logsACause && logsAnErrorKey)
+          .as("%s: setCause and an error.* key write the error member twice", source)
+          .isFalse();
     }
   }
 

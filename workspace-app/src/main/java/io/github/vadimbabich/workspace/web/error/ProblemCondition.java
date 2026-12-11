@@ -49,6 +49,14 @@ public enum ProblemCondition {
     return code;
   }
 
+  boolean shedsLoad() {
+    return this == SUBTREE_READS_AT_CAPACITY || this == SHARED_ITEM_READS_AT_CAPACITY;
+  }
+
+  boolean omitsStackTrace() {
+    return shedsLoad() || this == IDENTITY_PROVIDER_UNAVAILABLE;
+  }
+
   HttpStatus status() {
     return status;
   }

@@ -1,7 +1,5 @@
 package io.github.vadimbabich.workspace.web.error;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -18,14 +16,15 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
 
   static final int BEFORE_BOOTS_ERROR_HANDLER = -2;
 
-  private static final Logger LOG = LoggerFactory.getLogger(ProblemWebExceptionHandler.class);
-
   private final ProblemDetails problems;
   private final ProblemResponseWriter problemWriter;
+  private final ServerErrorLog serverErrorLog;
 
-  ProblemWebExceptionHandler(ProblemDetails problems, ProblemResponseWriter problemWriter) {
+  ProblemWebExceptionHandler(
+      ProblemDetails problems, ProblemResponseWriter problemWriter, ServerErrorLog serverErrorLog) {
     this.problems = problems;
     this.problemWriter = problemWriter;
+    this.serverErrorLog = serverErrorLog;
   }
 
   @Override
@@ -35,22 +34,18 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
     }
 
     if (failure instanceof ErrorResponse errorResponse) {
-      return writeErrorResponse(exchange, errorResponse);
+      return writeErrorResponse(exchange, failure, errorResponse);
     }
 
     return writeUnexpectedFailure(exchange, failure);
   }
 
-  private Mono<Void> writeErrorResponse(ServerWebExchange exchange, ErrorResponse errorResponse) {
+  private Mono<Void> writeErrorResponse(ServerWebExchange exchange, Throwable failure, ErrorResponse errorResponse) {
     ProblemDetail problem = problems.completed(errorResponse.getBody(), exchange);
     HttpStatusCode status = errorResponse.getStatusCode();
 
     if (status.is5xxServerError()) {
-      LOG.atWarn()
-          .addKeyValue("http.request.id", exchange.getRequest().getId())
-          .addKeyValue("http.response.status_code", status.value())
-          .addKeyValue("problemType", String.valueOf(problem.getType()))
-          .log("A request was answered with a server error");
+      serverErrorLog.write(exchange, status, failure);
     }
 
     exchange.getResponse().getHeaders().addAll(errorResponse.getHeaders());
@@ -59,10 +54,7 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
   }
 
   private Mono<Void> writeUnexpectedFailure(ServerWebExchange exchange, Throwable failure) {
-    LOG.atError()
-        .addKeyValue("http.request.id", exchange.getRequest().getId())
-        .setCause(failure)
-        .log("A request failed unexpectedly");
+    serverErrorLog.write(exchange, HttpStatus.INTERNAL_SERVER_ERROR, failure);
 
     ProblemDetail internalError = ProblemDetail.forStatus(HttpStatus.INTERNAL_SERVER_ERROR);
     ProblemDetail problem = problems.completed(internalError, exchange);

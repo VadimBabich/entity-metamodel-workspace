@@ -65,6 +65,12 @@ logging:
     json:
       customizer: io.github.vadimbabich.workspace.config.TraceMembersCustomizer
       exclude: traceId,spanId
+      # Docker splits a log line longer than 16 KiB. This length, with error.message cut at 1,000 characters, keeps
+      # a server error's line below that: ServerErrorLog writes control characters as U+FFFD, so no character costs
+      # more than three bytes (LogLinesIT).
+      stacktrace:
+        root: first
+        max-length: 4000
     ecs:
       service:
         version: '@project.version@'

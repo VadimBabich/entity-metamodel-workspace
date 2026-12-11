@@ -5,8 +5,12 @@ import static io.github.vadimbabich.workspace.support.TestTokens.ISSUER;
 import static io.github.vadimbabich.workspace.support.TestTokens.newRsaKeyPair;
 import static io.github.vadimbabich.workspace.support.TestTokens.signedToken;
 import static io.github.vadimbabich.workspace.support.TestTokens.trustedSigningKey;
+import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.LogCapture;
 import io.github.vadimbabich.workspace.support.ListingRequests;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
 import io.github.vadimbabich.workspace.support.TestTokens;
@@ -26,6 +30,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 class SignedTokenIT {
 
   private static final String SUBJECT = "6f1c2b4e-0000-4000-8000-00000000a11c";
+  private static final String SERVER_ERROR_LOGGERS = "io.github.vadimbabich.workspace.web.error";
 
   @Autowired
   WebTestClient client;
@@ -130,5 +135,23 @@ class SignedTokenIT {
         .expectBody()
         .jsonPath("$.type").isEqualTo(ProblemTypes.BASE + "identity-provider-unavailable")
         .jsonPath("$.title").isEqualTo("Identity provider unavailable");
+  }
+
+  @Test
+  void anUnavailableIdentityProvidersErrorLineCarriesItsCodeAndNoStackTrace() {
+    String token = TestTokens.signedTokenNamingAnUnavailableKey(SUBJECT);
+
+    try (LogCapture serverErrorLog = LogCapture.open(SERVER_ERROR_LOGGERS, Level.ERROR)) {
+      callWith(token).expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+
+      List<ILoggingEvent> serverErrorLines = serverErrorLog.events();
+
+      assertThat(serverErrorLines).hasSize(1);
+      assertThat(LogCapture.keyValueOf(serverErrorLines.getFirst(), "error.code"))
+          .isEqualTo("identity-provider-unavailable");
+      assertThat(serverErrorLines.getFirst().getKeyValuePairs())
+          .extracting(keyValuePair -> keyValuePair.key)
+          .doesNotContain("error.stack_trace");
+    }
   }
 }

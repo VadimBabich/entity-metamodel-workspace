@@ -176,7 +176,8 @@ class ErrorResponsesIT {
 
       assertThat(errorLines).hasSize(1);
       assertThat(keyValueOf(errorLines.getFirst(), "http.request.id")).isEqualTo(problem.get("requestId"));
-      assertThat(errorLines.getFirst().getThrowableProxy()).isNotNull();
+      assertThat(keyValueOf(errorLines.getFirst(), "error.stack_trace"))
+          .startsWith("java.lang.IllegalStateException: " + INTERNAL_DETAIL);
     }
   }
 
@@ -196,16 +197,16 @@ class ErrorResponsesIT {
   }
 
   @Test
-  void aServerErrorResponseFromTheFilterChainIsOneWarningWithItsRequestIdAndStatus() {
+  void aServerErrorResponseFromTheFilterChainIsOneErrorLineWithItsRequestIdAndStatus() {
     try (LogCapture applicationLog = LogCapture.open(APPLICATION_LOGGERS, Level.WARN)) {
       Map<String, Object> problem = problemFrom(authenticatedGet(FILTER_UNAVAILABLE), HttpStatus.SERVICE_UNAVAILABLE);
 
-      List<ILoggingEvent> warningLines = applicationLog.events();
+      List<ILoggingEvent> serverErrorLines = applicationLog.events();
 
-      assertThat(warningLines).hasSize(1);
-      assertThat(warningLines.getFirst().getLevel()).isEqualTo(Level.WARN);
-      assertThat(keyValueOf(warningLines.getFirst(), "http.request.id")).isEqualTo(problem.get("requestId"));
-      assertThat(keyValueOf(warningLines.getFirst(), "http.response.status_code")).isEqualTo("503");
+      assertThat(serverErrorLines).hasSize(1);
+      assertThat(serverErrorLines.getFirst().getLevel()).isEqualTo(Level.ERROR);
+      assertThat(keyValueOf(serverErrorLines.getFirst(), "http.request.id")).isEqualTo(problem.get("requestId"));
+      assertThat(keyValueOf(serverErrorLines.getFirst(), "http.response.status_code")).isEqualTo("503");
     }
   }
 

@@ -15,9 +15,11 @@ import reactor.core.publisher.Mono;
 class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
   private final ProblemDetails problems;
+  private final ServerErrorLog serverErrorLog;
 
-  ApiExceptionHandler(ProblemDetails problems) {
+  ApiExceptionHandler(ProblemDetails problems, ServerErrorLog serverErrorLog) {
     this.problems = problems;
+    this.serverErrorLog = serverErrorLog;
   }
 
   // A converter's refusal, such as an unknown sort key, arrives wrapped as a binding failure; answered with its own
@@ -40,6 +42,21 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     return super.handleServerWebInputException(exception, headers, status, exchange);
+  }
+
+  @Override
+  protected Mono<ResponseEntity<Object>> handleExceptionInternal(
+      Exception exception,
+      @Nullable Object body,
+      @Nullable HttpHeaders headers,
+      HttpStatusCode status,
+      ServerWebExchange exchange) {
+
+    if (status.is5xxServerError()) {
+      serverErrorLog.write(exchange, status, exception);
+    }
+
+    return super.handleExceptionInternal(exception, body, headers, status, exchange);
   }
 
   @Override
