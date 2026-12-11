@@ -1,5 +1,7 @@
 package io.github.vadimbabich.workspace.web.error;
 
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Optional;
@@ -14,12 +16,15 @@ class ProblemDetails {
 
   private static final URI ABOUT_BLANK = URI.create("about:blank");
   private static final String REQUEST_ID = "requestId";
+  private static final String TRACE_ID = "traceId";
   private static final String GENERIC_STATUS_DETAIL = "problem.status.detail";
 
   private final MessageSource messages;
+  private final Tracer tracer;
 
-  ProblemDetails(MessageSource messages) {
+  ProblemDetails(MessageSource messages, Tracer tracer) {
     this.messages = messages;
+    this.tracer = tracer;
   }
 
   ProblemDetail of(ProblemCondition condition, ServerWebExchange exchange) {
@@ -98,11 +103,27 @@ class ProblemDetails {
     problem.setDetail(messages.getMessage(statusDetailKey, null, genericDetail, locale));
   }
 
-  private static void identifyOccurrence(ProblemDetail problem, ServerWebExchange exchange) {
+  private void identifyOccurrence(ProblemDetail problem, ServerWebExchange exchange) {
     String requestPath = exchange.getRequest().getPath().value();
 
     problem.setInstance(URI.create(requestPath));
     problem.setProperty(REQUEST_ID, exchange.getRequest().getId());
+
+    String traceId = currentTraceId();
+
+    if (!traceId.isEmpty()) {
+      problem.setProperty(TRACE_ID, traceId);
+    }
+  }
+
+  private String currentTraceId() {
+    Span currentSpan = tracer.currentSpan();
+
+    if (currentSpan == null) {
+      return "";
+    }
+
+    return currentSpan.context().traceId();
   }
 
   private static Locale localeOf(ServerWebExchange exchange) {

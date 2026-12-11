@@ -2,6 +2,7 @@ package io.github.vadimbabich.workspace.web.error;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.micrometer.tracing.Tracer;
 import java.net.URI;
 import java.util.Locale;
 import java.util.stream.Stream;
@@ -23,7 +24,7 @@ class ProblemDetailsTest {
   private static final URI LIBRARY_TYPE = URI.create("https://library.example/problems/quota-exceeded");
 
   private final ResourceBundleMessageSource messages = applicationMessages();
-  private final ProblemDetails problems = new ProblemDetails(messages);
+  private final ProblemDetails problems = new ProblemDetails(messages, Tracer.NOOP);
 
   @Test
   void aFrameworkProblemWithATypeOfItsOwnKeepsItsWordingAndGainsOnlyTheOccurrence() {
@@ -39,6 +40,13 @@ class ProblemDetailsTest {
     assertThat(completedProblem.getDetail()).isEqualTo("Quota exceeded.");
     assertThat(completedProblem.getInstance()).isEqualTo(URI.create(REQUEST_PATH));
     assertThat(completedProblem.getProperties()).containsEntry("requestId", exchange.getRequest().getId());
+  }
+
+  @Test
+  void aProblemWithoutATraceCarriesNoTraceId() {
+    ProblemDetail problem = problems.of(ProblemCondition.ITEM_NOT_FOUND, requestExchange());
+
+    assertThat(problem.getProperties()).doesNotContainKey("traceId");
   }
 
   @ParameterizedTest(name = "type {0}")

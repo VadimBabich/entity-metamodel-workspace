@@ -1,6 +1,9 @@
 spring:
   application:
     name: workspace
+  # Restores the trace context on every Reactor thread, so a line written after an I/O boundary keeps its ids.
+  reactor:
+    context-propagation: auto
   messages:
     fallback-to-system-locale: false
   r2dbc:
@@ -59,6 +62,9 @@ logging:
   structured:
     format:
       console: ${LOG_FORMAT:}
+    json:
+      customizer: io.github.vadimbabich.workspace.config.TraceMembersCustomizer
+      exclude: traceId,spanId
     ecs:
       service:
         version: '@project.version@'

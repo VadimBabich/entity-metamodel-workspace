@@ -322,9 +322,10 @@ class ItemByIdIT {
         .returnResult();
     Map<String, Object> problem = new HashMap<>(Objects.requireNonNull(answer.getResponseBody()));
 
-    assertThat(problem).containsEntry("type", ITEM_NOT_FOUND).containsKeys("requestId", "instance");
+    assertThat(problem).containsEntry("type", ITEM_NOT_FOUND).containsKeys("requestId", "instance", "traceId");
     problem.remove("requestId");
     problem.remove("instance");
+    problem.remove("traceId");
 
     return problem;
   }
