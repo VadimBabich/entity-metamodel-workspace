@@ -1,6 +1,13 @@
 package io.github.vadimbabich.workspace;
 
+import static io.github.vadimbabich.workspace.support.FailingEndpoints.DEEPLY_WRAPPED_FAILURE;
 import static io.github.vadimbabich.workspace.support.FailingEndpoints.FILTER_UNAVAILABLE;
+import static io.github.vadimbabich.workspace.support.FailingEndpoints.INTERNAL_DETAIL;
+import static io.github.vadimbabich.workspace.support.FailingEndpoints.LONG_MESSAGE_FAILURE;
+import static io.github.vadimbabich.workspace.support.FailingEndpoints.LONG_CJK_MESSAGE_FAILURE;
+import static io.github.vadimbabich.workspace.support.FailingEndpoints.LONG_CONTROL_CHARACTER_MESSAGE_FAILURE;
+import static io.github.vadimbabich.workspace.support.FailingEndpoints.LONG_ROOT_CAUSE_MESSAGE_FAILURE;
+import static io.github.vadimbabich.workspace.support.FailingEndpoints.ROOT_CAUSE_DETAIL;
 import static io.github.vadimbabich.workspace.support.FailingEndpoints.UNEXPECTED_FAILURE;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
@@ -12,6 +19,7 @@ import ch.qos.logback.classic.Logger;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.TestCallers;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,11 +27,14 @@ import java.util.Objects;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -40,7 +51,9 @@ class LogLinesIT {
   private static final String PROBE_EMAIL = "log-probe@example.org";
   private static final String PROBE_SEARCH_TEXT = "private-search-text";
   private static final String FORGED_LINE = "{\"message\":\"a forged line\"}";
-  private static final String PROBLEM_HANDLER = "io.github.vadimbabich.workspace.web.error.ProblemWebExceptionHandler";
+  private static final String STACK_TRACE_MAX_LENGTH = "logging.structured.json.stacktrace.max-length";
+  private static final int DOCKER_LINE_LIMIT_BYTES = 16 * 1024;
+  private static final int ERROR_MESSAGE_MAX_LENGTH = 1_000;
   private static final String TRACE_ID = "[0-9a-f]{32}";
   private static final String SPAN_ID = "[0-9a-f]{16}";
   private static final String CLIENT_TRACE_ID = "0af7651916cd43dd8448eb211c80319c";
@@ -58,6 +71,9 @@ class LogLinesIT {
 
   @Autowired
   JsonMapper jsonMapper;
+
+  @Autowired
+  Environment environment;
 
   @Test
   @DisplayName("a query line names its query and carries its variables and its multi-line preview as members")
@@ -91,17 +107,83 @@ class LogLinesIT {
   }
 
   @Test
-  @DisplayName("a server error response's warning carries the request id and the status as nested ECS members")
-  void aServerErrorWarningCarriesTheRequestAndTheStatusAsMembers(CapturedOutput output) {
+  @DisplayName("a server error writes one ERROR line with the request, the status and the error's code as members")
+  void aServerErrorLineCarriesTheRequestTheStatusAndTheCode(CapturedOutput output) {
     Map<String, Object> problem = problemAt(FILTER_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE);
     String requestId = String.valueOf(problem.get("requestId"));
 
-    JsonNode warning = onlyProblemHandlerLineIn(output);
+    JsonNode errorLine = onlyServerErrorLineIn(output, problem);
+    JsonNode error = errorLine.path("error");
 
-    assertThat(warning.path("log").path("level").asString()).isEqualTo("WARN");
-    assertThat(warning.path("http").path("request").path("id").asString()).isEqualTo(requestId);
-    assertThat(warning.path("http").path("response").path("status_code").asInt()).isEqualTo(503);
-    assertThat(warning.path("message").asString()).doesNotContain(requestId).doesNotContain("503");
+    assertThat(errorLine.path("log").path("level").asString()).isEqualTo("ERROR");
+    assertThat(errorLine.path("http").path("request").path("id").asString()).isEqualTo(requestId);
+    assertThat(errorLine.path("http").path("response").path("status_code").asInt()).isEqualTo(503);
+    assertThat(errorLine.path("message").asString()).doesNotContain(requestId).doesNotContain("503");
+    assertThat(error.path("code").asString()).isEqualTo("service-unavailable");
+    assertThat(error.path("type").asString()).isEqualTo("org.springframework.web.ErrorResponseException");
+    assertThat(error.path("stack_trace").asString()).startsWith("org.springframework.web.ErrorResponseException");
+  }
+
+  @Test
+  @DisplayName("a server error's stack trace starts at the root cause and stays within the configured length")
+  void aServerErrorStackTraceStartsAtTheRootCauseWithinItsLength(CapturedOutput output) {
+    Map<String, Object> problem = problemAt(DEEPLY_WRAPPED_FAILURE, HttpStatus.INTERNAL_SERVER_ERROR);
+
+    JsonNode error = onlyServerErrorLineIn(output, problem).path("error");
+    String stackTrace = error.path("stack_trace").asString();
+    int maxLength = environment.getRequiredProperty(STACK_TRACE_MAX_LENGTH, Integer.class);
+
+    assertThat(error.path("type").asString()).isEqualTo("java.lang.IllegalStateException");
+    assertThat(error.path("message").asString()).isEqualTo(INTERNAL_DETAIL);
+    assertThat(error.path("code").asString()).isEqualTo("internal-server-error");
+    assertThat(stackTrace)
+        .startsWith("java.lang.IllegalArgumentException: " + ROOT_CAUSE_DETAIL)
+        .hasSizeLessThanOrEqualTo(maxLength);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      LONG_MESSAGE_FAILURE,
+      LONG_ROOT_CAUSE_MESSAGE_FAILURE,
+      LONG_CJK_MESSAGE_FAILURE,
+      LONG_CONTROL_CHARACTER_MESSAGE_FAILURE})
+  @DisplayName("a server error with a long, escaped message stays one line below Docker's 16 KiB limit")
+  void aServerErrorWithALongMessageStaysBelowDockersLineLimit(String failurePath, CapturedOutput output) {
+    problemAt(failurePath, HttpStatus.INTERNAL_SERVER_ERROR);
+
+    String renderedLine = onlyRenderedErrorLineIn(output);
+    JsonNode error = jsonMapper.readTree(renderedLine).path("error");
+
+    assertThat(renderedLine.getBytes(StandardCharsets.UTF_8)).hasSizeLessThan(DOCKER_LINE_LIMIT_BYTES);
+    assertThat(error.path("message").asString()).hasSizeLessThanOrEqualTo(ERROR_MESSAGE_MAX_LENGTH);
+  }
+
+  @Test
+  @DisplayName("a library's error line with a cause also starts at the root cause and stays within the length")
+  void aLibraryErrorLineWithACauseFollowsTheSameStackTraceSettings(CapturedOutput output) {
+    IllegalArgumentException rootCause = new IllegalArgumentException(ROOT_CAUSE_DETAIL);
+
+    LoggerFactory.getLogger("org.example.library").atError()
+        .setCause(new IllegalStateException(INTERNAL_DETAIL, rootCause))
+        .log("library failure");
+
+    String stackTrace = onlyLineWhere(output, "message", "library failure").path("error").path("stack_trace").asString();
+    int maxLength = environment.getRequiredProperty(STACK_TRACE_MAX_LENGTH, Integer.class);
+
+    assertThat(stackTrace)
+        .startsWith("java.lang.IllegalArgumentException: " + ROOT_CAUSE_DETAIL)
+        .hasSizeLessThanOrEqualTo(maxLength);
+  }
+
+  @Test
+  @DisplayName("a client error writes no stack trace")
+  void aClientErrorWritesNoStackTrace(CapturedOutput output) {
+    long projects = fixtures.seedAcmeWithFolder("Projects");
+
+    client.mutateWith(alice()).get().uri(childrenPath(projects) + "?limit=-5").exchange()
+        .expectStatus().isBadRequest();
+
+    assertThat(output.getOut()).doesNotContain("stack_trace");
   }
 
   @Test
@@ -110,7 +192,7 @@ class LogLinesIT {
     Map<String, Object> problem = problemAt(UNEXPECTED_FAILURE, HttpStatus.INTERNAL_SERVER_ERROR);
     String requestId = String.valueOf(problem.get("requestId"));
 
-    JsonNode errorLine = onlyProblemHandlerLineIn(output);
+    JsonNode errorLine = onlyServerErrorLineIn(output, problem);
 
     assertThat(errorLine.path("log").path("level").asString()).isEqualTo("ERROR");
     assertThat(errorLine.path("http").path("request").path("id").asString()).isEqualTo(requestId);
@@ -147,7 +229,7 @@ class LogLinesIT {
         .returnResult()
         .getResponseBody();
 
-    JsonNode warning = onlyProblemHandlerLineIn(output);
+    JsonNode warning = onlyServerErrorLineIn(output, Objects.requireNonNull(problem));
 
     assertThat(problem).containsEntry("traceId", CLIENT_TRACE_ID);
     assertThat(warning.path("trace").path("id").asString()).isEqualTo(CLIENT_TRACE_ID);
@@ -174,7 +256,7 @@ class LogLinesIT {
   void anErrorResponseCarriesTheTraceIdOfItsErrorLine(CapturedOutput output) {
     Map<String, Object> problem = problemAt(UNEXPECTED_FAILURE, HttpStatus.INTERNAL_SERVER_ERROR);
 
-    JsonNode errorLine = onlyProblemHandlerLineIn(output);
+    JsonNode errorLine = onlyServerErrorLineIn(output, problem);
 
     assertThat(String.valueOf(problem.get("traceId"))).matches(TRACE_ID);
     assertThat(errorLine.path("trace").path("id").asString()).isEqualTo(problem.get("traceId"));
@@ -183,9 +265,9 @@ class LogLinesIT {
   @Test
   @DisplayName("every line names the service: its name, the build's version, the environment and the node")
   void everyLineNamesTheService(CapturedOutput output) {
-    problemAt(FILTER_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE);
+    Map<String, Object> problem = problemAt(FILTER_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE);
 
-    JsonNode service = onlyProblemHandlerLineIn(output).path("service");
+    JsonNode service = onlyServerErrorLineIn(output, problem).path("service");
 
     assertThat(service.path("name").asString()).isEqualTo("workspace");
     assertThat(service.path("version").asString()).matches("\\d+\\.\\d+\\.\\d+(-SNAPSHOT)?");
@@ -258,18 +340,36 @@ class LogLinesIT {
     return matchingLines.getFirst();
   }
 
-  private JsonNode onlyProblemHandlerLineIn(CapturedOutput output) {
-    List<JsonNode> handlerLines = new ArrayList<>();
+  private JsonNode onlyServerErrorLineIn(CapturedOutput output, Map<String, Object> problem) {
+    String requestTraceId = String.valueOf(problem.get("traceId"));
+    List<JsonNode> serverErrorLines = new ArrayList<>();
 
     for (JsonNode line : jsonLinesOf(output)) {
-      if (PROBLEM_HANDLER.equals(line.path("log").path("logger").asString(""))) {
-        handlerLines.add(line);
+      String traceId = line.path("trace").path("id").asString("");
+      String level = line.path("log").path("level").asString("");
+
+      if (traceId.equals(requestTraceId) && List.of("WARN", "ERROR").contains(level)) {
+        serverErrorLines.add(line);
       }
     }
 
-    assertThat(handlerLines).as("lines of the problem handler").hasSize(1);
+    assertThat(serverErrorLines).as("warnings and errors of the request's trace, from any logger").hasSize(1);
 
-    return handlerLines.getFirst();
+    return serverErrorLines.getFirst();
+  }
+
+  private static String onlyRenderedErrorLineIn(CapturedOutput output) {
+    List<String> matchingLines = new ArrayList<>();
+
+    for (String physicalLine : output.getOut().lines().toList()) {
+      if (physicalLine.startsWith("{") && physicalLine.contains("\"error\":")) {
+        matchingLines.add(physicalLine);
+      }
+    }
+
+    assertThat(matchingLines).as("rendered lines with an error member").hasSize(1);
+
+    return matchingLines.getFirst();
   }
 
   private List<JsonNode> jsonLinesOf(CapturedOutput output) {

@@ -22,6 +22,9 @@ quote it. Both ids are nested like the other members: `jq '.trace.id'` reads the
 the trace id it sends, so `http.request.id`, which the server assigns, is the key that names one request. No
 span leaves the application: no exporter is configured.
 
+On the developer console a server error's stack trace is a key-value pair, so it prints as one line with `\n`
+escapes rather than as a multi-line trace; the JSON format is unaffected.
+
 ## How a line is written
 
 Through SLF4J's fluent API: a constant message and every variable as a key-value pair, so the message
@@ -55,10 +58,12 @@ each with one meaning across the code base.
 | `page` | the zero-based number of the version page asked for |
 | `size` | the number of versions on a page |
 | `http.request.id` | the request's id, also the `requestId` member of an error response |
-| `http.response.status_code` | the status of a server error response |
-| `problemType` | the `type` of that response's problem |
+| `http.response.status_code` | the status of a server error response; its line is `ERROR`, or `WARN` when the server shed load at capacity |
 | `event.reason` | why a valid token was refused |
-| `error.message` | why fetching the identity provider's signing keys failed |
+| `error.type` | the class of the exception a server error response answers |
+| `error.message` | the message of the failure the line reports, cut at 1,000 characters on a server error |
+| `error.code` | the server error's code: the last segment of its problem `type`, else the status as `service-unavailable` |
+| `error.stack_trace` | that exception's stack trace, root cause first, cut at 4,000 characters; absent when the server refused on purpose: at capacity, or with the identity provider unavailable |
 
 A unit test fails when the code logs a key this table does not list, or the table lists one the code no
 longer logs.

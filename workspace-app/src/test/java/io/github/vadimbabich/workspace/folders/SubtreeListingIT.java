@@ -6,6 +6,7 @@ import static io.github.vadimbabich.workspace.support.ListingRequests.everyPageO
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectRefusal;
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
 import static io.github.vadimbabich.workspace.support.ListingRequests.wireIdOf;
+import static io.github.vadimbabich.workspace.support.LogCapture.keyValueOf;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.CURSOR_OF_ANOTHER_QUERY;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_CURSOR;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.ITEM_NOT_FOUND;
@@ -20,12 +21,15 @@ import static io.github.vadimbabich.workspace.support.TestCallers.holdingOnly;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import io.github.vadimbabich.workspace.config.CallerSettings;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
 import io.github.vadimbabich.workspace.support.CallerDatabase;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.LogCapture;
 import io.github.vadimbabich.workspace.support.StatementLog;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import io.r2dbc.spi.Connection;
@@ -53,6 +57,8 @@ import reactor.test.StepVerifier;
 @WorkspaceIntegrationTest
 @DisplayName("The paged subtree: everything below a folder that browsing reaches")
 class SubtreeListingIT {
+
+  private static final String SERVER_ERROR_LOGGERS = "io.github.vadimbabich.workspace.web.error";
 
   @Autowired
   WebTestClient client;
@@ -323,6 +329,33 @@ class SubtreeListingIT {
   @Test
   @DisplayName("a subtree read beyond the instance's three at once answers 503 with Retry-After")
   void aSubtreeReadBeyondTheInstancesLimitAnswersServiceUnavailable() {
+    withTheInstanceAtCapacity(() -> client.mutateWith(alice()).get().uri(descendantsPath(projects)).exchange()
+        .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+        .expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "2")
+        .expectBody().jsonPath("$.type").isEqualTo(SUBTREE_READS_AT_CAPACITY));
+
+    pageAt(client, descendantsPath(projects), alice());
+  }
+
+  @Test
+  @DisplayName("a subtree read refused at the instance's capacity writes one WARN line with its code and no stack trace")
+  void aSubtreeReadRefusedAtCapacityWritesOneWarningLine() {
+    try (LogCapture serverErrorLog = LogCapture.open(SERVER_ERROR_LOGGERS, Level.INFO)) {
+      withTheInstanceAtCapacity(() -> client.mutateWith(alice()).get().uri(descendantsPath(projects)).exchange()
+          .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+
+      List<ILoggingEvent> serverErrorLines = serverErrorLog.events();
+
+      assertThat(serverErrorLines).hasSize(1);
+      assertThat(serverErrorLines.getFirst().getLevel()).isEqualTo(Level.WARN);
+      assertThat(keyValueOf(serverErrorLines.getFirst(), "error.code")).isEqualTo("subtree-reads-at-capacity");
+      assertThat(serverErrorLines.getFirst().getKeyValuePairs())
+          .extracting(keyValuePair -> keyValuePair.key)
+          .doesNotContain("error.stack_trace");
+    }
+  }
+
+  private void withTheInstanceAtCapacity(Runnable refusedRead) {
     List<Sinks.One<String>> readsInFlight = new ArrayList<>();
 
     for (long otherCaller : List.of(-1L, -2L, -3L)) {
@@ -332,17 +365,12 @@ class SubtreeListingIT {
     }
 
     try {
-      client.mutateWith(alice()).get().uri(descendantsPath(projects)).exchange()
-          .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
-          .expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "2")
-          .expectBody().jsonPath("$.type").isEqualTo(SUBTREE_READS_AT_CAPACITY);
+      refusedRead.run();
     } finally {
       for (Sinks.One<String> readInFlight : readsInFlight) {
         readInFlight.tryEmitValue("ended");
       }
     }
-
-    pageAt(client, descendantsPath(projects), alice());
   }
 
   private void collectByBrowsing(String folderId, JwtMutator caller, List<Node> reached) {

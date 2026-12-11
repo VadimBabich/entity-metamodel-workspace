@@ -27,6 +27,13 @@ public class FailingEndpoints {
   public static final String LIBRARY_ARGUMENT_FAILURE = "/test/failures/library-argument";
   public static final String NON_UNIQUE_ROW = "/test/failures/non-unique-row";
   public static final String INTERNAL_DETAIL = "internal-detail-that-must-not-leave-the-server";
+  public static final String DEEPLY_WRAPPED_FAILURE = "/test/failures/deeply-wrapped";
+  public static final String ROOT_CAUSE_DETAIL = "root-cause-detail";
+  public static final String LONG_MESSAGE_FAILURE = "/test/failures/long-message";
+  public static final String LONG_ROOT_CAUSE_MESSAGE_FAILURE = "/test/failures/long-root-cause-message";
+  public static final String LONG_CJK_MESSAGE_FAILURE = "/test/failures/long-cjk-message";
+  public static final String LONG_CONTROL_CHARACTER_MESSAGE_FAILURE = "/test/failures/long-control-character-message";
+  public static final int LONG_MESSAGE_LENGTH = 20_000;
   public static final String FILTER_FAILURE = "/test/failures/in-filter";
   public static final String FILTER_UNAVAILABLE = "/test/failures/in-filter-unavailable";
   public static final String RETRY_AFTER_SECONDS = "10";
@@ -89,6 +96,37 @@ public class FailingEndpoints {
       return Map.of("principal", securityContextPrincipal, "exchangePrincipalName", exchangePrincipal.getName());
     }
 
+    @GetMapping(DEEPLY_WRAPPED_FAILURE)
+    Mono<String> deeplyWrapped() {
+      IllegalArgumentException rootCause = rootCauseFramesDeep(400);
+
+      return Mono.error(new IllegalStateException(INTERNAL_DETAIL, rootCause));
+    }
+
+    @GetMapping(LONG_MESSAGE_FAILURE)
+    Mono<String> longMessage() {
+      return Mono.error(new IllegalStateException(longEscapedMessage(), rootCauseFramesDeep(400)));
+    }
+
+    @GetMapping(LONG_ROOT_CAUSE_MESSAGE_FAILURE)
+    Mono<String> longRootCauseMessage() {
+      return Mono.error(new IllegalStateException(longEscapedMessage()));
+    }
+
+    @GetMapping(LONG_CJK_MESSAGE_FAILURE)
+    Mono<String> longCjkMessage() {
+      return Mono.error(new IllegalStateException("文".repeat(LONG_MESSAGE_LENGTH)));
+    }
+
+    @GetMapping(LONG_CONTROL_CHARACTER_MESSAGE_FAILURE)
+    Mono<String> longControlCharacterMessage() {
+      return Mono.error(new IllegalStateException(String.valueOf((char) 1).repeat(LONG_MESSAGE_LENGTH)));
+    }
+
+    private static String longEscapedMessage() {
+      return "\t\"é".repeat(LONG_MESSAGE_LENGTH / 3);
+    }
+
     @GetMapping(NON_UNIQUE_ROW)
     Mono<String> nonUniqueRow() {
       return Mono.error(new NonUniqueRowException(INTERNAL_DETAIL));
@@ -97,6 +135,14 @@ public class FailingEndpoints {
     @GetMapping(LIBRARY_ARGUMENT_FAILURE)
     Mono<String> libraryArgument() {
       return Mono.error(new IllegalArgumentException(INTERNAL_DETAIL));
+    }
+
+    private static IllegalArgumentException rootCauseFramesDeep(int remainingFrames) {
+      if (remainingFrames == 0) {
+        return new IllegalArgumentException(ROOT_CAUSE_DETAIL);
+      }
+
+      return rootCauseFramesDeep(remainingFrames - 1);
     }
 
     private static int increment(int count) {
