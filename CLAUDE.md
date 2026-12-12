@@ -40,7 +40,8 @@ registry.
 - Build and test: `./mvnw -B verify` (Docker must run: integration tests use Testcontainers). One test
   class: add `-Dtest=…` or `-Dit.test=…` with `-Dsurefire.failIfNoSpecifiedTests=false` and
   `-Dfailsafe.failIfNoSpecifiedTests=false`, because the modules without tests fail the filter.
-- Mutation testing: `./mvnw -B -Ppit verify` (report in `workspace-app/target/pit-reports`).
+- Mutation testing: `./mvnw -B -Ppit verify -DtargetClasses=<class>,<class>` for the classes a change adds or
+  edits (report in `workspace-app/target/pit-reports`); without the property it mutates the whole application.
 - Stack: `docker compose -f deploy/compose/compose.yaml up -d --wait`; full end-to-end check:
   `./mvnw -B package -DskipTests && deploy/compose/smoke-test.sh`, then the load smoke
   `deploy/compose/perf-smoke.sh`.

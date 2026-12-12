@@ -283,6 +283,11 @@
     <!-- No mutation threshold until the weekly mutation workflow has reports to set one from. -->
     <profile>
       <id>pit</id>
+      <properties>
+        <!-- The plugin's own property, so that a run names the classes it mutates: -DtargetClasses=a.B,a.C.
+             Without it the whole application is mutated, as the weekly job does. -->
+        <targetClasses>io.github.vadimbabich.workspace.*</targetClasses>
+      </properties>
       <build>
         <plugins>
           <plugin>
@@ -298,9 +303,6 @@
               </execution>
             </executions>
             <configuration>
-              <targetClasses>
-                <param>io.github.vadimbabich.workspace.*</param>
-              </targetClasses>
               <targetTests>
                 <param>io.github.vadimbabich.workspace.*</param>
               </targetTests>
