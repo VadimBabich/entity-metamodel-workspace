@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.LoggerFactory;
 import org.slf4j.event.KeyValuePair;
@@ -47,6 +48,22 @@ public final class LogCapture implements AutoCloseable {
     }
 
     throw new AssertionError("no key " + key + " on the line " + event.getMessage());
+  }
+
+  public static List<String> keysOf(ILoggingEvent event) {
+    List<KeyValuePair> keyValuePairs = event.getKeyValuePairs();
+
+    if (keyValuePairs == null) {
+      return List.of();
+    }
+
+    List<String> keys = new ArrayList<>();
+
+    for (KeyValuePair keyValuePair : keyValuePairs) {
+      keys.add(keyValuePair.key);
+    }
+
+    return List.copyOf(keys);
   }
 
   public List<ILoggingEvent> events() {

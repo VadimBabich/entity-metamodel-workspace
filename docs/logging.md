@@ -2,34 +2,28 @@
 
 ## Format
 
-The application writes to standard output only: no file, no asynchronous appender. In the container,
-in CI and in the integration tests, `LOG_FORMAT=ecs` makes every line one JSON object in Elastic Common
-Schema form, with `@timestamp` in UTC, `log.level`, `log.logger`, `message` and `service.name`. A dotted
-key is written nested: `http.request.id` reads as `jq '.http.request.id'`. JSON escapes line breaks, so a
-multi-line value such as a query preview stays one physical line.
+The application writes to standard output only, with no file and no asynchronous appender. With `LOG_FORMAT=ecs`
+(the container, CI and the integration tests) every line is one JSON object in Elastic Common Schema form:
+`@timestamp` in UTC, `log.level`, `log.logger`, `message`, `service.name`. Dotted keys are nested, so
+`http.request.id` reads as `jq '.http.request.id'`, and a multi-line value stays on one physical line.
 
-With `LOG_FORMAT` empty, a developer's console uses the pattern in `application.yaml`: the message
-followed by the key-value pairs as `key="value"`, with every line break written as `\n` so a value
-cannot forge a line. `LOG_FORMAT=ecs` reproduces the container's output locally.
+With `LOG_FORMAT` empty, the developer console prints the message and then `key="value"` pairs, with line breaks
+written as `\n` so a value cannot forge a line. A stack trace is one of those pairs, so it prints as one escaped
+line there.
 
 ## Tracing
 
-Every line written while a request is served carries `trace.id` and `span.id`, also on a Reactor thread after
-an I/O boundary. A request with a W3C `traceparent` header continues that trace, as does an older client's B3
-header (`b3` or `X-B3-*`), whose trace id may have 16 hex characters instead of 32; a request with neither
-starts its own. Every error response carries the trace id as its `traceId` member, so a support request can
-quote it. Both ids are nested like the other members: `jq '.trace.id'` reads the trace id. A client chooses
-the trace id it sends, so `http.request.id`, which the server assigns, is the key that names one request. No
-span leaves the application: no exporter is configured.
+Every line written while serving a request carries `trace.id` and `span.id`, also on a Reactor thread after an
+I/O boundary. A W3C `traceparent` header continues the client's trace, and so does a B3 header (`b3` or
+`X-B3-*`), whose trace id may be 16 hex characters. Error responses carry the trace id as `traceId`.
 
-On the developer console a server error's stack trace is a key-value pair, so it prints as one line with `\n`
-escapes rather than as a multi-line trace; the JSON format is unaffected.
+The client chooses the trace id, so the server-assigned `http.request.id` is the key for one request. No span
+leaves the application: no exporter is configured.
 
-## How a line is written
+## Writing a line
 
-Through SLF4J's fluent API: a constant message and every variable as a key-value pair, so the message
-never carries a value and a search on the message finds every occurrence. A value that costs something
-to build, such as a query preview, is passed as a supplier, so a disabled level pays nothing.
+Use SLF4J's fluent API with a constant message and every variable as a key-value pair, so a search on the
+message finds every occurrence. Pass an expensive value as a supplier; a disabled level never builds it.
 
 ```java
 LOG.atDebug()
@@ -39,36 +33,66 @@ LOG.atDebug()
     .log("query");
 ```
 
-Keys use the Elastic Common Schema name where one exists and this application's own name otherwise,
-each with one meaning across the code base.
+Keys take the Elastic Common Schema name where one exists, and keep one meaning across the code base.
+
+## Server errors
+
+Every 5xx writes one line with `error.type`, `error.message`, `error.code` and a stack trace that starts at the
+root cause. The line is `ERROR`, or `WARN` when the server sheds load at capacity. A refusal made on purpose (at
+capacity, or with the identity provider unavailable) has no stack trace. Messages and paths are cut at 1,000
+characters and stack traces at 4,000, so a line stays under Docker's 16 KiB split.
+
+## Security events
+
+| Refusal | Level | `event.action` |
+|---|---|---|
+| 401, a refused token | `WARN` | `authn_login_fail` |
+| 403, a refused authorization | `WARN` | `authz_fail` |
+| 400 answered by the application | `INFO` | `input_validation_fail` |
+
+A 400 answered before the application's handlers, such as a malformed path, writes no line. Neither does a 404,
+which also hides other companies' items, nor a 429.
+
+Anyone can send refusals without a valid token, at any rate. Requests without a token and refused tokens
+therefore get separate shares: `workspace.security-events.unauthenticated-lines-per-minute` lines (10) each per
+clock minute, for the whole instance. The first line after a minute that dropped lines reports how many in
+`heldBackLines`. The `http_server_requests_seconds_count` metric counts every refusal by `status`.
+
+Only the application's own reason is logged as written. A token rejected by the resource server or the
+framework is named by one word, never by the framework's message.
 
 ## Keys
 
 | Key | Meaning |
 |---|---|
 | `queryName` | the repository query a `query` line belongs to |
-| `sqlPreview` | the query's statement with every bound value redacted, then one line per binding |
+| `sqlPreview` | the statement with every bound value redacted, then one line per binding |
 | `companyId` | the company whose root folder is read |
 | `nodeId` | the item read by id |
 | `folderId` | the folder a query reads below, or checks the caller may list |
 | `depth` | how many levels below that folder are read |
-| `scope` | the listing a page belongs to: the top level, a folder's children, a subtree or the shared items |
-| `limit` | the largest number of rows a listing page asks for |
+| `scope` | the listing a page belongs to: top level, a folder's children, a subtree, or shared items |
+| `limit` | the most rows a listing page asks for |
 | `fileId` | the file whose versions are read |
-| `page` | the zero-based number of the version page asked for |
+| `page` | the zero-based version page asked for |
 | `size` | the number of versions on a page |
-| `http.request.id` | the request's id, also the `requestId` member of an error response |
-| `http.response.status_code` | the status of a server error response; its line is `ERROR`, or `WARN` when the server shed load at capacity |
-| `event.reason` | why a valid token was refused |
-| `error.type` | the class of the exception a server error response answers |
-| `error.message` | the message of the failure the line reports, cut at 1,000 characters on a server error |
-| `error.code` | the server error's code: the last segment of its problem `type`, else the status as `service-unavailable` |
-| `error.stack_trace` | that exception's stack trace, root cause first, cut at 4,000 characters; absent when the server refused on purpose: at capacity, or with the identity provider unavailable |
+| `http.request.id` | the request's id, also `requestId` in an error response |
+| `http.response.status_code` | the status of a server error response |
+| `event.action` | the security event, see the table above |
+| `event.outcome` | always `failure` |
+| `event.reason` | `no bearer token`, `expired`, `claims`, `invalid`, or the application's own reason (such as `the user is disabled`); on a `heldBackLines` line, the share: `no bearer token` or `refused token` |
+| `heldBackLines` | lines of one share that an earlier minute dropped |
+| `user.id` | the token's subject when the request carried a valid token; absent when a web filter raises the 400 or 403, which the application does not do |
+| `url.path` | the path of a refused authorization, without its query string |
+| `error.type` | the exception class behind a server error |
+| `error.message` | the failure's message |
+| `error.code` | the last segment of the problem `type`, else the status, as in `service-unavailable` |
+| `error.stack_trace` | the stack trace, root cause first |
 
-A unit test fails when the code logs a key this table does not list, or the table lists one the code no
-longer logs.
+A unit test fails when the code logs a key this table does not list, or the table lists one the code no longer
+logs.
 
-## What never enters a line
+## Never logged
 
-No bearer token, `Authorization` value, cookie, password, request or response body, email address,
-person's name or query string. A user is identified by the token's subject only.
+Bearer tokens, `Authorization` values, cookies, passwords, request or response bodies, email addresses, people's
+names, query strings. A user is identified by the token's subject only.

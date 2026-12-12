@@ -16,10 +16,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
   private final ProblemDetails problems;
   private final ServerErrorLog serverErrorLog;
+  private final SecurityEventLog securityEvents;
 
-  ApiExceptionHandler(ProblemDetails problems, ServerErrorLog serverErrorLog) {
+  ApiExceptionHandler(ProblemDetails problems, ServerErrorLog serverErrorLog, SecurityEventLog securityEvents) {
     this.problems = problems;
     this.serverErrorLog = serverErrorLog;
+    this.securityEvents = securityEvents;
   }
 
   // A converter's refusal, such as an unknown sort key, arrives wrapped as a binding failure; answered with its own
@@ -69,7 +71,8 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     if (body instanceof ProblemDetail problem) {
       ProblemDetail completedProblem = problems.completed(problem, exchange);
 
-      return super.createResponseEntity(completedProblem, headers, status, exchange);
+      return securityEvents.refusedWith(exchange, completedProblem)
+          .then(super.createResponseEntity(completedProblem, headers, status, exchange));
     }
 
     return super.createResponseEntity(body, headers, status, exchange);

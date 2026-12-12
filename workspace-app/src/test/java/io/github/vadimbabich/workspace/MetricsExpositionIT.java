@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.ListingRequests;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import io.micrometer.core.instrument.Timer;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -26,6 +28,8 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 class MetricsExpositionIT {
 
   private static final String APPLICATION_TAG = "application=\"workspace\"";
+  private static final String UNAUTHORIZED = "401";
+  private static final int REFUSED_REQUESTS = 25;
   private static final Pattern LABEL = Pattern.compile("[{,](\\w++)=\"([^\"]*+)\"");
 
   @Autowired
@@ -98,9 +102,31 @@ class MetricsExpositionIT {
   }
 
   @Test
+  @DisplayName("every refused request is counted by its status")
+  void everyRefusedRequestIsCountedByItsStatus() {
+    long countedBefore = unauthorizedRequestsAnswered();
+
+    for (int refusedRequest = 0; refusedRequest < REFUSED_REQUESTS; refusedRequest++) {
+      client.get().uri(ListingRequests.TOP_LEVEL).exchange().expectStatus().isUnauthorized();
+    }
+
+    assertThat(unauthorizedRequestsAnswered() - countedBefore).isEqualTo(REFUSED_REQUESTS);
+  }
+
+  @Test
   @DisplayName("no disk series, whose path label would describe the container's filesystem")
   void noDiskSeries() {
     assertThat(seriesLines()).noneMatch(series -> series.startsWith("disk_"));
+  }
+
+  private long unauthorizedRequestsAnswered() {
+    long answered = 0;
+
+    for (Timer statusTimer : registry.find("http.server.requests").tag("status", UNAUTHORIZED).timers()) {
+      answered += statusTimer.count();
+    }
+
+    return answered;
   }
 
   private List<String> seriesLines() {

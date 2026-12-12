@@ -1,14 +1,9 @@
 package io.github.vadimbabich.workspace.identity;
 
+import io.github.vadimbabich.workspace.web.error.RefusedValidTokenException;
 import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointProperties;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
-import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
-import org.springframework.security.oauth2.server.resource.BearerTokenError;
-import org.springframework.security.oauth2.server.resource.BearerTokenErrorCodes;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.stereotype.Component;
@@ -22,7 +17,6 @@ import reactor.core.publisher.Mono;
 @Component
 class CallerFilter implements WebFilter {
 
-  private static final Logger LOG = LoggerFactory.getLogger(CallerFilter.class);
   private static final String PATH_SEPARATOR = "/";
 
   private final CallerResolver callers;
@@ -82,14 +76,6 @@ class CallerFilter implements WebFilter {
   }
 
   private Mono<Void> refuse(ServerWebExchange exchange, CallerRefusedException refusal) {
-    LOG.atInfo()
-        .addKeyValue("http.request.id", exchange.getRequest().getId())
-        .addKeyValue("event.reason", refusal::getMessage)
-        .log("A valid token was refused");
-
-    BearerTokenError invalidToken = new BearerTokenError(
-        BearerTokenErrorCodes.INVALID_TOKEN, HttpStatus.UNAUTHORIZED, refusal.getMessage(), null);
-
-    return authenticationEntryPoint.commence(exchange, new OAuth2AuthenticationException(invalidToken));
+    return authenticationEntryPoint.commence(exchange, new RefusedValidTokenException(refusal.getMessage()));
   }
 }

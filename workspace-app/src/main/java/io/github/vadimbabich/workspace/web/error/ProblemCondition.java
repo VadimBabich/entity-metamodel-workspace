@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.web.error;
 import java.net.URI;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 
 /**
  * The problems the API answers with, each a problem type of RFC 9457 with its status. A code is both the last segment
@@ -35,7 +36,7 @@ public enum ProblemCondition {
     this.type = URI.create(TYPE_BASE + code);
   }
 
-  static Optional<ProblemCondition> identifiedBy(URI problemType) {
+  private static Optional<ProblemCondition> identifiedBy(URI problemType) {
     for (ProblemCondition condition : values()) {
       if (condition.type.equals(problemType)) {
         return Optional.of(condition);
@@ -43,6 +44,16 @@ public enum ProblemCondition {
     }
 
     return Optional.empty();
+  }
+
+  static Optional<ProblemCondition> namedBy(ProblemDetail problem) {
+    URI problemType = problem.getType();
+
+    if (problemType == null) {
+      return Optional.empty();
+    }
+
+    return identifiedBy(problemType);
   }
 
   String code() {
