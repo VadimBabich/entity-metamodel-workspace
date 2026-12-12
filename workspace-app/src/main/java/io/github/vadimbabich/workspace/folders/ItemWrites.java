@@ -29,6 +29,14 @@ class ItemWrites {
     return namingTheHolderOnAClash(caller, writes.createTopLevelFolder(caller, name));
   }
 
+  Mono<ReadItem> rename(Caller caller, long itemId, ItemName name) {
+    return namingTheHolderOnAClash(caller, writes.rename(caller, itemId, name));
+  }
+
+  Mono<ReadItem> renameIfCurrent(Caller caller, long itemId, ItemName name, ItemPrecondition expectation) {
+    return namingTheHolderOnAClash(caller, writes.renameIfCurrent(caller, itemId, name, expectation));
+  }
+
   private Mono<ReadItem> namingTheHolderOnAClash(Caller caller, Mono<ReadItem> write) {
     return write.onErrorResume(NameTakenException.class, clash -> refusedNamingTheHolder(caller, clash));
   }

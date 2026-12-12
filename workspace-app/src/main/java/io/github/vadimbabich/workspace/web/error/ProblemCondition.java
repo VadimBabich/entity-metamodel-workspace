@@ -20,6 +20,7 @@ public enum ProblemCondition {
   PERMISSION_DENIED("permission-denied", HttpStatus.FORBIDDEN),
   ITEM_NOT_FOUND("item-not-found", HttpStatus.NOT_FOUND),
   NAME_TAKEN("name-taken", HttpStatus.CONFLICT),
+  PRECONDITION_FAILED("precondition-failed", HttpStatus.PRECONDITION_FAILED),
   FOLDER_TOO_DEEP("folder-too-deep", HttpStatus.UNPROCESSABLE_CONTENT),
   TOO_MANY_SUBTREE_READS("too-many-subtree-reads", HttpStatus.TOO_MANY_REQUESTS),
   SUBTREE_READS_AT_CAPACITY("subtree-reads-at-capacity", HttpStatus.SERVICE_UNAVAILABLE),

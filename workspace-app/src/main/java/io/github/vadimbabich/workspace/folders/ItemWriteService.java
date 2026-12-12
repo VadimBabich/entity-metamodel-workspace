@@ -1,10 +1,12 @@
 package io.github.vadimbabich.workspace.folders;
 
+import io.github.vadimbabich.workspace.domain.Node;
 import io.github.vadimbabich.workspace.domain.RootPermission;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import io.r2dbc.postgresql.api.PostgresqlException;
+import java.util.Objects;
 import java.util.Optional;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -47,6 +49,22 @@ class ItemWriteService {
         .flatMap(createdFolderId -> items.itemById(caller, createdFolderId));
   }
 
+  @Transactional
+  Mono<ReadItem> rename(Caller caller, long itemId, ItemName name) {
+    return writableItem(caller, itemId)
+        .flatMap(currentItem -> renamed(caller, currentItem, name))
+        .then(Mono.defer(() -> stillWritableItem(caller, itemId)));
+  }
+
+  @Transactional
+  Mono<ReadItem> renameIfCurrent(Caller caller, long itemId, ItemName name, ItemPrecondition expectation) {
+    return writableItem(caller, itemId)
+        .filter(expectation::holdsFor)
+        .switchIfEmpty(refused(ProblemCondition.PRECONDITION_FAILED))
+        .flatMap(currentItem -> renamedAtItsRevision(caller, currentItem, name))
+        .then(Mono.defer(() -> stillWritableItem(caller, itemId)));
+  }
+
   @Transactional(readOnly = true)
   Mono<Optional<Long>> visibleItemHolding(Caller caller, long folderId, ItemName name) {
     return nodes.visibleChildNamed(caller.companyId(), folderId, name.text())
@@ -72,14 +90,49 @@ class ItemWriteService {
         .flatMap(ItemWriteService::rootIdOrRefused);
   }
 
-  // Not redundant after the first check: a write may wait for another transaction's name, and only a statement
+  private Mono<ReadItem> writableItem(Caller caller, long itemId) {
+    return items.itemById(caller, itemId)
+        .flatMap(readItem -> writableOrRefused(readItem.visibleNode()).thenReturn(readItem));
+  }
+
+  // Not redundant after the first check: a write may wait for another transaction's row or name, and only a statement
   // started afterwards sees a policy lowered meanwhile. Refusing here rolls the write back.
+  private Mono<ReadItem> stillWritableItem(Caller caller, long itemId) {
+    return writableItem(caller, itemId);
+  }
+
   private Mono<VisibleNode> stillWritableFolder(Caller caller, long folderId) {
     return writableFolder(caller, folderId);
   }
 
   private Mono<Long> stillWritableRoot(Caller caller) {
     return writableRoot(caller);
+  }
+
+  private Mono<Void> renamed(Caller caller, ReadItem currentItem, ItemName name) {
+    Node item = currentItem.visibleNode().node();
+    Mono<Boolean> renamed = nodes.rename(caller.companyId(), idOf(item), name, caller.sub());
+
+    return appliedOr(renamed, ProblemCondition.ITEM_NOT_FOUND, item, name);
+  }
+
+  private Mono<Void> renamedAtItsRevision(Caller caller, ReadItem currentItem, ItemName name) {
+    Node item = currentItem.visibleNode().node();
+    long revisionRead = Objects.requireNonNull(item.revision());
+    Mono<Boolean> renamed = nodes.renameAtRevision(caller.companyId(), idOf(item), revisionRead, name, caller.sub());
+
+    return appliedOr(renamed, ProblemCondition.PRECONDITION_FAILED, item, name);
+  }
+
+  // No row renamed: the item was trashed, or changed past the revision read, between the check and the update.
+  private static Mono<Void> appliedOr(Mono<Boolean> renamed, ProblemCondition refusal, Node item, ItemName name) {
+    long folderId = Objects.requireNonNull(item.parentId());
+
+    return renamed
+        .onErrorMap(DataIntegrityViolationException.class, violation -> refusalOf(violation, folderId, name))
+        .filter(Boolean::booleanValue)
+        .switchIfEmpty(refused(refusal))
+        .then();
   }
 
   private static Throwable refusalOf(DataIntegrityViolationException violation, long folderId, ItemName name) {
@@ -102,6 +155,10 @@ class ItemWriteService {
     }
 
     return refusal.getErrorDetails().getConstraintName().orElse("");
+  }
+
+  private static long idOf(Node item) {
+    return Objects.requireNonNull(item.id());
   }
 
   private Mono<Integer> aboveTheGreatestDepthOrRefused(int folderDepth) {

@@ -31,7 +31,7 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | Table | Holds | Written by |
 |---|---|---|
 | `company` | one row per Keycloak organization; inserting one creates its root folder | the seed |
-| `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only; names unique among a folder's live children | the seed |
+| `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only | the seed; the application creates folders and renames items |
 | `app_user` | one row per token `sub`, created on a caller's first request with an API role | the application |
 | `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed |
 | `version` | one immutable content state of a file; the newest sets the file's size and last change by trigger | the seed |
@@ -46,15 +46,17 @@ predicate every statement still carries; it cannot stop code that runs arbitrary
 `app_user` are read before the company is known, so they have none.
 
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
-`company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes only `app_user`.
-It cannot create companies or versions, whose triggers write `node`.
+`company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
+`node` its grants are by column: insert of what a new folder is made of, update of `name` and
+`modified_by`. It cannot move, trash or hand over an item, nor create companies or versions, whose
+triggers write columns it may not.
 
 ## Who sees what
 
 - **Company** comes from the token's organization claim; none, several or an unknown one is 401.
 - **Roles** `list`, `read`, `write`, `delete`, `assign` are client roles of `workspace-api`, each
   including the ones before it. Each operation names its role; a caller without one gets 403 before
-  any lookup.
+  any lookup, and a changing method needs `write` before its body's media type is matched.
 - **Item permissions** come from the view `acl.node_permission` for the transaction's caller. A
   policy matches a caller whose attributes contain its own. Scopes fold top-down; a policy never
   lowers the owner of its scope or a folder above it; the role caps the level; an owner always sees
@@ -73,6 +75,46 @@ It cannot create companies or versions, whose triggers write `node`.
   a folder the caller may not list all get 404 `item-not-found`.
 
 The application reads no groups and calls no Keycloak Admin API.
+
+## Writes
+
+`POST /folders/{id}/children` and `POST /top-level-folders` create a folder, owned by its creator;
+`PATCH /items/{id}` renames an item with a JSON merge patch. Each needs the role `write` and the
+level write on the target folder or item; for the top level, `acl.root_permission` answers, since
+the permission view has no row for a root. A write answers what a read would, under the same ETag.
+
+- **Names** are stored as sent, 1 to 255 UTF-16 units, never trimmed. `ItemName` refuses control
+  characters, line breaks, half surrogate pairs, a slash, direction overrides and isolates,
+  invisible characters no name needs, white space at either end, a name that shows nothing, and `.`
+  and `..`. Joiners, variation selectors and direction marks stay: Persian, Indic and emoji need
+  them. The invisible list is incomplete; a private-use character alone passes.
+- **Uniqueness ignores case and Unicode form.** The unique index is on `node.name_key`, a stored
+  fold of the name under the builtin collation `pg_unicode_fast`; the name itself is returned as
+  typed. A check constraint refuses unassigned code points, whose fold is not fixed yet; the
+  database judges, since the JVM may know another Unicode version. After a major PostgreSQL upgrade,
+  recompute the keys with `alter table node alter column name_key set expression as
+  (node_name_key(name))`; a reindex keeps the old ones.
+- **A taken name is decided by the index**, not a check first: of several creations of one name, one
+  succeeds. The others get 409 `name-taken`, naming the holder when the caller may see it, so a
+  client that sent a create twice learns the first succeeded. The clash aborts the transaction, so
+  the holder is read in a second one (`ItemWrites`).
+- **The caller's level is checked twice:** once before anything is locked, and again after the
+  write, rolling it back. A write may wait for another transaction's row or name, and only a later
+  statement sees a policy lowered meanwhile.
+- **`If-Match` is optional.** Every update raises `node.revision` by trigger. A conditional rename
+  compares the header with the current ETag, then updates only at the revision it read; a mismatch
+  is 412 `precondition-failed`. Without the header, or with `*`, the rename applies as is.
+- **Times are the database's.** A rename's `modified_at` is set by trigger and never moves back; an
+  application clock behind the database's would break `modified_at >= created_at`.
+- **Folders nest 100 deep** (`workspace.folders.greatest-depth`, at most 100); deeper is 422
+  `folder-too-deep`. A subtree read of a chain takes about 0.1 s at 100 folders and 1.5 s at 250,
+  and fails past 1,000. Only the application checks the limit; SQL writers are not held to it.
+- **Unknown body members** get 400 with an `errors` entry whose `pointer` names the member, as
+  unknown query parameters get one whose `parameter` names them. The pointer is RFC 6901's plain
+  form; its fragment form is not valid for `application/json`. The setting belongs to the
+  application's one JSON mapper; a client for another service's JSON needs its own. A read-only
+  member such as `id` is refused too.
+- **No audit record:** a successful write logs nothing and keeps no history.
 
 ## Listings
 

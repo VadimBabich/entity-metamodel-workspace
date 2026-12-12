@@ -41,6 +41,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
+import org.springframework.data.relational.core.query.Criteria;
+import org.springframework.data.relational.core.query.Query;
+import org.springframework.data.relational.core.query.Update;
 import org.springframework.data.repository.Repository;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -385,6 +388,10 @@ class NodeQueriesImpl implements NodeQueries {
 interface NodeUpdates {
 
   Mono<Long> insertFolder(long companyId, long folderId, ItemName name, String creator);
+
+  Mono<Boolean> rename(long companyId, long nodeId, ItemName name, String modifier);
+
+  Mono<Boolean> renameAtRevision(long companyId, long nodeId, long revision, ItemName name, String modifier);
 }
 
 @Component
@@ -402,5 +409,33 @@ class NodeUpdatesImpl implements NodeUpdates {
 
     return entityTemplate.insert(newFolder)
         .map(insertedFolder -> Objects.requireNonNull(insertedFolder.id()));
+  }
+
+  @Override
+  public Mono<Boolean> rename(long companyId, long nodeId, ItemName name, String modifier) {
+    return renamed(liveItem(companyId, nodeId), name, modifier);
+  }
+
+  @Override
+  public Mono<Boolean> renameAtRevision(long companyId, long nodeId, long revision, ItemName name, String modifier) {
+    Criteria unchangedItem = liveItem(companyId, nodeId)
+        .and(Node__.REVISION.name()).is(revision);
+
+    return renamed(unchangedItem, name, modifier);
+  }
+
+  // The time of the change and the next revision are the database's: its triggers set both.
+  private Mono<Boolean> renamed(Criteria item, ItemName name, String modifier) {
+    Update newName = Update.update(Node__.NAME.name(), name.text())
+        .set(Node__.MODIFIED_BY.name(), modifier);
+
+    return entityTemplate.update(Query.query(item), newName, Node.class)
+        .map(renamedRows -> renamedRows > 0);
+  }
+
+  private static Criteria liveItem(long companyId, long nodeId) {
+    return Criteria.where(Node__.COMPANY_ID.name()).is(companyId)
+        .and(Node__.ID.name()).is(nodeId)
+        .and(Node__.DELETED_AT.name()).isNull();
   }
 }

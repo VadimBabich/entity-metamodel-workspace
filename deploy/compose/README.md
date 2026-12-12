@@ -20,6 +20,7 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 - each user sees exactly the folders and capabilities their policies and role allow;
 - refusals and hiding work: 403 without a role, 404 for another company's or a hidden folder;
 - paging by cursor, the subtree and the folder tree;
+- a folder created, renamed under its ETag and refused under a stale one;
 - ECS log lines, including the refusal of a disabled user;
 - the management scrape, Prometheus evaluating the alert rules, and every dashboard query returning a series
   (`check-dashboard-targets.sh`, which also runs on its own against a started stack).
@@ -121,7 +122,8 @@ folders:
 
 globex gets `globex-projects`, owned by bob. Each folder holds a subfolder and two files with one
 version each; nothing writes bytes yet, so storage keys name no object. `smoke-test.sh` runs both
-seeds.
+seeds. It also has erin create a folder `smoke-test` in `projects`, rename it and rename it back, so
+that folder stays after a run.
 
 ## Alert rules
 

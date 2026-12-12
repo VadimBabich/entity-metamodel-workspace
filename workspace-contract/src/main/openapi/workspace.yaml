@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.28.0
+  version: 0.29.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -395,6 +395,72 @@ paths:
           $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+    patch:
+      tags: [items]
+      operationId: updateItem
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Rename an item, folder or file.
+      description: >
+        Renames an item the caller may write to, by a JSON merge patch whose only member is name; any other member
+        is refused. Another live item of that name in the folder refuses it; a trashed one does not. With If-Match
+        the rename happens only while the item is as the caller read it, so it never overwrites an unseen change.
+        The response carries the new ETag.
+        Requires the `write` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item to rename.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - name: If-Match
+          in: header
+          required: false
+          description: >
+            ETags of this item the caller holds; when none is current, the answer is 412 and nothing changes. An
+            asterisk asks only that the item exists.
+          schema:
+            type: string
+            maxLength: 1024
+      requestBody:
+        required: true
+        description: The changes, as a JSON merge patch.
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/ItemChanges'
+      responses:
+        '200':
+          description: The item as changed, as a read of it returns it.
+          headers:
+            ETag:
+              description: A strong validator of this representation.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '400':
+          $ref: '#/components/responses/InvalidItemWrite'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '409':
+          $ref: '#/components/responses/NameTaken'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
 
   /api/v1/files/{fileId}/versions:
     get:
@@ -689,9 +755,13 @@ components:
     FolderTooDeep:
       description: >
         folder-too-deep: the folder is at the greatest depth and takes no folder.
+    PreconditionFailed:
+      description: >
+        precondition-failed: no ETag in If-Match is current, because the item or the caller's capabilities changed
+        since it was read. Nothing was changed; read the item again.
     UnsupportedMediaType:
       description: >
-        The body's media type is not accepted.
+        The body's media type is not accepted; for a patch, the Accept-Patch header names the one that is.
     InvalidRequest:
       description: >
         invalid-request: a parameter is missing, mistyped, out of range or undocumented; an entry of the body's
@@ -796,6 +866,13 @@ components:
         the marks U+200E and U+200F are allowed. The length counts UTF-16 code units.
 
     NewFolder:
+      type: object
+      required: [name]
+      properties:
+        name:
+          $ref: '#/components/schemas/ItemName'
+
+    ItemChanges:
       type: object
       required: [name]
       properties:

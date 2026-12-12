@@ -189,7 +189,9 @@ contract_version_at() {
     return 1
   fi
 
-  printf '%s\n' "${contract_text}" | awk -v quotes="\"'" '
+  # A here-string, not a pipe: awk exits at the version line, and a writer still sending the rest of the contract
+  # into the pipe would fail with a broken pipe under pipefail, depending only on timing.
+  awk -v quotes="\"'" '
     /^info:[[:space:]]*$/ { in_info = 1; next }
     in_info && /^[^[:space:]#]/ { exit }
     in_info && /^  version:/ {
@@ -199,7 +201,7 @@ contract_version_at() {
       print
       exit
     }
-  '
+  ' <<< "${contract_text}"
 }
 
 version_core() {
