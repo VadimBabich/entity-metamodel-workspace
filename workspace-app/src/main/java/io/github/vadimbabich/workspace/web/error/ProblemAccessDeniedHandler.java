@@ -12,16 +12,20 @@ class ProblemAccessDeniedHandler implements ServerAccessDeniedHandler {
 
   private final ProblemDetails problems;
   private final ProblemResponseWriter problemWriter;
+  private final SecurityEventLog securityEvents;
 
-  ProblemAccessDeniedHandler(ProblemDetails problems, ProblemResponseWriter problemWriter) {
+  ProblemAccessDeniedHandler(
+      ProblemDetails problems, ProblemResponseWriter problemWriter, SecurityEventLog securityEvents) {
     this.problems = problems;
     this.problemWriter = problemWriter;
+    this.securityEvents = securityEvents;
   }
 
   @Override
   public Mono<Void> handle(ServerWebExchange exchange, AccessDeniedException refusal) {
     ProblemDetail problem = problems.of(ProblemCondition.PERMISSION_DENIED, exchange);
 
-    return problemWriter.write(problem, exchange);
+    return securityEvents.refusedAuthorization(exchange)
+        .then(problemWriter.write(problem, exchange));
   }
 }

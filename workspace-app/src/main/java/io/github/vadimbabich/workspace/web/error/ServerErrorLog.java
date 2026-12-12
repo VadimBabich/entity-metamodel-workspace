@@ -1,6 +1,5 @@
 package io.github.vadimbabich.workspace.web.error;
 
-import java.net.URI;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -9,10 +8,8 @@ import org.slf4j.spi.LoggingEventBuilder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.logging.StackTracePrinter;
 import org.springframework.boot.logging.StandardStackTracePrinter;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Component;
-import org.springframework.web.ErrorResponse;
 import org.springframework.web.server.ServerWebExchange;
 
 // Writes the error members as key-value pairs rather than through setCause: Boot's ECS format writes a cause as its
@@ -21,7 +18,6 @@ import org.springframework.web.server.ServerWebExchange;
 class ServerErrorLog {
 
   private static final Logger LOG = LoggerFactory.getLogger(ServerErrorLog.class);
-  private static final int MESSAGE_MAX_LENGTH = 1_000;
   private static final char REPLACEMENT_CHARACTER = '\uFFFD';
 
   private final StackTracePrinter stackTracePrinter;
@@ -31,8 +27,8 @@ class ServerErrorLog {
   }
 
   void write(ServerWebExchange exchange, HttpStatusCode status, Throwable failure) {
-    Optional<ProblemCondition> condition = conditionOf(failure);
-    String errorCode = condition.map(ProblemCondition::code).orElseGet(() -> codeOfStatus(status));
+    Optional<ProblemCondition> condition = ProblemCodes.conditionOf(failure);
+    String errorCode = ProblemCodes.codeOf(failure, status);
     boolean omitsStackTrace = condition.isPresent() && condition.get().omitsStackTrace();
 
     LoggingEventBuilder errorLine = LOG.atLevel(levelOf(condition))
@@ -44,7 +40,7 @@ class ServerErrorLog {
     String failureMessage = failure.getMessage();
 
     if (failureMessage != null) {
-      errorLine = errorLine.addKeyValue("error.message", printable(shortened(failureMessage)));
+      errorLine = errorLine.addKeyValue("error.message", printable(LogValues.shortened(failureMessage)));
     }
 
     if (!omitsStackTrace) {
@@ -78,37 +74,5 @@ class ServerErrorLog {
     }
 
     return printableText.toString();
-  }
-
-  private static String shortened(String failureMessage) {
-    if (failureMessage.length() <= MESSAGE_MAX_LENGTH) {
-      return failureMessage;
-    }
-
-    return failureMessage.substring(0, MESSAGE_MAX_LENGTH);
-  }
-
-  private static Optional<ProblemCondition> conditionOf(Throwable failure) {
-    if (!(failure instanceof ErrorResponse errorResponse)) {
-      return Optional.empty();
-    }
-
-    URI problemType = errorResponse.getBody().getType();
-
-    if (problemType == null) {
-      return Optional.empty();
-    }
-
-    return ProblemCondition.identifiedBy(problemType);
-  }
-
-  private static String codeOfStatus(HttpStatusCode status) {
-    HttpStatus knownStatus = HttpStatus.resolve(status.value());
-
-    if (knownStatus == null) {
-      return String.valueOf(status.value());
-    }
-
-    return knownStatus.name().toLowerCase().replace('_', '-');
   }
 }

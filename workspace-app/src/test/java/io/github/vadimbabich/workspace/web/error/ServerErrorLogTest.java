@@ -1,11 +1,11 @@
 package io.github.vadimbabich.workspace.web.error;
 
+import static io.github.vadimbabich.workspace.support.LogCapture.keysOf;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import io.github.vadimbabich.workspace.support.LogCapture;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
@@ -48,9 +48,5 @@ class ServerErrorLogTest {
 
       return serverErrorLines.events().getFirst();
     }
-  }
-
-  private static List<String> keysOf(ILoggingEvent line) {
-    return line.getKeyValuePairs().stream().map(keyValuePair -> keyValuePair.key).toList();
   }
 }

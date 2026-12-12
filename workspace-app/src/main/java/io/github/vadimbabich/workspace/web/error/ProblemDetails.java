@@ -22,8 +22,8 @@ class ProblemDetails {
   private final MessageSource messages;
   private final Tracer tracer;
 
-  ProblemDetails(MessageSource messages, Tracer tracer) {
-    this.messages = messages;
+  ProblemDetails(MessageSource messageSource, Tracer tracer) {
+    this.messages = messageSource;
     this.tracer = tracer;
   }
 
@@ -44,7 +44,7 @@ class ProblemDetails {
   }
 
   private void describe(ProblemDetail frameworkProblem, ServerWebExchange exchange) {
-    Optional<ProblemCondition> namedCondition = conditionNamedBy(frameworkProblem);
+    Optional<ProblemCondition> namedCondition = ProblemCondition.namedBy(frameworkProblem);
 
     if (namedCondition.isPresent()) {
       describeCondition(frameworkProblem, namedCondition.get(), exchange);
@@ -61,16 +61,6 @@ class ProblemDetails {
     }
 
     describeStatusOnly(frameworkProblem, exchange);
-  }
-
-  private static Optional<ProblemCondition> conditionNamedBy(ProblemDetail problem) {
-    URI problemType = problem.getType();
-
-    if (problemType == null) {
-      return Optional.empty();
-    }
-
-    return ProblemCondition.identifiedBy(problemType);
   }
 
   private static boolean carriesItsOwnType(ProblemDetail problem) {

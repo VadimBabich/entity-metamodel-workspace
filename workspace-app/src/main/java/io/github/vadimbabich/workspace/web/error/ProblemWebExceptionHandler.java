@@ -19,12 +19,17 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
   private final ProblemDetails problems;
   private final ProblemResponseWriter problemWriter;
   private final ServerErrorLog serverErrorLog;
+  private final SecurityEventLog securityEvents;
 
   ProblemWebExceptionHandler(
-      ProblemDetails problems, ProblemResponseWriter problemWriter, ServerErrorLog serverErrorLog) {
+      ProblemDetails problems,
+      ProblemResponseWriter problemWriter,
+      ServerErrorLog serverErrorLog,
+      SecurityEventLog securityEvents) {
     this.problems = problems;
     this.problemWriter = problemWriter;
     this.serverErrorLog = serverErrorLog;
+    this.securityEvents = securityEvents;
   }
 
   @Override
@@ -50,7 +55,8 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
 
     exchange.getResponse().getHeaders().addAll(errorResponse.getHeaders());
 
-    return problemWriter.write(problem, exchange);
+    return securityEvents.refusedWith(exchange, problem)
+        .then(problemWriter.write(problem, exchange));
   }
 
   private Mono<Void> writeUnexpectedFailure(ServerWebExchange exchange, Throwable failure) {
