@@ -26,7 +26,7 @@ class TenantRowSecurityIT {
   private static final String COMPANY_SETTING = "workspace.company_id";
   private static final String ACCEPTED_BY_THE_POLICY = "the insert was accepted";
 
-  // The application role has no insert right, so the owner is bound by forcing the policy, for this statement only:
+  // The application role may not insert a policy, so the owner is bound by forcing the policy, for this statement only:
   // the error that ends the block rolls the force back with the row. The ids are read before the force; read after,
   // the other company's root would be invisible and the insert would write nothing and prove nothing.
   private static final String INSERT_UNDER_THE_FORCED_POLICY = """

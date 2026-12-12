@@ -70,6 +70,10 @@ public final class ListingRequests {
     expectProblem(client.mutateWith(caller).get().uri(pathAndQuery).exchange(), status, problemType);
   }
 
+  public static HttpStatus statusOf(WebTestClient.ResponseSpec response) {
+    return HttpStatus.valueOf(response.returnResult(Void.class).getStatus().value());
+  }
+
   public static void expectProblem(WebTestClient.ResponseSpec response, HttpStatus status, String problemType) {
     response
         .expectStatus().isEqualTo(status)

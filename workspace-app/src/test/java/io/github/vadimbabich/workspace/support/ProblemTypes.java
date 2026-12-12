@@ -6,6 +6,9 @@ public final class ProblemTypes {
   public static final String ITEM_NOT_FOUND = BASE + "item-not-found";
   public static final String PERMISSION_DENIED = BASE + "permission-denied";
   public static final String INVALID_REQUEST = BASE + "invalid-request";
+  public static final String INVALID_NAME = BASE + "invalid-name";
+  public static final String FOLDER_TOO_DEEP = BASE + "folder-too-deep";
+  public static final String NAME_TAKEN = BASE + "name-taken";
   public static final String INVALID_CURSOR = BASE + "invalid-cursor";
   public static final String CURSOR_OF_ANOTHER_QUERY = BASE + "cursor-of-another-query";
   public static final String UNSUPPORTED_SORT = BASE + "unsupported-sort";

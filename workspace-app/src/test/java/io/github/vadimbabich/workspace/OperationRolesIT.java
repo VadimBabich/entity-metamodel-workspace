@@ -133,6 +133,28 @@ class OperationRolesIT {
   }
 
   @Test
+  @DisplayName("a caller below the write role is refused before a write's media type is looked at: 403, not 415")
+  void aCallerBelowTheWriteRoleIsRefusedBeforeTheBodysMediaTypeIsLookedAt() {
+    client.mutateWith(holdingOnly(alice(), "list", "read")).post().uri("/api/v1/top-level-folders")
+        .contentType(MediaType.TEXT_PLAIN)
+        .bodyValue("Finance")
+        .exchange()
+        .expectStatus().isForbidden()
+        .expectBody()
+        .jsonPath("$.type").isEqualTo(ProblemTypes.PERMISSION_DENIED);
+  }
+
+  @Test
+  @DisplayName("a method no operation offers is refused below the write role too, and named above it")
+  void aMethodNoOperationOffersNeedsTheWriteRoleBeforeItIsNamed() {
+    client.mutateWith(holdingOnly(alice(), "list", "read")).delete().uri("/api/v1/top-level-folders").exchange()
+        .expectStatus().isForbidden();
+
+    client.mutateWith(alice()).delete().uri("/api/v1/top-level-folders").exchange()
+        .expectStatus().isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+  }
+
+  @Test
   void aCallerHoldingTheRoleButNoOrganizationIsStillUnauthenticated() {
     for (Operation operation : ContractDocument.operations()) {
       requestAs(withoutOrganization(ALICE), operation)

@@ -1,7 +1,10 @@
 package io.github.vadimbabich.workspace.web.error;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.exc.UnrecognizedPropertyException;
 
 /**
  * One invalid part of a request, as an entry of a problem's {@code errors} member. It names a body member by a JSON
@@ -10,9 +13,36 @@ import org.jspecify.annotations.Nullable;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record InvalidInput(String detail, @Nullable String pointer, @Nullable String parameter) {
 
+  private static final String UNKNOWN_MEMBER = "The request body's schema has no such member.";
   private static final String UNDECLARED_PARAMETER = "The operation documents no such query parameter.";
+
+  public static InvalidInput unknownMember(UnrecognizedPropertyException unknownMember) {
+    return new InvalidInput(UNKNOWN_MEMBER, pointerTo(unknownMember.getPath()), null);
+  }
 
   public static InvalidInput undeclaredParameter(String parameterName) {
     return new InvalidInput(UNDECLARED_PARAMETER, null, parameterName);
+  }
+
+  private static String pointerTo(List<JacksonException.Reference> pathFromTheRoot) {
+    StringBuilder pointer = new StringBuilder();
+
+    for (JacksonException.Reference step : pathFromTheRoot) {
+      pointer.append('/').append(tokenOf(step));
+    }
+
+    return pointer.toString();
+  }
+
+  private static String tokenOf(JacksonException.Reference step) {
+    String memberName = step.getPropertyName();
+
+    if (memberName == null) {
+      return String.valueOf(step.getIndex());
+    }
+
+    return memberName
+        .replace("~", "~0")
+        .replace("/", "~1");
   }
 }

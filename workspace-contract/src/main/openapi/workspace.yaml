@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.27.0
+  version: 0.28.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -74,6 +74,50 @@ paths:
           $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+    post:
+      tags: [folders]
+      operationId: createTopLevelFolder
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Create a top-level folder.
+      description: >
+        Creates a top-level folder owned by the caller, if the company's policies let the caller write there. A
+        live top-level folder of the same name refuses it; a trashed one does not. The response carries the
+        folder's Location and the ETag a read of it would give.
+        Requires the `write` role.
+      requestBody:
+        $ref: '#/components/requestBodies/NewFolder'
+      responses:
+        '201':
+          description: The folder created, as a read of the item returns it.
+          headers:
+            Location:
+              description: The path at which the folder is read.
+              schema:
+                type: string
+            ETag:
+              description: A strong validator of this representation.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '400':
+          $ref: '#/components/responses/InvalidItemWrite'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '409':
+          $ref: '#/components/responses/NameTaken'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
 
   /api/v1/folders/{folderId}/children:
     get:
@@ -123,6 +167,62 @@ paths:
           $ref: '#/components/responses/PermissionDenied'
         '404':
           $ref: '#/components/responses/ItemNotFound'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      tags: [folders]
+      operationId: createFolder
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Create a folder in a folder.
+      description: >
+        Creates a folder owned by the caller in a folder the caller may write to. A live item of the same name
+        there refuses it; a trashed one does not. Folders nest to a depth the service sets, at most 100, a
+        top-level folder being at depth 1. The response carries the folder's Location and the ETag a read of it
+        would give.
+        Requires the `write` role.
+      parameters:
+        - name: folderId
+          in: path
+          required: true
+          description: The folder the new folder is created in.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      requestBody:
+        $ref: '#/components/requestBodies/NewFolder'
+      responses:
+        '201':
+          description: The folder created, as a read of the item returns it.
+          headers:
+            Location:
+              description: The path at which the folder is read.
+              schema:
+                type: string
+            ETag:
+              description: A strong validator of this representation.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '400':
+          $ref: '#/components/responses/InvalidItemWrite'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '409':
+          $ref: '#/components/responses/NameTaken'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/FolderTooDeep'
         '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
@@ -566,7 +666,32 @@ components:
       schema:
         $ref: '#/components/schemas/Cursor'
 
+  requestBodies:
+    NewFolder:
+      required: true
+      description: The folder to create.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NewFolder'
+
   responses:
+    InvalidItemWrite:
+      description: >
+        invalid-request: the body is missing, not JSON or off its schema, or the path's id is not an identifier; an
+        unknown member is refused, and an entry of the body's errors list points at it, as a JSON pointer, in its
+        pointer member. invalid-name: the name breaks a rule of ItemName the schema cannot state.
+    NameTaken:
+      description: >
+        name-taken: a live item of this name, regardless of case and Unicode form, is already there; nothing was
+        changed. The body's existingItemId names it when the caller may see it, so a repeated create can tell that
+        the first one succeeded.
+    FolderTooDeep:
+      description: >
+        folder-too-deep: the folder is at the greatest depth and takes no folder.
+    UnsupportedMediaType:
+      description: >
+        The body's media type is not accepted.
     InvalidRequest:
       description: >
         invalid-request: a parameter is missing, mistyped, out of range or undocumented; an entry of the body's
@@ -582,7 +707,7 @@ components:
     PermissionDenied:
       description: >
         permission-denied: the token lacks the operation's role, or the caller may see the item but not do this
-        with it.
+        with it, or may not write at the top level.
     ItemNotFound:
       description: >
         item-not-found: no item of the caller's company has this id, or it is trashed, below a trashed folder, of
@@ -657,6 +782,25 @@ components:
           description: >
             As the identity provider gives it; absent until the user has used this service in the item's company,
             or when the provider holds none.
+
+    ItemName:
+      type: string
+      minLength: 1
+      maxLength: 255
+      description: >
+        Stored and returned as sent. Within a folder, names that differ only in case or Unicode form are one name;
+        look-alikes, such as a full-width A, are not. Refused: control characters, line and paragraph separators,
+        half surrogate pairs, unassigned code points, a slash, direction overrides and isolates (U+202A to U+202E,
+        U+2066 to U+2069), zero-width space, byte order mark, soft hyphen, Hangul fillers and tag characters; white
+        space at either end; a name of invisible characters only; . and .. alone. Joiners, variation selectors and
+        the marks U+200E and U+200F are allowed. The length counts UTF-16 code units.
+
+    NewFolder:
+      type: object
+      required: [name]
+      properties:
+        name:
+          $ref: '#/components/schemas/ItemName'
 
     Capabilities:
       type: object
