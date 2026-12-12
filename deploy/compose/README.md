@@ -21,7 +21,8 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 - refusals and hiding work: 403 without a role, 404 for another company's or a hidden folder;
 - paging by cursor, the subtree and the folder tree;
 - ECS log lines, including the refusal of a disabled user;
-- the management scrape, and Prometheus evaluating the alert rules.
+- the management scrape, Prometheus evaluating the alert rules, and every dashboard query returning a series
+  (`check-dashboard-targets.sh`, which also runs on its own against a started stack).
 
 `perf-smoke.sh` then runs k6 against the stack, with load and failure threshold in `perf/smoke.js`;
 it prints the 95th percentile but never fails on it. CI runs both on every push.

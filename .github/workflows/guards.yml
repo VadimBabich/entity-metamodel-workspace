@@ -61,6 +61,9 @@ jobs:
       - name: Fail on a dashboard job that prometheus.yml does not define
         run: .github/scripts/check-dashboard-jobs.sh
 
+      - name: Fail on a dashboard selector or panel not scoped by the job and datasource variables
+        run: .github/scripts/check-dashboard-variables.sh
+
       - name: Fail on a Prometheus configuration or alert rule that does not load or misfires
         run: .github/scripts/check-prometheus-rules.sh
 
