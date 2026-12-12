@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 #
-# End-to-end check of the local stack: seeds the demonstration data, runs check-identity.sh, and checks every user's
-# listings and refusals and Prometheus's scrape. Run after `./mvnw -B package -DskipTests`, from any directory:
+# End-to-end check of the local stack: seeds the demonstration data, then checks the identities, every user's
+# listings and refusals, the log lines, Prometheus's scrape and rules, and the dashboards' queries. Run after
+# `./mvnw -B package -DskipTests`, from any directory:
 #
 #   deploy/compose/smoke-test.sh
 #
-# Starts the stack with every profile and leaves it running, `docker compose -f deploy/compose/compose.yaml --profile
-# app --profile observability down -v` removes it; a second run reaches the same end state. Exits 0 when every check
-# passes, 1 when one fails, 2 when given arguments.
+# Leaves the stack running; a second run reaches the same end state. Remove it with
+# `docker compose -f deploy/compose/compose.yaml --profile app --profile observability down -v`.
+# Exits 1 when a check fails, 2 when given arguments.
 
 set -euo pipefail
 
@@ -28,6 +29,12 @@ readonly MANAGEMENT_URL='http://localhost:9091'
 readonly GRAFANA_URL='http://localhost:3000'
 readonly TOP_LEVEL_PATH='/api/v1/top-level-folders'
 readonly ATTEMPTS=60
+readonly TOKEN_LESS_BURST=40
+# Twice workspace.security-events.unauthenticated-lines-per-minute, the application's default.
+readonly TOKEN_LESS_LINES_IN_TWO_MINUTES=20
+readonly DISABLED_USER_REASON='the user is disabled'
+# The refusal itself, not the line that reports a minute's held-back count with the same reason.
+readonly TOKEN_LESS_REFUSAL_LINE='"message":"A token was refused".*"reason":"no bearer token"'
 readonly RETRY_INTERVAL_SECONDS=2
 readonly LOG_ATTEMPTS=3
 readonly UNKNOWN_FOLDER_ID=9007199254740991
@@ -46,8 +53,8 @@ readonly DOCUMENTATION_PATHS=(
   /webjars/swagger-ui/swagger-ui.css
 )
 
-# username, company, the top level as name=read, sorted. frank's handbook is list-only for others,
-# carol's unshared folder is hidden from others, and carol's role is list.
+# username, company, top level as name=read sorted by name. frank's handbook is list-only for others, carol's
+# unshared folder is hidden from others, and carol's role is list.
 readonly LISTINGS=(
   'alice acme handbook=false,projects=true'
   'carol acme handbook=false,projects=false,unshared=false'
@@ -60,29 +67,50 @@ readonly LISTINGS=(
 
 readonly NAMES_AND_READ='
 import json, sys
-items = json.load(sys.stdin)["items"]
-print(",".join(sorted(item["name"] + "=" + str(item["capabilities"]["read"]).lower() for item in items)))
+
+page = json.load(sys.stdin)
+entries = []
+
+for item in page["items"]:
+    readable = str(item["capabilities"]["read"]).lower()
+    entries.append(item["name"] + "=" + readable)
+
+print(",".join(sorted(entries)))
 '
 
 readonly ITEMS_IN_ORDER='
 import json, sys
-print(",".join(item["kind"] + ":" + item["name"] for item in json.load(sys.stdin)["items"]))
+
+page = json.load(sys.stdin)
+entries = []
+
+for item in page["items"]:
+    entries.append(item["kind"] + ":" + item["name"])
+
+print(",".join(entries))
 '
 
 readonly TREE_FOLDERS='
 import json, sys
+
 tree = json.load(sys.stdin)
-folders = ",".join(folder["name"] + "@" + str(folder["depth"]) for folder in tree["folders"])
-print(folders + " truncated=" + str(tree["truncated"]).lower())
+entries = []
+
+for folder in tree["folders"]:
+    entries.append(folder["name"] + "@" + str(folder["depth"]))
+
+truncated = str(tree["truncated"]).lower()
+print(",".join(entries) + " truncated=" + truncated)
 '
 
 readonly ID_OF_THE_NAMED_ITEM='
 import json, sys
 
 wanted_name = sys.argv[1]
+page = json.load(sys.stdin)
 named_items = []
 
-for item in json.load(sys.stdin)["items"]:
+for item in page["items"]:
     if item["name"] == wanted_name:
         named_items.append(item)
 
@@ -94,7 +122,10 @@ print(named_items[0]["id"])
 
 readonly ITEM_IDS='
 import json, sys
-for item in json.load(sys.stdin)["items"]:
+
+page = json.load(sys.stdin)
+
+for item in page["items"]:
     print(item["id"])
 '
 
@@ -105,82 +136,125 @@ print(json.load(sys.stdin).get("nextCursor", ""))
 
 readonly SCRAPE_TARGET_HEALTH='
 import json, sys
-targets = json.load(sys.stdin)["data"]["activeTargets"]
-if targets:
-    print(targets[0]["health"])
-else:
+
+response = json.load(sys.stdin)
+active_targets = response["data"]["activeTargets"]
+
+if not active_targets:
     print("none")
+    sys.exit(0)
+
+print(active_targets[0]["health"])
 '
 
 # stdin: /api/v1/rules. Prints the alert names; exits 3 while a rule is not evaluated yet, and 1 naming any alert
 # that fails to evaluate or fires.
 readonly HEALTHY_ALERT_NAMES='
 import json, sys
-groups = json.load(sys.stdin)["data"]["groups"]
-unhealthy = []
-not_evaluated = False
-for group in groups:
+
+NOT_EVALUATED_YET = 3
+
+response = json.load(sys.stdin)
+unhealthy_rules = []
+any_rule_not_evaluated = False
+
+for group in response["data"]["groups"]:
     for rule in group["rules"]:
         if rule["type"] != "alerting":
             continue
-        print(rule["name"])
-        if rule["health"] == "unknown":
-            not_evaluated = True
-        elif rule["health"] != "ok":
-            unhealthy.append("%s does not evaluate: %s" % (rule["name"], rule.get("lastError", "")))
+
+        alert_name = rule["name"]
+        rule_health = rule["health"]
+        print(alert_name)
+
+        if rule_health == "unknown":
+            any_rule_not_evaluated = True
+        elif rule_health != "ok":
+            unhealthy_rules.append("%s does not evaluate: %s" % (alert_name, rule.get("lastError", "")))
         elif rule["state"] == "firing":
-            unhealthy.append("%s fires on a healthy stack" % rule["name"])
-if unhealthy:
-    print("; ".join(unhealthy), file=sys.stderr)
+            unhealthy_rules.append("%s fires on a healthy stack" % alert_name)
+
+if unhealthy_rules:
+    print("; ".join(unhealthy_rules), file=sys.stderr)
     sys.exit(1)
-if not_evaluated:
-    sys.exit(3)
+
+if any_rule_not_evaluated:
+    sys.exit(NOT_EVALUATED_YET)
 '
 
 readonly REFUSED_REQUEST_LINE='
 import json
 import sys
 
-REFUSAL_MESSAGE = "A valid token was refused"
 SERVICE_MEMBERS = ("name", "version", "environment")
-expected_refusals = int(sys.argv[1])
-expected_trace_id = sys.argv[2]
 
-lines = sys.stdin.read().splitlines()
-first_line = json.loads(lines[0])
-service = first_line["service"]
 
-for member in SERVICE_MEMBERS:
-    if not service.get(member):
-        sys.exit("the first line has no service." + member)
+def check_first_line(first_line):
+    service = first_line["service"]
 
-if not service.get("node", {}).get("name"):
-    sys.exit("the first line has no service.node.name")
+    for member in SERVICE_MEMBERS:
+        if not service.get(member):
+            sys.exit("the first line has no service." + member)
 
-if not first_line["@timestamp"].endswith("Z"):
-    sys.exit("the first line has no UTC timestamp")
+    service_node = service.get("node", {})
 
-if not first_line.get("log", {}).get("level") or not first_line.get("log", {}).get("logger"):
-    sys.exit("the first line has no log.level or log.logger")
+    if not service_node.get("name"):
+        sys.exit("the first line has no service.node.name")
 
-if not first_line.get("message") or not first_line.get("ecs", {}).get("version"):
-    sys.exit("the first line has no message or ecs.version")
+    if not first_line["@timestamp"].endswith("Z"):
+        sys.exit("the first line has no UTC timestamp")
 
-refusals = []
+    log_fields = first_line.get("log", {})
 
-for line in lines:
-    if line.startswith("{") and json.loads(line).get("message") == REFUSAL_MESSAGE:
-        refusals.append(json.loads(line))
+    if not log_fields.get("level") or not log_fields.get("logger"):
+        sys.exit("the first line has no log.level or log.logger")
 
-if len(refusals) != expected_refusals:
-    sys.exit("expected " + str(expected_refusals) + " refusal lines, found " + str(len(refusals)))
+    ecs_fields = first_line.get("ecs", {})
 
-refusal_trace_id = refusals[-1].get("trace", {}).get("id")
+    if not first_line.get("message") or not ecs_fields.get("version"):
+        sys.exit("the first line has no message or ecs.version")
 
-if refusal_trace_id != expected_trace_id:
-    sys.exit("the refusal line carries trace.id " + str(refusal_trace_id) + ", the request sent " + expected_trace_id)
 
-print(refusals[-1]["http"]["request"]["id"])
+def refusal_lines(lines, refusal_reason):
+    refusals = []
+
+    for line in lines:
+        if not line.startswith("{"):
+            continue
+
+        log_line = json.loads(line)
+        event = log_line.get("event", {})
+
+        if event.get("reason") == refusal_reason:
+            refusals.append(log_line)
+
+    return refusals
+
+
+def main():
+    expected_refusals = int(sys.argv[1])
+    expected_trace_id = sys.argv[2]
+    disabled_user_reason = sys.argv[3]
+
+    lines = sys.stdin.read().splitlines()
+    check_first_line(json.loads(lines[0]))
+
+    refusals = refusal_lines(lines, disabled_user_reason)
+
+    if len(refusals) != expected_refusals:
+        sys.exit("expected " + str(expected_refusals) + " refusal lines, found " + str(len(refusals)))
+
+    last_refusal = refusals[-1]
+    refusal_trace_id = last_refusal.get("trace", {}).get("id")
+
+    if refusal_trace_id != expected_trace_id:
+        sys.exit("the refusal line carries trace.id " + str(refusal_trace_id)
+                 + ", the request sent " + expected_trace_id)
+
+    print(last_refusal["http"]["request"]["id"])
+
+
+main()
 '
 
 log_info() {
@@ -190,6 +264,10 @@ log_info() {
 fail() {
   printf '[smoke] FAILED: %s\n' "$1" >&2
   exit 1
+}
+
+on_one_line() {
+  printf '%s' "$1" | tr '\n' ' '
 }
 
 require_no_arguments() {
@@ -250,8 +328,7 @@ enable_user() {
   fi
 }
 
-# Carol sees every top-level folder of acme, so her listing names each one, hidden ones included. The id is taken as
-# the API wrote it: it is opaque.
+# Carol sees every top-level folder of acme, hidden ones included. The id is opaque, so it is taken as the API wrote it.
 acme_folder_id() {
   local folder_name="$1"
   local carol_token
@@ -436,7 +513,7 @@ check_subtree_and_tree() {
   log_info "frank reads the handbook's folder tree"
 }
 
-# Reads the top level twice and prints its folder ids, one per line.
+# Prints the folder ids, one per line, for the cross-company check.
 check_top_level() {
   local username="$1"
   local expected_listing="$2"
@@ -608,7 +685,8 @@ check_wider_policy_inside() {
     fail "alice lists frank's handbook as [${listing}], expected only the brief readable"
   fi
 
-  log_info "an item's own policy replaces its folder's: alice reads the brief in frank's list-only handbook, nothing else"
+  log_info "an item's own policy replaces its folder's: alice reads the brief in frank's list-only handbook, \
+nothing else"
 }
 
 check_stored_subject() {
@@ -659,11 +737,13 @@ check_log_lines() {
   local refused_response
   local request_status=0
   local refused_status
+  local expected_refusals
   local application_log
   local refused_request_id
 
   ivan_token="$(token_for ivan)"
   refusals_before="$(refusal_line_count)"
+  expected_refusals=$((refusals_before + 1))
 
   disable_user ivan
 
@@ -682,15 +762,16 @@ check_log_lines() {
     fail "a disabled user's request answered ${refused_status}, expected 401"
   fi
 
-  wait_for_refusal_lines "$((refusals_before + 1))"
+  wait_for_refusal_lines "${expected_refusals}"
   application_log="$(application_log_lines)"
 
-  if ! refused_request_id="$(printf '%s\n' "${application_log}" \
-    | python3 -c "${REFUSED_REQUEST_LINE}" "$((refusals_before + 1))" "${CLIENT_TRACE_ID}")"; then
+  if ! refused_request_id="$(printf '%s\n' "${application_log}" | python3 -c "${REFUSED_REQUEST_LINE}" \
+    "${expected_refusals}" "${CLIENT_TRACE_ID}" "${DISABLED_USER_REASON}")"; then
     fail "the application's log is not the ECS lines it should be; the reason is above"
   fi
 
-  log_info "the first log line names the service; the refused request ${refused_request_id} has its own line, in the client's trace"
+  log_info "the first log line names the service; the refused request ${refused_request_id} has its own line, \
+in the client's trace"
 }
 
 application_log_lines() {
@@ -706,36 +787,46 @@ application_log_lines() {
   printf '%s\n' "${application_log}"
 }
 
-# Docker copies a container's output into its log asynchronously, so a line written before the response can still be
-# in transit when the response arrives.
+# Docker copies a container's output to its log asynchronously: a line written before the response may arrive after it.
 wait_for_refusal_lines() {
   local expected_refusals="$1"
   local attempt=1
+  local refusal_lines
 
   while [ "${attempt}" -le "${LOG_ATTEMPTS}" ]; do
-    if [ "$(refusal_line_count)" -ge "${expected_refusals}" ]; then
+    refusal_lines="$(refusal_line_count)"
+
+    if [ "${refusal_lines}" -ge "${expected_refusals}" ]; then
       return 0
     fi
 
     sleep "${RETRY_INTERVAL_SECONDS}"
     attempt=$((attempt + 1))
   done
+
+  fail "the log holds ${refusal_lines} lines of a disabled user's refusal after ${LOG_ATTEMPTS} attempts, \
+expected ${expected_refusals}"
 }
 
 refusal_line_count() {
+  log_line_count "\"reason\":\"${DISABLED_USER_REASON}\"" 'refusal lines'
+}
+
+log_line_count() {
+  local line_pattern="$1"
+  local counted_lines="$2"
   local application_log
-  local refusal_lines
+  local matching_lines
   local grep_status=0
 
   application_log="$(application_log_lines)"
-  refusal_lines="$(printf '%s\n' "${application_log}" | grep -c '"message":"A valid token was refused"')" \
-    || grep_status=$?
+  matching_lines="$(printf '%s\n' "${application_log}" | grep -c "${line_pattern}")" || grep_status=$?
 
   if [ "${grep_status}" -gt 1 ]; then
-    fail "counting the refusal lines failed (grep exit ${grep_status})"
+    fail "counting the ${counted_lines} failed (grep exit ${grep_status})"
   fi
 
-  printf '%s' "${refusal_lines}"
+  printf '%s' "${matching_lines}"
 }
 
 wait_for() {
@@ -821,7 +912,7 @@ check_prometheus_loads_the_alert_rules() {
     fi
 
     if [ "${verdict_status}" -ne 3 ]; then
-      fail "the alert rules are not healthy: $(printf '%s' "${alert_names}" | tr '\n' ' ')"
+      fail "the alert rules are not healthy: $(on_one_line "${alert_names}")"
     fi
 
     sleep "${RETRY_INTERVAL_SECONDS}"
@@ -836,7 +927,7 @@ check_prometheus_loads_the_alert_rules() {
     fail "Prometheus holds no alert rule; rule_files in prometheus.yml or the rules mount is missing"
   fi
 
-  log_info "Prometheus evaluates the alert rules, none firing: $(printf '%s' "${alert_names}" | tr '\n' ' ')"
+  log_info "Prometheus evaluates the alert rules, none firing: $(on_one_line "${alert_names}")"
 }
 
 # The management port is published only to the compose network, so the request is made from inside the container.
@@ -846,7 +937,52 @@ check_management_endpoint_takes_its_own_parameters() {
   if ! "${COMPOSE[@]}" exec -T app wget -q -O /dev/null "${filtered_scrape}"; then
     fail "the management port refused a scrape filtered by includedNames"
   fi
+
   log_info "the management port serves a scrape filtered by includedNames"
+}
+
+token_less_refusal_line_count() {
+  log_line_count "${TOKEN_LESS_REFUSAL_LINE}" 'token-less refusal lines'
+}
+
+# A burst may straddle a clock minute, so up to two minutes' shares of lines are allowed.
+check_token_less_refusal_lines_are_bounded() {
+  local lines_before
+  local lines_after
+  local lines_written
+  local refused_request=1
+  local anonymous_status
+
+  lines_before="$(token_less_refusal_line_count)"
+
+  while [ "${refused_request}" -le "${TOKEN_LESS_BURST}" ]; do
+    anonymous_status="$(anonymous_status_for "${TOP_LEVEL_PATH}")"
+    if [ "${anonymous_status}" != "401" ]; then
+      fail "request ${refused_request} of the token-less burst answered ${anonymous_status}, expected 401"
+    fi
+    refused_request=$((refused_request + 1))
+  done
+
+  sleep "${RETRY_INTERVAL_SECONDS}"
+  lines_after="$(token_less_refusal_line_count)"
+  lines_written=$((lines_after - lines_before))
+
+  if [ "${lines_after}" -eq 0 ]; then
+    fail "the log holds no line of a request refused for no token: ${TOKEN_LESS_REFUSAL_LINE}"
+  fi
+
+  if [ "${lines_written}" -gt "${TOKEN_LESS_LINES_IN_TWO_MINUTES}" ]; then
+    fail "${TOKEN_LESS_BURST} requests without a token wrote ${lines_written} lines, the share allows \
+${TOKEN_LESS_LINES_IN_TWO_MINUTES}"
+  fi
+
+  log_info "${TOKEN_LESS_BURST} requests without a token wrote ${lines_written} lines, within the share per minute"
+}
+
+check_dashboard_targets() {
+  if ! "${SCRIPT_DIR}/check-dashboard-targets.sh"; then
+    fail "a dashboard query returns no series from the stack"
+  fi
 }
 
 check_identities() {
@@ -879,9 +1015,11 @@ main() {
   check_stored_subject
   check_refusals
   check_log_lines
+  check_token_less_refusal_lines_are_bounded
   check_management_endpoint_takes_its_own_parameters
   check_prometheus_scrapes_the_application
   check_prometheus_loads_the_alert_rules
+  check_dashboard_targets
   wait_for "Grafana" "${GRAFANA_URL}/api/health"
 
   log_info "all checks passed"
