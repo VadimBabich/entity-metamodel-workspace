@@ -55,6 +55,8 @@ class ApiDocumentationIT {
         .expectStatus().isOk()
         .expectBody(String.class).returnResult().getResponseBody();
 
+    assertThat(page).isNotNull();
+
     List<String> assetPaths = assetPathsOf(page);
 
     assertThat(assetPaths).contains("/webjars/swagger-ui/swagger-ui-bundle.js", "/docs/swagger-initializer.js");
