@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.folders;
 
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectProblem;
 import static io.github.vadimbabich.workspace.support.ListingRequests.versionsPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.wireIdOf;
@@ -30,7 +31,6 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 @DisplayName("A file's versions, a page at a time")
 class VersionPageIT {
 
-  private static final String EVERYONE = "{}";
 
   @Autowired
   WebTestClient client;

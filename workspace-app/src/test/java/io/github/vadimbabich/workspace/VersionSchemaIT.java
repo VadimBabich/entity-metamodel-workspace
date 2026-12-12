@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace;
 
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.execute;
 import static io.github.vadimbabich.workspace.support.SqlStates.CHECK_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.FOREIGN_KEY_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.INSUFFICIENT_PRIVILEGE;
@@ -12,7 +13,6 @@ import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.Readable;
-import io.r2dbc.spi.Result;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -193,7 +193,8 @@ class VersionSchemaIT {
   @Test
   @DisplayName("an older version written while a newer one is still uncommitted leaves the file with the newer one")
   void anOlderVersionRacingANewerOneLeavesTheFileWithTheNewer() {
-    Mono<Void> race = Mono.usingWhen(fixtures.openConnection(), this::raceAgainstANewerVersionWrittenBy, this::close);
+    Mono<Void> race = Mono.usingWhen(
+        fixtures.openConnection(), this::raceAgainstANewerVersionWrittenBy, FixtureDatabase::close);
 
     StepVerifier.create(race)
         .verifyComplete();
@@ -268,7 +269,9 @@ class VersionSchemaIT {
 
   private Mono<Void> raceAgainstANewerVersionWrittenBy(Connection newerWriter) {
     return Mono.usingWhen(
-        fixtures.openConnection(), olderWriter -> olderVersionWrittenBeside(newerWriter, olderWriter), this::close);
+        fixtures.openConnection(),
+        olderWriter -> olderVersionWrittenBeside(newerWriter, olderWriter),
+        FixtureDatabase::close);
   }
 
   private Mono<Void> olderVersionWrittenBeside(Connection newerWriter, Connection olderWriter) {
@@ -300,16 +303,6 @@ class VersionSchemaIT {
             """)
         .map(this::longIn)
         .one();
-  }
-
-  private static Mono<Void> execute(Connection writer, String statement) {
-    return Flux.from(writer.createStatement(statement).execute())
-        .concatMap(Result::getRowsUpdated)
-        .then();
-  }
-
-  private Mono<Void> close(Connection connection) {
-    return Mono.from(connection.close());
   }
 
   private Mono<List<String>> fileDescription() {

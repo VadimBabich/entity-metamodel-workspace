@@ -67,7 +67,11 @@ public final class ListingRequests {
 
   public static void expectProblem(
       WebTestClient client, String pathAndQuery, JwtMutator caller, HttpStatus status, String problemType) {
-    client.mutateWith(caller).get().uri(pathAndQuery).exchange()
+    expectProblem(client.mutateWith(caller).get().uri(pathAndQuery).exchange(), status, problemType);
+  }
+
+  public static void expectProblem(WebTestClient.ResponseSpec response, HttpStatus status, String problemType) {
+    response
         .expectStatus().isEqualTo(status)
         .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
         .expectBody().jsonPath("$.type").isEqualTo(problemType);

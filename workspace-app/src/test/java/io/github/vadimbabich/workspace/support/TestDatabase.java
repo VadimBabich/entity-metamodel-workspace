@@ -7,9 +7,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.MountableFile;
 
 /**
- * PostgreSQL for integration tests, as a bean of the shared test context, from the image and with the role script the
- * local stack runs. The application connects as the application role and Flyway as the migration role; the
- * container's own superuser only runs the role script.
+ * PostgreSQL for the shared test context, from the local stack's image and role script. The application connects as
+ * the application role and Flyway as the migration role; the superuser only runs the role script.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestDatabase {

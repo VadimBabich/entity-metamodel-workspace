@@ -1,16 +1,12 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.26.0
+  version: 0.26.1
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
-    The contract of the reference application. Server interfaces are generated from this document;
-    the document, not the code, is the source of the API.
-    A query parameter an operation does not document is refused with 400, never ignored: a client or an
-    intermediary that appends one, a cache-busting parameter for example, must stop doing so.
-    Filters given in different parameters combine with AND, so filters that contradict each other, a content type
-    outside a content-type prefix for example, answer an empty page; each parameter says what its own repeated
-    values mean.
+    The contract of the reference application; its server interfaces are generated from this document.
+    A query parameter an operation does not document is refused with 400, never ignored, so a cache-busting
+    parameter fails. Filters in different parameters combine with AND, so contradicting ones give an empty page.
   contact:
     name: entity-metamodel-workspace
     url: https://github.com/VadimBabich/entity-metamodel-workspace
@@ -42,10 +38,9 @@ paths:
       x-spring-security-pre-authorize: "hasAuthority('list')"
       summary: List the top-level folders the caller may see.
       description: >
-        Returns a page of the live top-level folders of the caller's company that the caller may see,
-        in the order the sort parameter names, by name when it is absent. The size, media kind and content type
-        filters match files only, so they leave the top level empty. Each item names what the caller may do with it. The page carries nextCursor when
-        more folders follow; a folder renamed between pages may be skipped or listed twice.
+        Returns the top-level folders the caller may see, in the sort's order, by name without one. The size,
+        media kind and content-type filters match files only, so they empty this list. A folder renamed between
+        pages may be skipped or listed twice.
         Requires the `list` role.
       parameters:
         - $ref: '#/components/parameters/Sort'
@@ -89,11 +84,8 @@ paths:
       x-spring-security-pre-authorize: "hasAuthority('list')"
       summary: List a folder's children, folders first.
       description: >
-        Returns a page of a folder's live children: folders before files, each group in the order the sort
-        parameter names, by name when it is absent.
-        Trashed items are not listed. The folder must be one the caller may list; each item names what the
-        caller may do with it. The page carries nextCursor when more children follow; a child renamed or
-        moved between pages may be skipped or listed twice.
+        Returns the live children of a folder the caller may list, folders first, each group in the sort's order,
+        by name without one. A child renamed or moved between pages may be skipped or listed twice.
         Requires the `list` role.
       parameters:
         - name: folderId
@@ -145,16 +137,11 @@ paths:
       x-spring-security-pre-authorize: "hasAuthority('list')"
       summary: List everything below a folder, at every depth.
       description: >
-        Returns a page of the live items below a folder at every depth that the caller can reach by browsing:
-        the children of the folder and of every folder below it that the caller may list. An item below a folder
-        the caller may not list is not returned, nor is anything below a trashed folder. Folders come before
-        files across the whole subtree, each group in the order the sort parameter names, by name when it is
-        absent; each item carries its parentId. The sort, search and filter parameters work as on a folder's
-        children. Every page reads the whole subtree, so its cost grows with the number of items below the
-        folder. The page carries nextCursor when more items follow; an item renamed or moved between pages may
-        be skipped or listed twice.
-        For that cost, a caller runs a limited number of these reads at once and so does the service; one more
-        is refused at once with 429 or 503 and a Retry-After header.
+        Returns the live items below a folder that browsing reaches: the children of the folder and of every
+        folder below it the caller may list, nothing below a trashed folder. Folders come first across the whole
+        subtree, and each item carries its parentId; sort, search and filters work as on children. Every page reads
+        the whole subtree, so a caller and the service each run only a few at once, and one more is refused with 429
+        or 503 and Retry-After. An item renamed or moved between pages may be skipped or listed twice.
         Requires the `list` role.
       parameters:
         - name: folderId
@@ -208,14 +195,10 @@ paths:
       x-spring-security-pre-authorize: "hasAuthority('list')"
       summary: Read the folders below a folder as a bounded tree.
       description: >
-        Returns the live folders below a folder that the caller can reach by browsing, down to the given depth:
-        folders only, nearest level first, each level by name. A folder below one the caller may not list is not
-        returned, nor is anything below a trashed folder. The tree is bounded twice: by depth, and by a number
-        of folders the service sets. It holds whole levels only; when the next level within the depth would
-        exceed that number, the level is left out and truncated is true. A folder with more subfolders than that
-        number therefore has an empty, truncated tree; page through its children instead. Each folder says whether it has
-        subfolders the caller may list, whether or not the tree holds them; read a deeper part as the tree of
-        one of its folders. The folder must be one the caller may list.
+        Returns the folders below a folder that browsing reaches, nearest level first, each level by name, down to
+        the depth and up to a number of folders the service sets. Only whole levels: one that would pass that number
+        is left out and truncated is true, so a folder with more subfolders gets an empty tree; page its children
+        instead. Read a deeper part as the tree of one of its folders.
         Requires the `list` role.
       parameters:
         - name: folderId
@@ -263,11 +246,8 @@ paths:
       x-spring-security-pre-authorize: "hasAuthority('list')"
       summary: Read one item, folder or file, by its id.
       description: >
-        Returns the item if the caller may see it, with what the caller may do with it. A file names its current
-        version, unless the view is BASIC or the file has none. The response carries a strong ETag that changes
-        with every change the caller can observe in it, what the caller may do with the item included; a request
-        whose If-None-Match names the current ETag is answered 304 without a body. The parent is named only when
-        the caller may list it.
+        Returns an item the caller may see. Its strong ETag changes with everything the caller can observe,
+        capabilities included; a request whose If-None-Match names it gets 304 without a body.
         Requires the `list` role.
       parameters:
         - name: itemId
@@ -325,11 +305,9 @@ paths:
       x-spring-security-pre-authorize: "hasAuthority('read')"
       summary: List a file's versions, newest first.
       description: >
-        Returns a page of the file's versions, newest first by creation time, the version id breaking a tie. The
-        first is the current version. The page carries the total number of versions. A file with no version has an
-        empty page. A version created between two page requests shifts the pages, so the next page may repeat an
-        entry of the previous one. A folder, or an item the caller may not see, is not found; a file the caller may see but not
-        read is refused.
+        Returns a file's versions with their total, newest first, the version id breaking a tie; the first is the
+        current one. A version created between pages shifts them, so a page may repeat an entry. A folder is not
+        found; a file the caller may see but not read is refused.
         Requires the `read` role.
       parameters:
         - name: fileId
@@ -369,15 +347,11 @@ paths:
       x-spring-security-pre-authorize: "hasAuthority('list')"
       summary: List the items the caller may see but cannot reach by browsing.
       description: >
-        Returns a page of the live items of the caller's company that the caller may see, through a policy of the
-        item's own or as its owner, while the folder holding the item is one the caller may not list. An item
-        browsing reaches is never returned, nor is an item below a trashed folder or a top-level folder. Items
-        come folders first, then by name. No item carries its parent: the folder holding it is one the caller may
-        not list. Each item names what the caller may do with it. Every page reads the company's live items, so
-        its cost grows with the size of the company. The page carries nextCursor when more items follow; an item
-        renamed between pages may be skipped or listed twice.
-        For that cost, a caller runs a limited number of these reads at once and so does the service; one more
-        is refused at once with 429 or 503 and a Retry-After header.
+        Returns the items the caller may see, by the item's own policy or as owner, in a folder the caller may not
+        list; never a top-level folder or anything below a trashed folder. Folders come first, then by name, and no
+        item names its parent. Every page reads the company's live items, so a caller and the service each run only
+        a few at once, and one more is refused with 429 or 503 and Retry-After. An item renamed between pages may be
+        skipped or listed twice.
         Requires the `list` role.
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -409,8 +383,8 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >
-        An access token whose roles are `list`, `read`, `write`, `delete` or `assign`, each including the ones
-        before it. Every operation names the one role it requires; a token without it is answered 403.
+        An access token with the roles `list`, `read`, `write`, `delete` or `assign`, each including the ones
+        before it. A token without an operation's role is answered 403.
 
   parameters:
     Limit:
@@ -451,10 +425,9 @@ components:
       in: query
       required: false
       description: >
-        The order of the page: one key, or a key and then name. Folders always come before files. Under one
-        key, items that compare equal are ordered by name. A second key is name or -name and may follow
-        size, -size, modified, -modified, type or -type. Any other value or pair answers unsupported-sort, more than two
-        keys invalid-request. Two keys are given as one comma-separated value or as the parameter repeated.
+        One key, or size, modified or type in either direction followed by name or -name, given comma-separated
+        or as the parameter repeated. Folders always come first, and items equal under one key go by name. Any
+        other value or pair is unsupported-sort; more than two keys, invalid-request.
       style: form
       explode: false
       schema:
@@ -467,10 +440,9 @@ components:
       in: query
       required: false
       description: >
-        Lists only items whose name resembles this text, misspellings included. Without a sort the closest
-        match comes first, folders still first; with a sort the matches follow the sort. A text holding no
-        letter or digit resembles no name and lists nothing. The text travels in the request URL, where
-        proxies and logs can see it. It holds no NUL character.
+        Lists only items whose name resembles this text, misspellings included; a text without a letter or digit
+        lists nothing. Without a sort the closest match comes first, folders still first. The text travels in the
+        request URL, where proxies and logs can see it.
       schema:
         type: string
         minLength: 1
@@ -480,7 +452,7 @@ components:
       name: sizeGte
       in: query
       required: false
-      description: Lists only files of at least this many bytes; a folder has no size of its own and is not listed.
+      description: Lists only files of at least this many bytes; folders are left out.
       schema:
         type: integer
         format: int64
@@ -490,7 +462,7 @@ components:
       name: sizeLte
       in: query
       required: false
-      description: Lists only files of at most this many bytes; a folder has no size of its own and is not listed.
+      description: Lists only files of at most this many bytes; folders are left out.
       schema:
         type: integer
         format: int64
@@ -501,7 +473,7 @@ components:
       in: query
       required: false
       description: >
-        Lists only items created at or after this instant. Give the offset, encoded: Z or %2B01:00.
+        Lists only items created at or after this instant, its offset encoded: Z or %2B01:00.
       schema:
         type: string
         format: date-time
@@ -510,7 +482,7 @@ components:
       in: query
       required: false
       description: >
-        Lists only items created before this instant. Give the offset, encoded: Z or %2B01:00.
+        Lists only items created before this instant, its offset encoded: Z or %2B01:00.
       schema:
         type: string
         format: date-time
@@ -519,7 +491,7 @@ components:
       in: query
       required: false
       description: >
-        Lists only items last modified at or after this instant. Give the offset, encoded: Z or %2B01:00.
+        Lists only items last modified at or after this instant, its offset encoded: Z or %2B01:00.
       schema:
         type: string
         format: date-time
@@ -528,7 +500,7 @@ components:
       in: query
       required: false
       description: >
-        Lists only items last modified before this instant. Give the offset, encoded: Z or %2B01:00.
+        Lists only items last modified before this instant, its offset encoded: Z or %2B01:00.
       schema:
         type: string
         format: date-time
@@ -536,7 +508,7 @@ components:
       name: mediaKind
       in: query
       required: false
-      description: Lists only files of one of these media kinds. Folders have none, so none is listed.
+      description: Lists only files of one of these media kinds; folders are left out.
       schema:
         type: array
         maxItems: 6
@@ -546,7 +518,7 @@ components:
       name: contentType
       in: query
       required: false
-      description: Lists only files of exactly one of these media types, such as image/png, in either case.
+      description: Lists only files of one of these media types, such as image/png, in either case.
       schema:
         type: array
         maxItems: 20
@@ -559,8 +531,7 @@ components:
       in: query
       required: false
       description: >
-        Lists only files whose media type starts with one of these texts, such as image/. Letters match in either
-        case; every other character is matched as written.
+        Lists only files whose media type starts with one of these, such as image/; letters match in either case.
       schema:
         type: array
         maxItems: 20
@@ -574,16 +545,15 @@ components:
       in: query
       required: false
       description: >
-        Lists only items whose metadata holds each of these pairs, given as key:value; the first colon ends
-        the key. The pairs travel in the request URL, where proxies and logs can see them; metadata is not for
-        confidential data. A pair holds no NUL character.
+        Lists only items holding every one of these key:value pairs; the first colon ends the key. Pairs travel in
+        the request URL, so metadata is not for confidential data.
       schema:
         type: array
         maxItems: 5
         items:
           type: string
-          # The pattern is the bound: 128 + 1 + 256 characters, as the database counts them. The server counts
-          # maxLength in UTF-16 units, two for a character outside the Basic Multilingual Plane, so it is twice that.
+          # The pattern bounds a pair at 128 + 1 + 256 characters; maxLength counts UTF-16 units, two per character
+          # outside the Basic Multilingual Plane, so it is twice that.
           maxLength: 769
           pattern: '^[^:\u0000]{1,128}:[^\u0000]{0,256}$'
     Cursor:
@@ -591,70 +561,57 @@ components:
       in: query
       required: false
       description: >
-        The nextCursor of the previous page; absent for the first page. A cursor belongs to the caller,
-        the folder, the top level or the shared items, the order and the filters it was issued for. The limit may change between pages.
+        The previous page's nextCursor; absent for the first page. It is valid only for the caller, list, order and
+        filters it was issued for; the limit may change between pages.
       schema:
         $ref: '#/components/schemas/Cursor'
 
   responses:
     InvalidRequest:
       description: >
-        invalid-request: a parameter is missing, of the wrong type, outside its documented range, or not one
-        this operation documents; an unknown parameter is refused, never ignored, and the body's parameter member
-        names the first one sent.
-        invalid-cursor: the cursor was not issued by this service, or the item it points after is gone or
-        no longer visible; request the first page again. cursor-of-another-query: the cursor was issued for
-        another caller, folder, order or filter; request the first page again. unsupported-sort: the sort names a key
-        or a pair of keys this listing does not offer; the detail lists the offered ones.
+        invalid-request: a parameter is missing, mistyped, out of range or undocumented; the body's parameter member
+        names the first unknown one. invalid-cursor: the cursor was not issued here, or its item is gone or hidden.
+        cursor-of-another-query: the cursor belongs to another caller, folder, order or filters. After either cursor
+        problem, request the first page again. unsupported-sort: the detail lists the sorts offered.
     Unauthenticated:
       description: >
-        unauthenticated: the request carries no bearer token, or one that is expired, not signed by
-        the identity provider, issued for another audience or to a client this API does not accept,
-        not naming exactly one organization this service knows, or naming a disabled user. The
-        response carries a WWW-Authenticate header.
+        unauthenticated: no bearer token, or one that is expired, not signed by the identity provider, for another
+        audience or client, not naming exactly one known organization, or naming a disabled user. The response
+        carries a WWW-Authenticate header.
     PermissionDenied:
       description: >
-        permission-denied: the caller's token does not grant the role the operation requires, or the caller may
-        see the item but not perform this operation on it. The role is named in the operation's description and in
-        its security requirement.
+        permission-denied: the token lacks the operation's role, or the caller may see the item but not do this
+        with it.
     ItemNotFound:
       description: >
-        item-not-found: the id names no item, no item with this id exists in the caller's company, it is trashed
-        or lies below a trashed folder, it is not of the kind the operation reads, or the caller may not see it.
-        The cases answer alike.
+        item-not-found: no item of the caller's company has this id, or it is trashed, below a trashed folder, of
+        the wrong kind, or hidden from the caller. The cases answer alike.
     NotModified:
       description: >
-        The representation the caller holds, named by If-None-Match, is current; the answer has no body and repeats
-        the ETag.
+        The representation named by If-None-Match is current; the answer repeats the ETag, without a body.
     IdentityProviderUnavailable:
       description: >
-        identity-provider-unavailable: the keys that verify the bearer token cannot be obtained from
-        the identity provider now. The response carries a Retry-After header; the same request may
-        succeed after it.
+        identity-provider-unavailable: the keys that verify the token cannot be fetched now. Retry after the
+        Retry-After header's delay.
     TooManySubtreeReads:
       description: >
-        too-many-subtree-reads: the caller already has as many subtree reads running as one caller may. The
-        response carries a Retry-After header; the same request may succeed after it.
+        too-many-subtree-reads: the caller already runs as many subtree reads as one caller may. Retry after the
+        Retry-After header's delay.
     SubtreeReadUnavailable:
       description: >
-        subtree-reads-at-capacity: the service is running as many subtree reads as it allows at once.
-        identity-provider-unavailable: the keys that verify the bearer token cannot be obtained from the
-        identity provider now. Either response carries a Retry-After header; the same request may succeed
-        after it.
+        subtree-reads-at-capacity: the service runs as many subtree reads as it allows at once; or
+        identity-provider-unavailable. Retry after the Retry-After header's delay.
     TooManySharedItemReads:
       description: >
-        too-many-shared-item-reads: the caller already has as many reads of the shared list running as one
-        caller may. The response carries a Retry-After header; the same request may succeed after it.
+        too-many-shared-item-reads: the caller already runs as many shared-list reads as one caller may. Retry after
+        the Retry-After header's delay.
     SharedItemReadUnavailable:
       description: >
-        shared-item-reads-at-capacity: the service is running as many reads of the shared list as it allows at
-        once. identity-provider-unavailable: the keys that verify the bearer token cannot be obtained from the
-        identity provider now. Either response carries a Retry-After header; the same request may succeed
-        after it.
+        shared-item-reads-at-capacity: the service runs as many shared-list reads as it allows at once; or
+        identity-provider-unavailable. Retry after the Retry-After header's delay.
     UnexpectedError:
       description: >
-        An error the request did not cause. The response names no detail of it; retrying later may
-        succeed.
+        An error the request did not cause, named without detail; a later retry may succeed.
 
   schemas:
     Identifier:
@@ -663,8 +620,8 @@ components:
       maxLength: 64
       pattern: '^[A-Za-z0-9_-]+$'
       description: >
-        Identifies one resource. Opaque: compare it as a whole, case-sensitively; do not parse it, order by it or
-        build one. Its length and characters may change within these limits.
+        Opaque: compare it whole and case-sensitively; never parse, order or build one. Its length and characters
+        may change within these limits.
 
     Cursor:
       type: string
@@ -673,9 +630,8 @@ components:
     ListingSortKey:
       type: string
       description: >
-        A listing's sort key. modified is the time of the last modification; type is the media kind, in the
-        order audio, document, image, other, text, video, with folders equal. A leading minus sorts in
-        descending order.
+        modified is the last change; type is the media kind, ordered audio, document, image, other, text, video,
+        folders alike. A leading minus reverses the order.
       enum: [name, -name, size, -size, modified, -modified, type, -type]
 
     MediaKind:
@@ -698,26 +654,25 @@ components:
         displayName:
           type: string
           description: >
-            The user's name as the identity provider gives it. Absent while the user has not used this service
-            in the item's company, or when the identity provider holds no name.
+            As the identity provider gives it; absent until the user has used this service in the item's company,
+            or when the provider holds none.
 
     Capabilities:
       type: object
       description: >
-        What the caller may do with the item. Read, write and delete each include the ones before them, and any
-        of them means the item is visible; list applies to folders only. Assign stands apart: it can be true when
-        the others are false.
+        What the caller may do with the item. Read, write and delete each include the ones before them and mean
+        the item is visible; list applies to folders. Assign stands apart and can be true alone.
       required: [list, read, write, delete, assign]
       properties:
         list:
           type: boolean
-          description: The caller may list this folder's children. Always false for a file.
+          description: The caller may list this folder's children; false for a file.
         read:
           type: boolean
           description: The caller may read this item.
         write:
           type: boolean
-          description: The caller may change this item, and create items in it when it is a folder.
+          description: The caller may change this item, and create items in it if it is a folder.
         delete:
           type: boolean
           description: The caller may move this item to the trash and remove it.
@@ -738,8 +693,7 @@ components:
         parentId:
           $ref: '#/components/schemas/Identifier'
           description: >
-            The folder holding the item, present only when the caller may list that folder: absent for a top-level
-            item, whose parent is the company's root, and for an item whose folder the caller may not list.
+            The folder holding the item, present only when the caller may list it; absent at the top level.
         sizeBytes:
           type: integer
           format: int64
@@ -749,7 +703,7 @@ components:
           description: Present for a file.
         contentType:
           type: string
-          description: The file's detected media type, such as text/plain. Present for a file whose type was detected.
+          description: A file's detected media type, such as text/plain; absent when none was detected.
         createdAt:
           type: string
           format: date-time
@@ -758,16 +712,16 @@ components:
         modifiedAt:
           type: string
           format: date-time
-          description: When the item was last modified. An item never changed shows its creation time.
+          description: The last change; for an item never changed, its creation.
         modifiedBy:
           $ref: '#/components/schemas/Actor'
-          description: Who last modified the item. An item never changed shows its creator.
+          description: Who made the last change; for an item never changed, its creator.
         metadata:
           type: object
           description: >
-            The pairs users have set on the item: at most 20, a key of 1 to 128 characters without a colon, a
-            value of at most 256. Not for confidential data. Empty when the item has none, and also when the
-            caller may not read the item; capabilities.read tells the two apart.
+            Pairs users set on the item: at most 20, keys of 1 to 128 characters without a colon, values of at most
+            256. Empty when there are none or the caller may not read the item; capabilities.read tells which. Not
+            for confidential data.
           maxProperties: 20
           additionalProperties:
             type: string
@@ -787,8 +741,7 @@ components:
         truncated:
           type: boolean
           description: >
-            True when a level within the requested depth was left out because the tree would have held more
-            folders than the service allows.
+            True when a level within the depth was left out because it would pass the service's folder limit.
     TreeFolder:
       type: object
       required: [id, parentId, name, depth, hasSubfolders]
@@ -808,7 +761,7 @@ components:
         hasSubfolders:
           type: boolean
           description: >
-            Whether the folder has live subfolders the caller may list, whether or not this tree holds them.
+            Whether the folder has live subfolders the caller may list, in this tree or not.
     ItemView:
       type: string
       enum: [BASIC, FULL]
@@ -821,8 +774,8 @@ components:
             version:
               $ref: '#/components/schemas/Identifier'
               description: >
-                The file's current version, its most recently created one. Absent for a folder, for a file with no
-                version, for a caller who may not read the file, and in the BASIC view.
+                The file's newest version; absent for a folder, a file without versions, a caller who may not read
+                it, and the BASIC view.
     FileVersion:
       type: object
       required: [id, createdAt, author, sizeBytes]
@@ -876,4 +829,4 @@ components:
         nextCursor:
           $ref: '#/components/schemas/Cursor'
           description: >
-            Present exactly when more items follow. Pass it as the cursor parameter to get the next page.
+            Present exactly when more items follow; pass it as cursor for the next page.

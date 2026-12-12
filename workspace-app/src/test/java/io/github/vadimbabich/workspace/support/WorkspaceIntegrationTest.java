@@ -11,9 +11,8 @@ import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTest
 import org.springframework.context.annotation.Import;
 
 /**
- * The one configuration of every integration test: the application in a mock web environment with PostgreSQL from
- * {@link TestDatabase} and the signing keys of {@link TestTokens}. A variant of it is a new Spring context and a new
- * container, so it raises the context budget.
+ * The one configuration of every integration test, with {@link TestDatabase} and {@link TestTokens}. A variant of it
+ * is a new Spring context and container, so it raises the context budget.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
