@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.26.1
+  version: 0.27.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -569,10 +569,11 @@ components:
   responses:
     InvalidRequest:
       description: >
-        invalid-request: a parameter is missing, mistyped, out of range or undocumented; the body's parameter member
-        names the first unknown one. invalid-cursor: the cursor was not issued here, or its item is gone or hidden.
-        cursor-of-another-query: the cursor belongs to another caller, folder, order or filters. After either cursor
-        problem, request the first page again. unsupported-sort: the detail lists the sorts offered.
+        invalid-request: a parameter is missing, mistyped, out of range or undocumented; an entry of the body's
+        errors list names the first unknown one in its parameter member. invalid-cursor: the cursor was not issued
+        here, or its item is gone or hidden. cursor-of-another-query: the cursor belongs to another caller, folder,
+        order or filters. After either cursor problem, request the first page again. unsupported-sort: the detail
+        lists the sorts offered.
     Unauthenticated:
       description: >
         unauthenticated: no bearer token, or one that is expired, not signed by the identity provider, for another
