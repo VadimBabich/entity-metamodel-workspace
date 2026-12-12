@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.folders;
 
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.ListingRequests.SHARED_ITEMS;
 import static io.github.vadimbabich.workspace.support.ListingRequests.TOP_LEVEL;
 import static io.github.vadimbabich.workspace.support.ListingRequests.everyPageOf;
@@ -38,7 +39,6 @@ import reactor.core.publisher.Sinks;
 @DisplayName("Shared with me: what the caller may see but cannot reach by browsing")
 class SharedItemsIT {
 
-  private static final String EVERYONE = "{}";
 
   @Autowired
   WebTestClient client;

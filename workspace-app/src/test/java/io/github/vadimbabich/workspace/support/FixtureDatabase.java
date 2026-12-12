@@ -4,13 +4,19 @@ import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.r2dbc.spi.Result;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.r2dbc.core.DatabaseClient.GenericExecuteSpec;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 public final class FixtureDatabase {
+
+  public static final String EVERYONE = "{}";
+  public static final int LEVEL_NONE = 0;
+  public static final int LEVEL_READ = 2;
 
   private final ConnectionFactory migrationRoleConnections;
   private final DatabaseClient migrationRoleClient;
@@ -34,6 +40,16 @@ public final class FixtureDatabase {
     return Mono.from(migrationRoleConnections.create());
   }
 
+  public static Mono<Void> execute(Connection connection, String statement) {
+    return Flux.from(connection.createStatement(statement).execute())
+        .concatMap(Result::getRowsUpdated)
+        .then();
+  }
+
+  public static Mono<Void> close(Connection connection) {
+    return Mono.from(connection.close());
+  }
+
   public Mono<Void> deleteAllRows() {
     return migrationRoleClient.sql("""
             truncate version, blob, acl.access_policy, app_user, node, company restart identity
@@ -43,14 +59,14 @@ public final class FixtureDatabase {
 
   /** The id of a company's item, by name; the root, which has no name, is {@link #rootOf(String)}. */
   public long idOf(String companyAlias, String itemName) {
-    return idSelectedBy("""
+    return longSelectedBy("""
         select node.node_id from node join company using (company_id)
         where company.alias = :alias and node.name = :name and node.parent_id is not null
         """, Map.of("alias", companyAlias, "name", itemName));
   }
 
   public long rootOf(String companyAlias) {
-    return idSelectedBy("""
+    return longSelectedBy("""
         select node.node_id from node join company using (company_id)
         where company.alias = :alias and node.parent_id is null
         """, Map.of("alias", companyAlias));
@@ -97,18 +113,18 @@ public final class FixtureDatabase {
         select 1, %d, blob_id, %d, 'seed', '%s' from stored
         """.formatted(storageKey, fileId, sizeBytes, createdAt));
 
-    return idSelectedBy("select max(version_id) from version", Map.of());
+    return longSelectedBy("select max(version_id) from version", Map.of());
   }
 
   public long appUserIdOf(String subject) {
-    return idSelectedBy("select app_user_id from app_user where sub = :sub", Map.of("sub", subject));
+    return longSelectedBy("select app_user_id from app_user where sub = :sub", Map.of("sub", subject));
   }
 
   public void run(String statement) {
     migrationRoleClient.sql(statement).then().block();
   }
 
-  private long idSelectedBy(String query, Map<String, String> parameters) {
+  public long longSelectedBy(String query, Map<String, String> parameters) {
     GenericExecuteSpec selection = migrationRoleClient.sql(query);
 
     for (Map.Entry<String, String> parameter : parameters.entrySet()) {

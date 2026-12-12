@@ -1,7 +1,7 @@
 spring:
   application:
     name: workspace
-  # Restores the trace context on every Reactor thread, so a line written after an I/O boundary keeps its ids.
+  # Keeps the trace ids on lines written after I/O, on another Reactor thread.
   reactor:
     context-propagation: auto
   messages:
@@ -10,8 +10,7 @@ spring:
     url: r2dbc:postgresql://${DB_HOST:localhost}:${DB_PORT:15432}/${DB_NAME:workspace}
     username: ${DB_APP_USER:workspace_app}
     password: ${DB_APP_PASSWORD:workspace-app-local-development-password}
-    # Sent as a startup parameter of every connection. Fuzzy name search matches at this word similarity or above;
-    # PostgreSQL's own default is 0.6, which finds fewer misspellings.
+    # PostgreSQL's default similarity, 0.6, misses more misspellings; the timeout frees a stuck read's connection.
     properties:
       options: pg_trgm.word_similarity_threshold=0.4;statement_timeout=20s
   flyway:
@@ -54,7 +53,7 @@ management:
     distribution:
       percentiles-histogram:
         http.server.requests: true
-    # The disk meters label every series with a filesystem path of the container.
+    # Their series carry a container's filesystem path.
     enable:
       disk: false
 
@@ -65,9 +64,7 @@ logging:
     json:
       customizer: io.github.vadimbabich.workspace.config.TraceMembersCustomizer
       exclude: traceId,spanId
-      # Docker splits a log line longer than 16 KiB. This length, with error.message cut at 1,000 characters, keeps
-      # a server error's line below that: ServerErrorLog writes control characters as U+FFFD, so no character costs
-      # more than three bytes (LogLinesIT).
+      # Keeps a server error's line under Docker's 16 KiB split (LogLinesIT).
       stacktrace:
         root: first
         max-length: 4000
@@ -76,7 +73,6 @@ logging:
         version: '@project.version@'
         environment: ${WORKSPACE_ENVIRONMENT:local}
         node-name: ${HOSTNAME:local}
-  # Used only while LOG_FORMAT is empty, on a developer's console. Key-value pairs follow the message, and line
-  # breaks in either are written as \n so a value cannot forge a line.
+  # Without LOG_FORMAT only. Line breaks become \n, so a logged value cannot forge a line.
   pattern:
     console: '%d{HH:mm:ss.SSS} %5p [%t] %logger{30} : %replace(%m %kvp{DOUBLE}){''[\r\n]'', ''\\n''}%n%ex'

@@ -9,10 +9,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Mono;
 
-/**
- * Admits the reads of one whole list that may run at once, per caller and per instance, and refuses the next at once.
- * Such a read costs time in proportion to the company, so unbounded they would hold every connection of the pool.
- */
+// A whole-list read costs time in proportion to the company, so unbounded such reads would hold every connection of
+// the pool. The next one over the limit is refused at once rather than queued.
 class ConcurrentReadLimits {
 
   private final int readsPerCaller;

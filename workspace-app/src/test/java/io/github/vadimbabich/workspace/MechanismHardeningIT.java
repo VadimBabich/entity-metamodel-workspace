@@ -15,7 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
-/** Each database mechanism keeps its rule whatever a session brings: a temporary table, a setting, a mode. */
+// Each database mechanism keeps its rule whatever a session brings: a temporary table, a setting, a mode.
 @WorkspaceIntegrationTest
 class MechanismHardeningIT {
 

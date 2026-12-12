@@ -5,10 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * The folders below a root as whole levels. A search that found more folders than the limit was cut inside its
- * deepest level, so that level is left out and the tree says it was truncated.
- */
+// Whole levels only: a search the limit cut inside a level leaves that level out and marks the tree truncated.
 record BoundedTree(List<Entry> entries, boolean truncated) {
 
   record Entry(BranchFolder folder, int depth) {

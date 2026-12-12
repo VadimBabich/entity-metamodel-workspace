@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.folders;
 
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.itemPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.pageAt;
@@ -45,7 +46,6 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 @DisplayName("An item read by its id")
 class ItemByIdIT {
 
-  private static final String EVERYONE = "{}";
 
   @Autowired
   WebTestClient client;
