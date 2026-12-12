@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # End-to-end check of the local stack: seeds the demonstration data, then checks the identities, every user's
-# listings and refusals, the log lines, Prometheus's scrape and rules, and the dashboards' queries. Run after
+# listings and refusals, a folder created and renamed, the log lines, Prometheus's scrape and rules, and the
+# dashboards' queries. Run after
 # `./mvnw -B package -DskipTests`, from any directory:
 #
 #   deploy/compose/smoke-test.sh
@@ -43,6 +44,8 @@ readonly CLIENT_TRACEPARENT="00-${CLIENT_TRACE_ID}-b7ad6b7169203331-01"
 readonly ACME_TOP_LEVEL_FOLDERS=3
 readonly GLOBEX_TOP_LEVEL_FOLDERS=1
 readonly HANDBOOK_ITEMS='FOLDER:drafts,FILE:brief.txt,FILE:budget.txt'
+readonly WRITTEN_FOLDER_NAME='smoke-test'
+readonly MERGE_PATCH='application/merge-patch+json'
 
 readonly DOCUMENTATION_PATHS=(
   /openapi/workspace.yaml
@@ -118,6 +121,27 @@ if len(named_items) != 1:
     sys.exit("expected one item named " + wanted_name + ", found " + str(len(named_items)))
 
 print(named_items[0]["id"])
+'
+
+readonly ID_OF_THE_WRITTEN_FOLDER='
+import json
+import sys
+
+
+def main():
+    answer = json.load(sys.stdin)
+    folder_id = answer.get("id")
+
+    if folder_id is None:
+        folder_id = answer.get("existingItemId")
+
+    if folder_id is None:
+        sys.exit("the answer names neither a created folder nor the one that holds the name")
+
+    print(folder_id)
+
+
+main()
 '
 
 readonly ITEM_IDS='
@@ -689,6 +713,138 @@ check_wider_policy_inside() {
 nothing else"
 }
 
+api_write() {
+  local method="$1"
+  local access_token="$2"
+  local path="$3"
+  local content_type="$4"
+  local body="$5"
+  shift 5
+
+  http_call -X "${method}" \
+    -H "Authorization: Bearer ${access_token}" \
+    -H "Content-Type: ${content_type}" \
+    --data "${body}" \
+    "$@" \
+    "${API_URL}${path}"
+}
+
+post_written_folder() {
+  local access_token="$1"
+  local parent_id="$2"
+
+  api_write POST "${access_token}" "/api/v1/folders/${parent_id}/children" \
+    'application/json' "{\"name\": \"${WRITTEN_FOLDER_NAME}\"}"
+}
+
+# A later run finds the folder of the first: the 409 names it, as it does for a client that sent a create twice.
+written_folder_id() {
+  local access_token="$1"
+  local parent_id="$2"
+  local api_response
+  local response_status
+  local folder_id
+
+  if ! api_response="$(post_written_folder "${access_token}" "${parent_id}")"; then
+    fail "erin's POST of a folder did not complete"
+  fi
+
+  response_status="$(status_of "${api_response}")"
+  if ! is_one_of "${response_status}" 201 409; then
+    fail "erin's POST of a folder answered HTTP ${response_status}, expected 201, or 409 on a later run"
+  fi
+
+  if ! folder_id="$(body_of "${api_response}" | python3 -c "${ID_OF_THE_WRITTEN_FOLDER}")"; then
+    fail "erin's POST of a folder answered HTTP ${response_status} without the folder's id; the reason is above"
+  fi
+
+  printf '%s' "${folder_id}"
+}
+
+# Further arguments are passed to curl, for an If-Match header.
+rename_status() {
+  local access_token="$1"
+  local item_id="$2"
+  local new_name="$3"
+  shift 3
+  local api_response
+
+  if ! api_response="$(api_write PATCH "${access_token}" "/api/v1/items/${item_id}" \
+    "${MERGE_PATCH}" "{\"name\": \"${new_name}\"}" "$@")"; then
+    fail "the PATCH of item ${item_id} did not complete"
+  fi
+
+  status_of "${api_response}"
+}
+
+item_tag() {
+  local access_token="$1"
+  local item_id="$2"
+  local entity_tag
+
+  if ! entity_tag="$(curl -sS -o /dev/null \
+    --connect-timeout "${CONNECT_TIMEOUT_SECONDS}" --max-time "${REQUEST_TIMEOUT_SECONDS}" \
+    -w '%header{etag}' -H "Authorization: Bearer ${access_token}" "${API_URL}/api/v1/items/${item_id}")"; then
+    fail "the GET of item ${item_id} did not complete"
+  fi
+
+  if [ -z "${entity_tag}" ]; then
+    fail "the GET of item ${item_id} answered no ETag"
+  fi
+
+  printf '%s' "${entity_tag}"
+}
+
+# Leaves the folder under its first name, so a later run starts from the same state. The other name is this run's
+# own: a run stopped before the rename back leaves a folder under it, which no later run then meets.
+check_folder_writes() {
+  local renamed_name
+  local projects_id
+  local erin_token
+  local dave_token
+  local folder_id
+  local tag_read
+  local response_status
+  local api_response
+
+  renamed_name="${WRITTEN_FOLDER_NAME}-renamed-$(date +%s)"
+  projects_id="$(acme_folder_id projects)"
+  erin_token="$(token_for erin)"
+  folder_id="$(written_folder_id "${erin_token}" "${projects_id}")"
+  log_info "erin, holding the write role, creates a folder in alice's projects, or is told which one has the name"
+
+  tag_read="$(item_tag "${erin_token}" "${folder_id}")"
+
+  response_status="$(rename_status "${erin_token}" "${folder_id}" "${renamed_name}" \
+    -H "If-Match: ${tag_read}")"
+  if [ "${response_status}" != "200" ]; then
+    fail "erin's rename under the ETag just read answered HTTP ${response_status}, expected 200"
+  fi
+
+  response_status="$(rename_status "${erin_token}" "${folder_id}" "${WRITTEN_FOLDER_NAME}" \
+    -H "If-Match: ${tag_read}")"
+  if [ "${response_status}" != "412" ]; then
+    fail "erin's rename under the ETag from before the first rename answered HTTP ${response_status}, expected 412"
+  fi
+
+  response_status="$(rename_status "${erin_token}" "${folder_id}" "${WRITTEN_FOLDER_NAME}")"
+  if [ "${response_status}" != "200" ]; then
+    fail "erin's rename back, without If-Match, answered HTTP ${response_status}, expected 200"
+  fi
+  log_info "erin renames the folder under its ETag, is refused under the stale one (412), and renames it back"
+
+  dave_token="$(token_for dave)"
+  if ! api_response="$(post_written_folder "${dave_token}" "${projects_id}")"; then
+    fail "dave's POST of a folder did not complete"
+  fi
+
+  response_status="$(status_of "${api_response}")"
+  if [ "${response_status}" != "403" ]; then
+    fail "dave, holding the read role, was answered HTTP ${response_status} on creating a folder, expected 403"
+  fi
+  log_info "dave, holding the read role, creates nothing (403)"
+}
+
 check_stored_subject() {
   local alice_token
   local subject_in_token
@@ -1012,6 +1168,7 @@ main() {
   check_children
   check_subtree_and_tree
   check_wider_policy_inside
+  check_folder_writes
   check_stored_subject
   check_refusals
   check_log_lines

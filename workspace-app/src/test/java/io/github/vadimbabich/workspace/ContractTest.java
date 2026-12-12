@@ -60,6 +60,7 @@ class ContractTest {
         "get /api/v1/folders/{folderId}/tree",
         "get /api/v1/me/shared-items",
         "get /api/v1/items/{itemId}",
+        "patch /api/v1/items/{itemId}",
         "get /api/v1/files/{fileId}/versions");
   }
 
@@ -165,12 +166,25 @@ class ContractTest {
         .containsEntry("minLength", 1)
         .containsEntry("maxLength", 255);
 
-    for (String requestBody : List.of("NewFolder")) {
+    for (String requestBody : List.of("NewFolder", "ItemChanges")) {
       Map<?, ?> members = mapOf(mapOf(schemas().get(requestBody)).get("properties"));
 
       assertThat(entriesOf(mapOf(members.get("name"))))
           .as("the name of %s", requestBody)
           .containsEntry("$ref", SHARED_SCHEMA + "ItemName");
+    }
+  }
+
+  @Test
+  void aPatchIsAJsonMergePatch() {
+    for (Operation operation : ContractDocument.operations()) {
+      if ("patch".equals(operation.method())) {
+        Map<?, ?> requestBody = mapOf(operation.definition().get("requestBody"));
+
+        assertThat(Set.copyOf(mapOf(requestBody.get("content")).keySet()))
+            .as("%s %s", operation.method(), operation.path())
+            .isEqualTo(Set.of("application/merge-patch+json"));
+      }
     }
   }
 
@@ -337,7 +351,7 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(8).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(9).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
 

@@ -9,6 +9,7 @@ public final class ProblemTypes {
   public static final String INVALID_NAME = BASE + "invalid-name";
   public static final String FOLDER_TOO_DEEP = BASE + "folder-too-deep";
   public static final String NAME_TAKEN = BASE + "name-taken";
+  public static final String PRECONDITION_FAILED = BASE + "precondition-failed";
   public static final String INVALID_CURSOR = BASE + "invalid-cursor";
   public static final String CURSOR_OF_ANOTHER_QUERY = BASE + "cursor-of-another-query";
   public static final String UNSUPPORTED_SORT = BASE + "unsupported-sort";

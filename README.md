@@ -9,10 +9,12 @@ tags, permissions) built the way an adopter would build it: Spring Boot 4.2, Web
 PostgreSQL 19, an OpenAPI contract, Keycloak for identity. It is a demonstration, not a product, and
 is not published to any package registry.
 
-**Status:** first cut, read-only. Seven operations read the top-level folders, a folder's children,
-everything below a folder, its folder tree, one item by id with an ETag, the items shared with the
-caller, and a file's versions. A user sees only their company's items that their role and the access
-policies allow. Listings filter, search and page with a signed keyset cursor.
+**Status:** the first cut's reads, and the first two writes. Seven operations read the top-level
+folders, a folder's children, everything below a folder, its folder tree, one item by id with an
+ETag, the items shared with the caller, and a file's versions. Three write: create a folder, in a
+folder or at the top level, and rename an item. A user sees and changes only their company's items
+that their role and the access policies allow. Listings filter, search and page with a signed keyset
+cursor.
 [What it does not do yet](#what-it-does-not-do-yet) lists the gaps.
 
 ## Run it
@@ -110,6 +112,8 @@ What the first cut shows of the library, each backed by a test:
 | A join to a view over a set-returning function | shared with me, `acl.shared_permission`, `SharedItemsIT` |
 | Typed `gte`, `lt`, `in`, escaped `like`, and a parenthesised `or` that never widens the listing | `ListingFilterConditions`, `FilteredListingIT` |
 | `RenderedStatement.preview()` | every fragment's `DEBUG` line |
+| A one-row view as an entity, read with `one` | may the caller write at the top level, `acl.root_permission` as `RootPermission`, `FolderCreationIT` |
+| Metamodel property names in a partial update and its criteria | a rename's `Update` and `Criteria`, `NodeUpdatesImpl`, `ItemRenameIT` |
 
 Each fragment logs its typed queries as the library renders them, bound values withheld. They are
 the only loggers in the `directory` and `folders` packages, so this shows every typed query:
@@ -136,11 +140,19 @@ docs/                 documentation and code styles
 
 ## What it does not do yet
 
-- **Reads only.** No upload, download, rename, move, trash or policy operation; the demonstration
-  folders and policies come from the compose seed.
+- **Two writes only:** create a folder and rename an item. No upload, download, move, trash or
+  policy operation; the demonstration files and policies come from the compose seed.
+- **Folding joins cases and Unicode forms, not look-alikes:** `Invoice` holds `invoice`, but a
+  full-width or Cyrillic `A` is another letter, and Turkish `İ` does not fold to `i`.
+- **A write leaves no audit record.** A rename overwrites the previous name, and no log line or
+  table says who changed what.
+- **Folders nest 100 deep** (`workspace.folders.greatest-depth`); a folder at that depth takes no
+  folder and answers 422 `folder-too-deep`.
 - **Paging gives no snapshot.** An item renamed or moved between pages may be skipped or listed
   twice; a cursor whose item was trashed answers `invalid-cursor`.
-- **A subtree page reads the whole subtree**, so its cost grows with the items below the folder.
+- **A subtree page reads the whole subtree**, so its cost grows with the items below the folder,
+  and steeply with depth: about 0.1 s for a chain of 100 empty folders, 1 s with ten files in each.
+  Any caller with the `write` role can now build such a chain.
 - **The shared list reads the company's live items on every page:** about 60 ms with 10,000 of
   20,000 items shared, 290 ms with 50,000 of 100,000. For both, one caller runs one such read at a
   time and an instance three; the next gets 429 or 503 with `Retry-After`.
