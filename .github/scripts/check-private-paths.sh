@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
 #
-# Fails when a private path is tracked, is staged for the next commit, or is added by commits about
-# to be pushed.
+# Fails when a private path (_doc/ or a maintainer-local agent file) is staged, or added by any commit in
+# history or about to be pushed. .gitignore keeps them out; this is the backstop for a forced add.
 #
 # Usage:
 #   check-private-paths.sh                       # every path in history (Guards workflow)
 #   check-private-paths.sh staged                # staged files only (pre-commit hook, commit gate)
 #   check-private-paths.sh range <rev-list args> # files the given commits add (pre-push hook)
-#
-# The private side of this repository is _doc/ and the maintainer-local agent files. .gitignore is
-# the first guard; this script is the backstop for a forced add.
 
 set -euo pipefail
 
@@ -46,9 +43,8 @@ staged_paths() {
   fi
 }
 
-# Each flag closes a way past --diff-filter=A: --no-renames, a move into _doc/ listed as a rename;
-# -m, a merge commit that adds a file itself (merges list no files by default); --root, the first
-# commit, which log.showRoot=false would hide.
+# Each flag closes a way past --diff-filter=A: --no-renames, a move into _doc/ listed as a rename; -m, a file
+# added by a merge commit itself; --root, the first commit, which log.showRoot=false would hide.
 added_paths() {
   local added_path_lines
 
@@ -60,7 +56,7 @@ added_paths() {
   printf '%s\n' "${added_path_lines}" | sort -u
 }
 
-# A file committed and removed again leaves a clean tip and stays in public history all the same.
+# A file committed and removed again leaves a clean tip but stays in public history.
 history_paths() {
   added_paths --all
 }

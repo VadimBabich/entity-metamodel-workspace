@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 #
-# Fails when a threshold-coloured dashboard panel is not bound to the alert rule watching what it shows: such a
-# panel colours at a limit no rule shares, so it stays green while the alert fires or turns red with none.
-# A coloured panel names its rule in an `alert:` description line and reads that rule's metric family, or names
-# a `limit:` and colours on a family no alert rule watches. The family a panel colours on is the first selector of
-# its first target: verdict panels append `up` only as a guard. Threshold values are not compared. A rule's
-# expression is read from its one `expr:` line, so a rule written otherwise is refused rather than skipped.
+# Fails when a threshold-coloured panel is not bound to the alert rule watching what it shows: such a panel stays
+# green while the alert fires, or turns red with none firing. A coloured panel names its rule in an `alert:`
+# description line and reads that rule's metric family, or names a `limit:` on a family no rule watches.
+# The family is the first selector of the first target, since verdict panels append `up` only as a guard.
+# Threshold values are not compared. A rule whose expression is not on one `expr:` line is refused, not skipped.
 #
 # Usage:
 #   check-dashboard-alerts.sh                             # the committed dashboards and alert rules
@@ -21,113 +20,185 @@ readonly UNBOUND_PANELS='
 import json, re, sys
 
 FAMILY = re.compile(r"([a-zA-Z_:][a-zA-Z0-9_:]*)\s*\{")
+ALERT_LINE = re.compile(r"^\s*-\s*alert:\s*(\S+)")
+EXPRESSION_LINE = re.compile(r"^\s*expr:\s*(.+)$")
+UNREADABLE_INPUT = 2
+
+
+def fail_unreadable(message):
+    print(message, file=sys.stderr)
+    sys.exit(UNREADABLE_INPUT)
+
 
 def families(expression):
     return set(FAMILY.findall(expression))
 
-def alert_rules(path):
+
+def alert_rules(rule_path):
     rules = {}
     current_alert = None
-    with open(path) as rule_file:
+
+    with open(rule_path) as rule_file:
         for line in rule_file:
-            alert = re.match(r"^\s*-\s*alert:\s*(\S+)", line)
-            expression = re.match(r"^\s*expr:\s*(.+)$", line)
-            if alert:
-                current_alert = alert.group(1)
-            elif expression and current_alert:
-                rules[current_alert] = families(expression.group(1))
+            alert_match = ALERT_LINE.match(line)
+            expression_match = EXPRESSION_LINE.match(line)
+
+            if alert_match:
+                current_alert = alert_match.group(1)
+            elif expression_match and current_alert:
+                rules[current_alert] = families(expression_match.group(1))
                 current_alert = None
+
     return rules
 
-def header_value(description, key):
-    for line in description.splitlines():
-        if line.startswith(key + ":"):
-            return line[len(key) + 1:].strip()
-    return None
 
-def is_threshold_coloured(panel):
-    steps = panel.get("fieldConfig", {}).get("defaults", {}).get("thresholds", {}).get("steps", [])
-    return any(step.get("value") is not None for step in steps)
+def checked_alert_rules(rule_path):
+    try:
+        rules = alert_rules(rule_path)
+    except OSError as error:
+        fail_unreadable("%s: %s" % (rule_path, error))
 
-def panel_families(panel):
-    read = set()
-    for target in panel.get("targets", []):
-        read |= families(target.get("expr", ""))
-    return read
+    if not rules:
+        fail_unreadable("no alert rule in %s" % rule_path)
 
-def coloured_family(panel):
-    targets = panel.get("targets", [])
-    if not targets:
-        return None
-    selectors = FAMILY.findall(targets[0].get("expr", ""))
-    if not selectors:
-        return None
-    return selectors[0]
+    for alert_name, watched_families in sorted(rules.items()):
+        if not watched_families:
+            fail_unreadable("%s: no metric selector read from the expr of %s; write it on one line"
+                            % (rule_path, alert_name))
 
-def problems_of(panel, rules):
-    title = panel.get("title", "(untitled)")
-    description = panel.get("description") or ""
-    alert = header_value(description, "alert")
-    limit = header_value(description, "limit")
-    read = panel_families(panel)
+    return rules
 
-    if alert is None and limit is None:
-        return ["%s: coloured, but names neither alert: nor limit:" % title]
 
-    if alert is not None:
-        if alert not in rules:
-            return ["%s: alert: %s is not a rule in the rule source" % (title, alert)]
-        if not rules[alert] <= read:
-            return ["%s: does not read %s, the family of %s" % (title, ", ".join(sorted(rules[alert])), alert)]
-        return []
+def loaded_dashboard(dashboard_path):
+    try:
+        with open(dashboard_path) as dashboard_file:
+            return json.load(dashboard_file)
+    except (OSError, json.JSONDecodeError) as error:
+        fail_unreadable("%s: %s" % (dashboard_path, error))
 
-    coloured = coloured_family(panel)
-    watching = sorted(name for name, watched in rules.items() if coloured in watched)
-    if watching:
-        return ["%s: limit: on a family %s watches; bind it with alert:" % (title, ", ".join(watching))]
-    return []
-
-try:
-    rules = alert_rules(sys.argv[1])
-except OSError as error:
-    print("%s: %s" % (sys.argv[1], error), file=sys.stderr)
-    sys.exit(2)
-
-if not rules:
-    print("no alert rule in %s" % sys.argv[1], file=sys.stderr)
-    sys.exit(2)
-
-for name, watched in sorted(rules.items()):
-    if not watched:
-        print("%s: no metric selector read from the expr of %s; write it on one line" % (sys.argv[1], name),
-              file=sys.stderr)
-        sys.exit(2)
 
 def every_panel(dashboard):
     for panel in dashboard.get("panels", []):
         yield panel
+
         for row_panel in panel.get("panels", []):
             yield row_panel
 
-coloured_panels = 0
 
-for path in sys.argv[2:]:
-    try:
-        with open(path) as dashboard_file:
-            dashboard = json.load(dashboard_file)
-    except (OSError, json.JSONDecodeError) as error:
-        print("%s: %s" % (path, error), file=sys.stderr)
-        sys.exit(2)
+def is_threshold_coloured(panel):
+    field_defaults = panel.get("fieldConfig", {}).get("defaults", {})
+    threshold_steps = field_defaults.get("thresholds", {}).get("steps", [])
 
-    for panel in every_panel(dashboard):
-        if is_threshold_coloured(panel):
+    for step in threshold_steps:
+        if step.get("value") is not None:
+            return True
+
+    return False
+
+
+def header_value(description, key):
+    prefix = key + ":"
+
+    for line in description.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):].strip()
+
+    return None
+
+
+def panel_families(panel):
+    read_families = set()
+
+    for target in panel.get("targets", []):
+        read_families |= families(target.get("expr", ""))
+
+    return read_families
+
+
+def coloured_family(panel):
+    targets = panel.get("targets", [])
+
+    if not targets:
+        return None
+
+    selectors = FAMILY.findall(targets[0].get("expr", ""))
+
+    if not selectors:
+        return None
+
+    return selectors[0]
+
+
+def rules_watching(family, rules):
+    watching_alerts = []
+
+    for alert_name, watched_families in sorted(rules.items()):
+        if family in watched_families:
+            watching_alerts.append(alert_name)
+
+    return watching_alerts
+
+
+def alert_problems(title, alert_name, rules, read_families):
+    if alert_name not in rules:
+        return ["%s: alert: %s is not a rule in the rule source" % (title, alert_name)]
+
+    alert_families = rules[alert_name]
+
+    if not alert_families <= read_families:
+        missing_families = ", ".join(sorted(alert_families))
+        return ["%s: does not read %s, the family of %s" % (title, missing_families, alert_name)]
+
+    return []
+
+
+def limit_problems(title, panel, rules):
+    watching_alerts = rules_watching(coloured_family(panel), rules)
+
+    if watching_alerts:
+        return ["%s: limit: on a family %s watches; bind it with alert:" % (title, ", ".join(watching_alerts))]
+
+    return []
+
+
+def problems_of(panel, rules):
+    title = panel.get("title", "(untitled)")
+    description = panel.get("description") or ""
+    alert_name = header_value(description, "alert")
+    limit = header_value(description, "limit")
+
+    if alert_name is None and limit is None:
+        return ["%s: coloured, but names neither alert: nor limit:" % title]
+
+    if alert_name is not None:
+        return alert_problems(title, alert_name, rules, panel_families(panel))
+
+    return limit_problems(title, panel, rules)
+
+
+def main():
+    rule_path = sys.argv[1]
+    dashboard_paths = sys.argv[2:]
+    rules = checked_alert_rules(rule_path)
+    coloured_panels = 0
+
+    for dashboard_path in dashboard_paths:
+        dashboard = loaded_dashboard(dashboard_path)
+
+        for panel in every_panel(dashboard):
+            if not is_threshold_coloured(panel):
+                continue
+
             coloured_panels += 1
-            for problem in problems_of(panel, rules):
-                print("%s: %s" % (path, problem))
 
-if coloured_panels == 0:
-    print("no threshold-coloured panel in %s" % " ".join(sys.argv[2:]), file=sys.stderr)
-    sys.exit(2)
+            for problem in problems_of(panel, rules):
+                print("%s: %s" % (dashboard_path, problem))
+
+    if coloured_panels == 0:
+        fail_unreadable("no threshold-coloured panel in %s" % " ".join(dashboard_paths))
+
+
+main()
 '
 
 log_ok() {

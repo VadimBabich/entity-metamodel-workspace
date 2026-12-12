@@ -17,30 +17,72 @@ readonly USAGE_ERROR=2
 readonly PROBLEMS='
 import json, sys
 
-try:
-    realm = json.load(open(sys.argv[1]))
-except json.JSONDecodeError as error:
-    print("not JSON: %s" % error, file=sys.stderr)
-    sys.exit(2)
+KEY_PROVIDER_COMPONENT = "org.keycloak.keys.KeyProvider"
+SUB_CARRYING_SCOPE = "basic"
+UNREADABLE_INPUT = 2
 
-scope_names = []
-for scope in realm.get("clientScopes", []):
-    scope_names.append(scope.get("name"))
-if "basic" not in scope_names:
-    print("no basic client scope: tokens would carry no sub")
 
-key_providers = realm.get("components", {}).get("org.keycloak.keys.KeyProvider", [])
-if key_providers:
-    print("%d key provider component(s): the export came from the server" % len(key_providers))
+def loaded_realm(export_path):
+    try:
+        with open(export_path) as export_file:
+            return json.load(export_file)
+    except json.JSONDecodeError as error:
+        print("not JSON: %s" % error, file=sys.stderr)
+        sys.exit(UNREADABLE_INPUT)
 
-if "privateKey" in json.dumps(realm):
-    print("a privateKey value")
 
-for client in realm.get("clients", []):
-    if client.get("secret") is not None:
-        print("client %s carries a secret" % client.get("clientId"))
-    if client.get("serviceAccountsEnabled"):
-        print("client %s has a service account" % client.get("clientId"))
+def scope_problems(realm):
+    scope_names = set()
+
+    for scope in realm.get("clientScopes", []):
+        scope_names.add(scope.get("name"))
+
+    if SUB_CARRYING_SCOPE not in scope_names:
+        return ["no basic client scope: tokens would carry no sub"]
+
+    return []
+
+
+def key_problems(realm):
+    problems = []
+    components = realm.get("components", {})
+    key_providers = components.get(KEY_PROVIDER_COMPONENT, [])
+
+    if key_providers:
+        problems.append("%d key provider component(s): the export came from the server" % len(key_providers))
+
+    serialized_realm = json.dumps(realm)
+
+    if "privateKey" in serialized_realm:
+        problems.append("a privateKey value")
+
+    return problems
+
+
+def client_problems(realm):
+    problems = []
+
+    for client in realm.get("clients", []):
+        client_id = client.get("clientId")
+
+        if client.get("secret") is not None:
+            problems.append("client %s carries a secret" % client_id)
+
+        if client.get("serviceAccountsEnabled"):
+            problems.append("client %s has a service account" % client_id)
+
+    return problems
+
+
+def main():
+    realm = loaded_realm(sys.argv[1])
+    problems = scope_problems(realm) + key_problems(realm) + client_problems(realm)
+
+    for problem in problems:
+        print(problem)
+
+
+main()
 '
 
 if [ "$#" -gt 1 ]; then

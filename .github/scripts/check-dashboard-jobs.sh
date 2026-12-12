@@ -18,41 +18,92 @@ readonly USAGE_ERROR=2
 readonly UNDEFINED_JOBS='
 import json, re, sys
 
-with open(sys.argv[1]) as scrape_file:
-    defined = set(re.findall(r"^\s*-\s*job_name:\s*[\"\x27]?([^\"\x27\s#]+)", scrape_file.read(), re.M))
-if not defined:
-    print("no job_name in %s" % sys.argv[1], file=sys.stderr)
-    sys.exit(2)
+JOB_NAME_LINE = re.compile(r"^\s*-\s*job_name:\s*[\"\x27]?([^\"\x27\s#]+)", re.MULTILINE)
+LITERAL_JOB_MATCHER = re.compile(r"\bjob\s*=\s*\"([^\"$]+)\"")
+UNREADABLE_INPUT = 2
+
+
+def fail_unreadable(message):
+    print(message, file=sys.stderr)
+    sys.exit(UNREADABLE_INPUT)
+
+
+def defined_jobs(scrape_config_path):
+    try:
+        with open(scrape_config_path) as scrape_file:
+            scrape_config = scrape_file.read()
+    except OSError as error:
+        fail_unreadable("%s: %s" % (scrape_config_path, error))
+
+    job_names = set(JOB_NAME_LINE.findall(scrape_config))
+
+    if not job_names:
+        fail_unreadable("no job_name in %s" % scrape_config_path)
+
+    return job_names
+
+
+def loaded_dashboard(dashboard_path):
+    try:
+        with open(dashboard_path) as dashboard_file:
+            return json.load(dashboard_file)
+    except (OSError, json.JSONDecodeError) as error:
+        fail_unreadable("%s: %s" % (dashboard_path, error))
+
 
 def expressions(node):
     if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "expr" and isinstance(value, str):
-                yield value
+        for key, child in node.items():
+            if key == "expr" and isinstance(child, str):
+                yield child
             else:
-                yield from expressions(value)
+                yield from expressions(child)
     elif isinstance(node, list):
-        for item in node:
-            yield from expressions(item)
+        for child in node:
+            yield from expressions(child)
 
-for path in sys.argv[2:]:
-    try:
-        with open(path) as dashboard_file:
-            dashboard = json.load(dashboard_file)
-    except (OSError, json.JSONDecodeError) as error:
-        print("%s: %s" % (path, error), file=sys.stderr)
-        sys.exit(2)
 
-    used = set()
-    for variable in dashboard.get("templating", {}).get("list", []):
-        if variable.get("name") == "job":
-            for option in variable.get("options", []):
-                used.add(option.get("value"))
-    for expr in expressions(dashboard):
-        used.update(re.findall(r"\bjob\s*=\s*\"([^\"$]+)\"", expr))
+def job_variable_options(dashboard):
+    option_jobs = set()
+    variables = dashboard.get("templating", {}).get("list", [])
 
-    for job in sorted(used - defined):
-        print("%s: job %s" % (path, job))
+    for variable in variables:
+        if variable.get("name") != "job":
+            continue
+
+        for option in variable.get("options", []):
+            option_job = option.get("value")
+
+            if option_job is not None:
+                option_jobs.add(option_job)
+
+    return option_jobs
+
+
+def literal_job_matchers(dashboard):
+    matched_jobs = set()
+
+    for expression in expressions(dashboard):
+        matched_jobs.update(LITERAL_JOB_MATCHER.findall(expression))
+
+    return matched_jobs
+
+
+def main():
+    scrape_config_path = sys.argv[1]
+    dashboard_paths = sys.argv[2:]
+    known_jobs = defined_jobs(scrape_config_path)
+
+    for dashboard_path in dashboard_paths:
+        dashboard = loaded_dashboard(dashboard_path)
+        named_jobs = job_variable_options(dashboard) | literal_job_matchers(dashboard)
+        undefined_jobs = sorted(named_jobs - known_jobs)
+
+        for undefined_job in undefined_jobs:
+            print("%s: job %s" % (dashboard_path, undefined_job))
+
+
+main()
 '
 
 log_ok() {
