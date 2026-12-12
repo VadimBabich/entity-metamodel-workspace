@@ -10,6 +10,7 @@ import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
+import java.beans.PropertyEditorSupport;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -130,5 +131,15 @@ class FoldersController implements FoldersApi {
     }
 
     return new FolderTree(folders, boundedTree.truncated());
+  }
+
+  // Spring splits a lone query value on commas when it binds a list. A metadata value may hold commas, so each value
+  // stays whole; repeating the parameter is how a request names several pairs.
+  private static final class WholeQueryValues extends PropertyEditorSupport {
+
+    @Override
+    public void setAsText(String queryValue) {
+      setValue(List.of(queryValue));
+    }
   }
 }

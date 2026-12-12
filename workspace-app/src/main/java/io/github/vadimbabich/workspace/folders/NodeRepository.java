@@ -317,4 +317,7 @@ class NodeQueriesImpl implements NodeQueries {
 
     return new BranchFolder(folder.id(), folder.parentId(), folder.name(), branch.hasSubfolders());
   }
+
+  record FolderInTree(Long id, Long parentId, String name) {
+  }
 }
