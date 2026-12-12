@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.web;
 
 import io.github.vadimbabich.workspace.WorkspaceApplication;
+import io.github.vadimbabich.workspace.web.error.InvalidInput;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.util.HashSet;
@@ -19,8 +20,6 @@ import org.springframework.web.server.ServerWebExchange;
 // Scoped to this application: unscoped, the advice also refuses the actuator's own parameters.
 @ControllerAdvice(basePackageClasses = WorkspaceApplication.class)
 class DeclaredQueryParameters {
-
-  private static final String REFUSED_PARAMETER = "parameter";
 
   private final Map<HandlerMethod, Set<String>> declaredNamesByOperation = new ConcurrentHashMap<>();
 
@@ -60,9 +59,8 @@ class DeclaredQueryParameters {
   }
 
   private static ProblemConditionException refusalNaming(String undeclaredName) {
-    ProblemConditionException refusal = new ProblemConditionException(ProblemCondition.INVALID_REQUEST);
-    refusal.getBody().setProperty(REFUSED_PARAMETER, undeclaredName);
+    InvalidInput undeclaredParameter = InvalidInput.undeclaredParameter(undeclaredName);
 
-    return refusal;
+    return ProblemConditionException.invalidAt(ProblemCondition.INVALID_REQUEST, undeclaredParameter);
   }
 }

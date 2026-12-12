@@ -189,7 +189,10 @@ class FilteredListingIT {
           .expectStatus().isEqualTo(HttpStatus.BAD_REQUEST)
           .expectBody()
           .jsonPath("$.type").isEqualTo(INVALID_REQUEST)
-          .jsonPath("$.parameter").isEqualTo(refusedName);
+          .jsonPath("$.errors.length()").isEqualTo(1)
+          .jsonPath("$.errors[0].parameter").isEqualTo(refusedName)
+          .jsonPath("$.errors[0].detail").isNotEmpty()
+          .jsonPath("$.parameter").doesNotExist();
     }
   }
 
@@ -207,7 +210,7 @@ class FilteredListingIT {
         .expectStatus().isEqualTo(HttpStatus.BAD_REQUEST)
         .expectBody()
         .jsonPath("$.type").isEqualTo(INVALID_REQUEST)
-        .jsonPath("$.parameter").doesNotExist();
+        .jsonPath("$.errors").doesNotExist();
   }
 
   @Test

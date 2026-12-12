@@ -102,8 +102,8 @@ unfiltered cursor stays valid when the API gains a filter.
 
 ### Query parameters
 
-An undeclared parameter is 400 `invalid-request`, named in the `parameter` member, so a misspelt
-filter never acts as no filter. The actuator keeps its own parameters.
+An undeclared parameter is 400 `invalid-request`, named by an `errors` entry, so a misspelt filter
+never acts as no filter. The actuator keeps its own parameters.
 
 ### Filters
 
