@@ -14,8 +14,12 @@ import io.github.vadimbabich.workspace.domain.CallerCapabilities;
 import io.github.vadimbabich.workspace.domain.FolderBranch;
 import io.github.vadimbabich.workspace.domain.FolderBranch__;
 import io.github.vadimbabich.workspace.domain.Node;
+import io.github.vadimbabich.workspace.domain.NodeDepth;
+import io.github.vadimbabich.workspace.domain.NodeDepth__;
 import io.github.vadimbabich.workspace.domain.NodePermission__;
 import io.github.vadimbabich.workspace.domain.Node__;
+import io.github.vadimbabich.workspace.domain.RootPermission;
+import io.github.vadimbabich.workspace.domain.RootPermission__;
 import io.github.vadimbabich.workspace.domain.SharedPermission__;
 import io.github.vadimbabich.workspace.domain.SubtreePermission__;
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
@@ -26,6 +30,7 @@ import io.github.vadimbabich.workspace.query.ListingFilterConditions;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.ListingKeyset;
 import io.github.vadimbabich.workspace.query.ListingOrder;
+import io.github.vadimbabich.workspace.query.NameFold;
 import io.github.vadimbabich.workspace.query.PermissionConditions;
 import io.github.vadimbabich.workspace.query.TreeMembership;
 import java.util.List;
@@ -35,16 +40,21 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
+import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.repository.Repository;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-interface NodeRepository extends Repository<Node, Long>, NodeQueries {
+interface NodeRepository extends Repository<Node, Long>, NodeQueries, NodeUpdates {
 }
 
 interface NodeQueries {
 
   Mono<Long> rootOf(long companyId);
+
+  Mono<RootPermission> rootPermission(long companyId);
+
+  Mono<Integer> depthOf(long companyId, long nodeId);
 
   Mono<Boolean> isListableFolder(long companyId, long folderId);
 
@@ -57,6 +67,8 @@ interface NodeQueries {
   Mono<Boolean> isVisibleItem(long companyId, long nodeId);
 
   Mono<VisibleNode> visibleItem(long companyId, long nodeId);
+
+  Mono<Long> visibleChildNamed(long companyId, long folderId, String name);
 
   Mono<List<BranchFolder>> listableFoldersBelow(long companyId, long folderId, int depth, int foldersSought);
 }
@@ -91,6 +103,35 @@ class NodeQueriesImpl implements NodeQueries {
 
     return executor.one(root)
         .map(rootFolder -> Objects.requireNonNull(rootFolder.id()));
+  }
+
+  @Override
+  public Mono<RootPermission> rootPermission(long companyId) {
+    FluentSelect<RootPermission> permissionOnTheRoot = FluentSelect.from(RootPermission__.ENTITY)
+        .where(RootPermission__.COMPANY_ID.is(companyId));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "rootPermission")
+        .addKeyValue("companyId", companyId)
+        .addKeyValue("sqlPreview", () -> renderer.render(permissionOnTheRoot).preview())
+        .log("query");
+
+    return executor.one(permissionOnTheRoot);
+  }
+
+  @Override
+  public Mono<Integer> depthOf(long companyId, long nodeId) {
+    FluentSelect<NodeDepth> depthOfTheItem = FluentSelect.from(NodeDepth__.ENTITY)
+        .where(NodeDepth__.COMPANY_ID.is(companyId).and(NodeDepth__.NODE_ID.is(nodeId)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "depthOf")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.render(depthOfTheItem).preview())
+        .log("query");
+
+    return executor.one(depthOfTheItem)
+        .map(NodeDepth::depth);
   }
 
   @Override
@@ -166,6 +207,21 @@ class NodeQueriesImpl implements NodeQueries {
   }
 
   @Override
+  public Mono<Long> visibleChildNamed(long companyId, long folderId, String name) {
+    FluentSelect<Node> visibleChild = withPermissions()
+        .where(visibleLiveChildOf(companyId, folderId).and(NameFold.isTheSameNameAs(name)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "visibleChildNamed")
+        .addKeyValue("folderId", folderId)
+        .addKeyValue("sqlPreview", () -> renderer.render(visibleChild).preview())
+        .log("query");
+
+    return executor.one(visibleChild)
+        .map(child -> Objects.requireNonNull(child.id()));
+  }
+
+  @Override
   public Mono<List<BranchFolder>> listableFoldersBelow(long companyId, long folderId, int depth, int foldersSought) {
     Condition inTheTree = Node__.COMPANY_ID.is(companyId)
         .and(TreeMembership.isAListableFolderBelow(folderId, depth, foldersSought));
@@ -213,10 +269,8 @@ class NodeQueriesImpl implements NodeQueries {
   }
 
   private static FluentSelect<Node> visibleChildrenIn(ListedFolder folder) {
-    Condition liveChildren = liveIn(folder.companyId())
-        .and(Node__.PARENT_ID.is(folder.folderId()));
     FluentSelect<Node> visibleChildren = withPermissions()
-        .where(liveChildren.and(NodePermission__.VISIBLE.is(true)));
+        .where(visibleLiveChildOf(folder.companyId(), folder.folderId()));
 
     return switch (folder.scope()) {
       case TopLevel _ -> visibleChildren.where(Node__.KIND_RANK.is(Node.FOLDER));
@@ -274,6 +328,12 @@ class NodeQueriesImpl implements NodeQueries {
         .and(Node__.DELETED_AT.isNull());
   }
 
+  private static Condition visibleLiveChildOf(long companyId, long folderId) {
+    return liveIn(companyId)
+        .and(Node__.PARENT_ID.is(folderId))
+        .and(NodePermission__.VISIBLE.is(true));
+  }
+
   private static Condition visibleLiveItem(long companyId, long nodeId) {
     return liveIn(companyId)
         .and(Node__.ID.is(nodeId))
@@ -319,5 +379,28 @@ class NodeQueriesImpl implements NodeQueries {
   }
 
   record FolderInTree(Long id, Long parentId, String name) {
+  }
+}
+
+interface NodeUpdates {
+
+  Mono<Long> insertFolder(long companyId, long folderId, ItemName name, String creator);
+}
+
+@Component
+class NodeUpdatesImpl implements NodeUpdates {
+
+  private final R2dbcEntityTemplate entityTemplate;
+
+  NodeUpdatesImpl(R2dbcEntityTemplate entityTemplate) {
+    this.entityTemplate = entityTemplate;
+  }
+
+  @Override
+  public Mono<Long> insertFolder(long companyId, long folderId, ItemName name, String creator) {
+    Node newFolder = Node.newFolder(companyId, folderId, name.text(), creator);
+
+    return entityTemplate.insert(newFolder)
+        .map(insertedFolder -> Objects.requireNonNull(insertedFolder.id()));
   }
 }

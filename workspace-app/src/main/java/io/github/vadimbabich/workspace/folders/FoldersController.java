@@ -2,8 +2,10 @@ package io.github.vadimbabich.workspace.folders;
 
 import io.github.vadimbabich.workspace.contract.api.FoldersApi;
 import io.github.vadimbabich.workspace.contract.model.FolderTree;
+import io.github.vadimbabich.workspace.contract.model.Item;
 import io.github.vadimbabich.workspace.contract.model.ListingSortKey;
 import io.github.vadimbabich.workspace.contract.model.MediaKind;
+import io.github.vadimbabich.workspace.contract.model.NewFolder;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
 import io.github.vadimbabich.workspace.contract.model.TreeFolder;
 import io.github.vadimbabich.workspace.identity.Caller;
@@ -27,11 +29,17 @@ class FoldersController implements FoldersApi {
   private final FolderListingService listing;
   private final FolderTreeService trees;
   private final SubtreeReadLimits subtreeReads;
+  private final ItemWrites writes;
+  private final ItemRepresentations representations;
 
-  FoldersController(FolderListingService listing, FolderTreeService trees, SubtreeReadLimits subtreeReads) {
+  FoldersController(
+      FolderListingService listing, FolderTreeService trees, SubtreeReadLimits subtreeReads,
+      ItemWrites writes, ItemRepresentations representations) {
     this.listing = listing;
     this.trees = trees;
     this.subtreeReads = subtreeReads;
+    this.writes = writes;
+    this.representations = representations;
   }
 
   @InitBinder("metadata")
@@ -110,6 +118,27 @@ class FoldersController implements FoldersApi {
     return Caller.current()
         .flatMap(caller -> trees.treeBelow(caller, storedFolderId, depth))
         .map(FoldersController::treeOf);
+  }
+
+  @Override
+  public Mono<Item> createTopLevelFolder(Mono<NewFolder> newFolder, ServerWebExchange exchange) {
+    Mono<ItemName> requestedName = newFolder.map(folder -> new ItemName(folder.getName()));
+
+    return Caller.current()
+        .zipWith(requestedName, writes::createTopLevelFolder)
+        .flatMap(creation -> creation)
+        .map(createdFolder -> representations.created(createdFolder, exchange));
+  }
+
+  @Override
+  public Mono<Item> createFolder(String folderId, Mono<NewFolder> newFolder, ServerWebExchange exchange) {
+    long storedFolderId = WireIdentifiers.storedIdOf(folderId);
+    Mono<ItemName> requestedName = newFolder.map(folder -> new ItemName(folder.getName()));
+
+    return Caller.current()
+        .zipWith(requestedName, (caller, name) -> writes.createFolderIn(caller, storedFolderId, name))
+        .flatMap(creation -> creation)
+        .map(createdFolder -> representations.created(createdFolder, exchange));
   }
 
   private Mono<VisibleNodePage> admittedDescendants(

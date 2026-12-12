@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
 @DisplayName("The configured limits of the tree and of whole-list reads refuse values that would disable them")
 class LimitPropertiesTest {
@@ -21,6 +23,22 @@ class LimitPropertiesTest {
     assertThatThrownBy(() -> new TreeProperties(0))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("workspace.tree.folder-limit");
+  }
+
+  @Test
+  @DisplayName("folders nest at least one deep, and no deeper than a subtree read was measured to stay quick at")
+  void foldersNestNoDeeperThanASubtreeReadStaysQuickAt() {
+    FolderProperties unconfigured = new Binder(new MapConfigurationPropertySource())
+        .bindOrCreate("workspace.folders", FolderProperties.class);
+
+    assertThat(new FolderProperties(1).greatestDepth()).isEqualTo(1);
+    assertThat(unconfigured.greatestDepth()).as("the default is the deepest the setting takes").isEqualTo(100);
+    assertThatThrownBy(() -> new FolderProperties(0))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.folders.greatest-depth");
+    assertThatThrownBy(() -> new FolderProperties(101))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.folders.greatest-depth");
   }
 
   @Test

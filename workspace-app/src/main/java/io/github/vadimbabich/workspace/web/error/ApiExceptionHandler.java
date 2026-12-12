@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.web.error;
 
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
@@ -10,6 +11,7 @@ import org.springframework.web.reactive.result.method.annotation.ResponseEntityE
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.exc.UnrecognizedPropertyException;
 
 @RestControllerAdvice
 class ApiExceptionHandler extends ResponseEntityExceptionHandler {
@@ -38,6 +40,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     while (cause != null) {
       if (cause instanceof ProblemConditionException refusal) {
         return answeredWith(refusal, headers, exchange);
+      }
+
+      if (cause instanceof UnrecognizedPropertyException unknownMember) {
+        List<InvalidInput> invalidParts = List.of(InvalidInput.unknownMember(unknownMember));
+
+        exception.getBody().setProperty(ProblemConditionException.ERRORS, invalidParts);
       }
 
       cause = cause.getCause();

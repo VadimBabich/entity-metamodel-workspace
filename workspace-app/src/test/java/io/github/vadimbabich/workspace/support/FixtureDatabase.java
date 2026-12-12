@@ -5,12 +5,16 @@ import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
 import io.r2dbc.spi.Result;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Callable;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.r2dbc.core.DatabaseClient.GenericExecuteSpec;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuple2;
 
 public final class FixtureDatabase {
 
@@ -48,6 +52,62 @@ public final class FixtureDatabase {
 
   public static Mono<Void> close(Connection connection) {
     return Mono.from(connection.close());
+  }
+
+  /**
+   * Runs a blocking request behind another transaction that holds the statement open, takes the given step once the
+   * request waits for a lock, then rolls back.
+   */
+  public <T> Mono<T> answeredOnceTheOtherRolledBack(
+      String heldStatement, Mono<Void> stepWhileTheRequestWaits, Callable<T> blockingRequest) {
+    return Mono.usingWhen(
+        openConnection(),
+        other -> answeredBehind(
+            other, heldStatement, stepWhileTheRequestWaits, Mono.from(other.rollbackTransaction()), blockingRequest),
+        FixtureDatabase::close);
+  }
+
+  /** As {@link #answeredOnceTheOtherRolledBack}, but the other transaction commits. */
+  public <T> Mono<T> answeredOnceTheOtherCommitted(String heldStatement, Callable<T> blockingRequest) {
+    return Mono.usingWhen(
+        openConnection(),
+        other -> answeredBehind(
+            other, heldStatement, Mono.empty(), Mono.from(other.commitTransaction()), blockingRequest),
+        FixtureDatabase::close);
+  }
+
+  private <T> Mono<T> answeredBehind(
+      Connection other, String heldStatement, Mono<Void> stepWhileTheRequestWaits, Mono<Void> otherEnded,
+      Callable<T> blockingRequest) {
+    Mono<Void> statementHeldOpen = Mono.from(other.beginTransaction())
+        .then(execute(other, heldStatement));
+    Mono<T> waitingRequest = Mono.fromCallable(blockingRequest)
+        .subscribeOn(Schedulers.boundedElastic());
+    Mono<Boolean> otherEndedOnceTheRequestWaits = aLockWaitedFor()
+        .then(stepWhileTheRequestWaits)
+        .then(otherEnded)
+        .thenReturn(true);
+
+    return statementHeldOpen.then(Mono.zip(waitingRequest, otherEndedOnceTheRequestWaits))
+        .map(Tuple2::getT1);
+  }
+
+  /** Completes once a session waits for a lock. Reads pg_locks: this role sees no other session's wait elsewhere. */
+  public Mono<Void> aLockWaitedFor() {
+    // A poll slower than the interval would leave a tick unrequested, which interval answers with an error.
+    return Flux.interval(Duration.ofMillis(20))
+        .onBackpressureDrop()
+        .concatMap(_ -> locksWaitedFor())
+        .filter(waitedLocks -> waitedLocks > 0)
+        .next()
+        .timeout(Duration.ofSeconds(10))
+        .then();
+  }
+
+  private Mono<Long> locksWaitedFor() {
+    return migrationRoleClient.sql("select count(*) from pg_locks where not granted")
+        .map(row -> Objects.requireNonNull(row.get(0, Long.class)))
+        .one();
   }
 
   public Mono<Void> deleteAllRows() {
@@ -99,10 +159,15 @@ public final class FixtureDatabase {
   }
 
   public void writePolicy(long nodeId, String attributesJson, int level) {
-    run("""
-        insert into acl.access_policy (company_id, node_id, attributes, level)
-        select company_id, node_id, '%s', %d from node where node_id = %d
-        """.formatted(attributesJson, level, nodeId));
+    policyWritten(nodeId, attributesJson, level).block();
+  }
+
+  public Mono<Void> policyWritten(long nodeId, String attributesJson, int level) {
+    return migrationRoleClient.sql("""
+            insert into acl.access_policy (company_id, node_id, attributes, level)
+            select company_id, node_id, '%s', %d from node where node_id = %d
+            """.formatted(attributesJson, level, nodeId))
+        .then();
   }
 
   /** The file must belong to the first company; each version gets a blob of its own. */

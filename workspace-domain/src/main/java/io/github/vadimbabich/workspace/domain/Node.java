@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.domain;
 
 import java.time.Instant;
+import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.ReadOnlyProperty;
@@ -9,7 +10,8 @@ import org.springframework.data.relational.core.mapping.Table;
 
 /**
  * A folder or a file. Both live in one table so that a folder's listing (folders first, then
- * files) is one index-ordered query. The reversed properties are columns the database generates, never written.
+ * files) is one index-ordered query. The revision, the folded name key and the reversed properties are columns the
+ * database fills, never written.
  */
 @Table("node")
 public record Node(
@@ -28,6 +30,8 @@ public record Node(
     @Column("modified_by") @Nullable String modifiedBy,
     @Column("modified_at") @Nullable Instant modifiedAt,
     @Column("deleted_at") @Nullable Instant deletedAt,
+    @ReadOnlyProperty @Column("revision") @Nullable Long revision,
+    @ReadOnlyProperty @Column("name_key") @Nullable String nameKey,
     @ReadOnlyProperty @Column("kind_rank_reversed") @Nullable Short kindRankReversed,
     @ReadOnlyProperty @Column("size_bytes_reversed") @Nullable Long sizeBytesReversed,
     @ReadOnlyProperty @Column("modified_at_reversed") @Nullable Long modifiedAtReversed,
@@ -35,6 +39,18 @@ public record Node(
 
   public static final short FOLDER = 0;
   public static final short FILE = 1;
+
+  private static final short NO_MEDIA_KIND = 0;
+  private static final long NO_SIZE = 0;
+
+  /** An unsaved folder owned by its creator; the database fills its id, times and revision. */
+  public static Node newFolder(long companyId, long parentId, String name, String creator) {
+    UserMetadata noMetadata = new UserMetadata(Map.of());
+
+    return new Node(
+        null, companyId, parentId, FOLDER, name, NO_SIZE, NO_MEDIA_KIND, null, noMetadata, creator, creator,
+        null, null, null, null, null, null, null, null, null, null);
+  }
 
   public boolean isFolder() {
     return kindRank == FOLDER;

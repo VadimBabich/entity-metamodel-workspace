@@ -6,6 +6,10 @@ spring:
     context-propagation: auto
   messages:
     fallback-to-system-locale: false
+  # Refused, not ignored: a misspelt member would silently ask for less than the client meant.
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
   r2dbc:
     url: r2dbc:postgresql://${DB_HOST:localhost}:${DB_PORT:15432}/${DB_NAME:workspace}
     username: ${DB_APP_USER:workspace_app}

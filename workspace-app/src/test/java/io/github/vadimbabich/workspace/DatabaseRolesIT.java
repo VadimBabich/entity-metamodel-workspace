@@ -10,6 +10,7 @@ import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.List;
 import java.util.Objects;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -123,6 +124,7 @@ class DatabaseRolesIT {
             "acl.caller SELECT",
             "acl.folder_branch SELECT",
             "acl.node_permission SELECT",
+            "acl.root_permission SELECT",
             "acl.shared_permission SELECT",
             "acl.subtree_permission SELECT",
             "public.app_user INSERT",
@@ -130,7 +132,34 @@ class DatabaseRolesIT {
             "public.app_user UPDATE",
             "public.company SELECT",
             "public.node SELECT",
+            "public.node_depth SELECT",
             "public.version SELECT"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("the application writes an item's columns one by one: none the database fills, none that moves it")
+  void theApplicationRoleWritesOnlyTheGrantedColumnsOfAnItem() {
+    Mono<List<String>> columnPrivileges = relationNamesOf("""
+        select privilege_type || ' ' || column_name
+        from information_schema.column_privileges
+        where grantee = '%s' and table_schema = 'public' and table_name = 'node' and privilege_type <> 'SELECT'
+        order by 1
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(columnPrivileges)
+        .assertNext(privileges -> assertThat(privileges).containsExactly(
+            "INSERT company_id",
+            "INSERT created_by",
+            "INSERT kind_rank",
+            "INSERT media_kind",
+            "INSERT name",
+            "INSERT owner",
+            "INSERT parent_id",
+            "INSERT size_bytes",
+            "INSERT user_metadata",
+            "UPDATE modified_by",
+            "UPDATE name"))
         .verifyComplete();
   }
 

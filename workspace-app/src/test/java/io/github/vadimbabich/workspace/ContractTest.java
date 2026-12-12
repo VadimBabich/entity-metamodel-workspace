@@ -44,7 +44,7 @@ class ContractTest {
   private static final Map<?, ?> CONTRACT_DOCUMENT = ContractDocument.document();
 
   @Test
-  void theContractOffersExactlyTheFirstCutsReads() {
+  void theContractOffersExactlyTheseOperations() {
     List<String> operations = new ArrayList<>();
 
     for (Operation operation : ContractDocument.operations()) {
@@ -53,7 +53,9 @@ class ContractTest {
 
     assertThat(operations).containsExactlyInAnyOrder(
         "get /api/v1/top-level-folders",
+        "post /api/v1/top-level-folders",
         "get /api/v1/folders/{folderId}/children",
+        "post /api/v1/folders/{folderId}/children",
         "get /api/v1/folders/{folderId}/descendants",
         "get /api/v1/folders/{folderId}/tree",
         "get /api/v1/me/shared-items",
@@ -70,7 +72,9 @@ class ContractTest {
       Set<String> searchParameters = parameterNamesOf(operation);
       searchParameters.retainAll(SEARCH_PARAMETERS);
 
-      if (collectionReads.contains(operation.path())) {
+      boolean readsACollection = "get".equals(operation.method()) && collectionReads.contains(operation.path());
+
+      if (readsACollection) {
         assertThat(searchParameters).as(operation.path()).isEqualTo(SEARCH_PARAMETERS);
       } else {
         assertThat(searchParameters).as(operation.path()).isEmpty();
@@ -138,6 +142,35 @@ class ContractTest {
       assertThat(entriesOf(mapOf(responses.get("403"))))
           .as("%s %s", operation.method(), operation.path())
           .containsEntry("$ref", SHARED_RESPONSE + "PermissionDenied");
+    }
+  }
+
+  @Test
+  void everyOperationThatChangesSomethingRequiresTheWriteRoleAtLeast() {
+    List<String> rolesThatWrite = API_ROLES.subList(API_ROLES.indexOf("write"), API_ROLES.size());
+
+    for (Operation operation : ContractDocument.operations()) {
+      if (!"get".equals(operation.method())) {
+        assertThat(operation.requiredRoles())
+            .as("%s %s", operation.method(), operation.path())
+            .isSubsetOf(rolesThatWrite);
+      }
+    }
+  }
+
+  @Test
+  void aNameIsBoundedWhereverARequestGivesOne() {
+    assertThat(entriesOf(mapOf(schemas().get("ItemName"))))
+        .containsEntry("type", "string")
+        .containsEntry("minLength", 1)
+        .containsEntry("maxLength", 255);
+
+    for (String requestBody : List.of("NewFolder")) {
+      Map<?, ?> members = mapOf(mapOf(schemas().get(requestBody)).get("properties"));
+
+      assertThat(entriesOf(mapOf(members.get("name"))))
+          .as("the name of %s", requestBody)
+          .containsEntry("$ref", SHARED_SCHEMA + "ItemName");
     }
   }
 
@@ -304,7 +337,7 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(7).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(8).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
 
