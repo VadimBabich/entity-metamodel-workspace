@@ -1,0 +1,5 @@
+# The most lines these files may have together, as `wc -l` counts: <path>[+<path>] <lines>. Claude Code
+# loads them in every session and advises under 200 lines. Raising the number is a decision: say why in
+# the same commit.
+
+AGENTS.md+CLAUDE.md 200

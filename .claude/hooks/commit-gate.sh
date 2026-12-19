@@ -3,7 +3,7 @@
 # Claude Code PreToolUse hook, run before `git commit`: the same checks as the pre-commit hook, so
 # an agent cannot commit what a human's hook would refuse. It also requires the repository's hooks
 # to be enabled, because the commit message only exists once git runs the commit-msg hook.
-# Exit 2 blocks the commit and returns stderr to Claude.
+# Reads the hook's JSON on stdin; exit 2 blocks the commit and returns stderr to Claude.
 
 set -euo pipefail
 
@@ -95,8 +95,35 @@ shellcheck_staged_scripts() {
   fi
 }
 
+read_command_text() {
+  python3 -c 'import json, sys; print(json.load(sys.stdin).get("tool_input", {}).get("command", ""))'
+}
+
+# Claude Code also runs this hook before a command it cannot classify, such as a shell loop. Input that
+# cannot be read is treated as a commit.
+is_possible_commit() {
+  local command_text
+
+  if ! command_text="$(read_command_text)"; then
+    log_warn "the hook input could not be read, so the command is checked as a commit."
+    return 0
+  fi
+
+  case "${command_text}" in
+    *commit*)
+      return 0
+      ;;
+  esac
+
+  return 1
+}
+
 main() {
   local root
+
+  if ! is_possible_commit; then
+    return 0
+  fi
 
   if ! root="$(repository_root)"; then
     log_error "git could not open the repository (see git's message above); the commit cannot be checked."
@@ -106,6 +133,7 @@ main() {
   require_repository_hooks
   require_guard_passes "${root}/.github/scripts/check-private-paths.sh"
   require_guard_passes "${root}/.github/scripts/check-emails.sh"
+  require_guard_passes "${root}/.github/scripts/check-doc-ceilings.sh"
   shellcheck_staged_scripts
 }
 
