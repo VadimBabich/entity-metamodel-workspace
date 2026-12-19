@@ -7,6 +7,7 @@ CLAUDE.local.md
 ### Build ###
 target/
 !.mvn/wrapper/maven-wrapper.jar
+.surefire-*
 
 ### Local environment ###
 .env

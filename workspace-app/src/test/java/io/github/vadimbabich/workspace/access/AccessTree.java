@@ -98,46 +98,6 @@ final class AccessTree {
     policiesByItem.computeIfAbsent(scope.id(), _ -> new ArrayList<>()).add(new Policy(attributes, level));
   }
 
-  void removePolicy(Item scope, Map<String, String> attributes) {
-    fixtures.sql("delete from acl.access_policy where node_id = :node and attributes = cast(:attributes as jsonb)")
-        .bind("node", scope.id())
-        .bind("attributes", JSON.writeValueAsString(attributes))
-        .then()
-        .block();
-
-    policiesByItem.get(scope.id()).remove(new Policy(attributes, levelOf(scope, attributes)));
-  }
-
-  boolean holdsPolicy(Item scope, Map<String, String> attributes) {
-    for (Policy policy : policiesOn(scope)) {
-      if (policy.attributes().equals(attributes)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  boolean isAtOrBelow(Item item, Item scope) {
-    Item current = item;
-
-    while (current != null) {
-      if (current.id() == scope.id()) {
-        return true;
-      }
-      current = parentOf(current);
-    }
-    return false;
-  }
-
-  private int levelOf(Item scope, Map<String, String> attributes) {
-    for (Policy policy : policiesOn(scope)) {
-      if (policy.attributes().equals(attributes)) {
-        return policy.level();
-      }
-    }
-    throw new IllegalArgumentException("no policy " + attributes + " on " + scope);
-  }
-
   void trash(Item item) {
     fixtures.sql("update node set deleted_at = now() where node_id = :node")
         .bind("node", item.id())
