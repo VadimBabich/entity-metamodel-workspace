@@ -4,8 +4,8 @@ description: Commit and prepare a branch the way this repository requires - expl
 argument-hint: "[short description of the change]"
 ---
 
-Commit only when the user asked for it. Push only when the user asked for it, via the
-`github.com-vadimbabich` remote.
+Commit only when the user asked for it. Push only when the user asked for it, to
+`origin`, whose address uses the SSH alias `github.com-vadimbabich`.
 
 ## 1. Branch
 

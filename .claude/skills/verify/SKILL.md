@@ -13,6 +13,6 @@ and fix the cause; never weaken a test or a check to get past it.
 3. If a workflow changed: `actionlint`.
 4. If anything under `deploy/compose/` changed:
    `docker compose -f deploy/compose/compose.yaml --profile app --profile observability config -q`,
-   then the `stack` skill's smoke test.
+   then the `stack` skill's smoke test, then the load smoke `deploy/compose/perf-smoke.sh`.
 
 Report which steps ran, which were skipped and why, and the outcome of each.
