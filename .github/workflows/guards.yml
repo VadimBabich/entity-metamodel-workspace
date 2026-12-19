@@ -54,6 +54,9 @@ jobs:
       - name: Fail on email addresses not in the allowlist
         run: .github/scripts/check-emails.sh tree
 
+      - name: Fail on agent instructions above their ceiling or a Markdown file naming a missing path
+        run: .github/scripts/check-doc-ceilings.sh
+
       # The secret scan reports none of the private keys a server-made Keycloak export carries.
       - name: Fail on a realm export with keys, a literal secret or no basic scope
         run: .github/scripts/check-realm-export.sh
