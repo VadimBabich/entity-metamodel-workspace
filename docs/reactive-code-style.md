@@ -1,7 +1,7 @@
 # Reactive code style
 
 Rules for reactive code in this application: controllers, services, the query layer, security
-wiring, and their tests. The general rules in `CLAUDE.md` (explicit control flow, domain names, no
+wiring, and their tests. The general rules in `AGENTS.md` (explicit control flow, domain names, no
 `null`, constructor injection, comments explain *why*) apply unchanged; this document adds what
 Reactor, WebFlux and R2DBC make possible to get wrong.
 
