@@ -24,10 +24,9 @@ import java.util.Objects;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
@@ -46,6 +45,20 @@ class ListingPlanIT {
   private static final int CHILDREN = 20_000;
   private static final String LISTING_INDEX = ListingOrder.NAME_ASCENDING.indexName().orElseThrow();
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final List<OfferedOrder> EVERY_ORDER_BESIDES_THE_DEFAULT = List.of(
+      new OfferedOrder("-name", ListingOrder.NAME_DESCENDING),
+      new OfferedOrder("size", ListingOrder.SIZE_ASCENDING),
+      new OfferedOrder("-size", ListingOrder.SIZE_DESCENDING),
+      new OfferedOrder("size,-name", ListingOrder.SIZE_ASCENDING_NAME_DESCENDING),
+      new OfferedOrder("-size,-name", ListingOrder.SIZE_DESCENDING_NAME_DESCENDING),
+      new OfferedOrder("modified", ListingOrder.MODIFIED_ASCENDING),
+      new OfferedOrder("-modified", ListingOrder.MODIFIED_DESCENDING),
+      new OfferedOrder("modified,-name", ListingOrder.MODIFIED_ASCENDING_NAME_DESCENDING),
+      new OfferedOrder("-modified,-name", ListingOrder.MODIFIED_DESCENDING_NAME_DESCENDING),
+      new OfferedOrder("type", ListingOrder.TYPE_ASCENDING),
+      new OfferedOrder("-type", ListingOrder.TYPE_DESCENDING),
+      new OfferedOrder("type,-name", ListingOrder.TYPE_ASCENDING_NAME_DESCENDING),
+      new OfferedOrder("-type,-name", ListingOrder.TYPE_DESCENDING_NAME_DESCENDING));
   private static final String GENERIC_PLAN_FUNCTION = """
       create or replace function generic_plan_of(statement text) returns json language plpgsql as $$
       declare
@@ -218,34 +231,22 @@ class ListingPlanIT {
         .verifyComplete();
   }
 
-  static Stream<Arguments> everyOrderBesidesTheDefault() {
-    return Stream.of(
-        Arguments.of("-name", ListingOrder.NAME_DESCENDING),
-        Arguments.of("size", ListingOrder.SIZE_ASCENDING),
-        Arguments.of("-size", ListingOrder.SIZE_DESCENDING),
-        Arguments.of("size,-name", ListingOrder.SIZE_ASCENDING_NAME_DESCENDING),
-        Arguments.of("-size,-name", ListingOrder.SIZE_DESCENDING_NAME_DESCENDING),
-        Arguments.of("modified", ListingOrder.MODIFIED_ASCENDING),
-        Arguments.of("-modified", ListingOrder.MODIFIED_DESCENDING),
-        Arguments.of("modified,-name", ListingOrder.MODIFIED_ASCENDING_NAME_DESCENDING),
-        Arguments.of("-modified,-name", ListingOrder.MODIFIED_DESCENDING_NAME_DESCENDING),
-        Arguments.of("type", ListingOrder.TYPE_ASCENDING),
-        Arguments.of("-type", ListingOrder.TYPE_DESCENDING),
-        Arguments.of("type,-name", ListingOrder.TYPE_ASCENDING_NAME_DESCENDING),
-        Arguments.of("-type,-name", ListingOrder.TYPE_DESCENDING_NAME_DESCENDING));
+  // A factory, not a parameterized test: the cases only read, so they share one seeding instead of one each.
+  @TestFactory
+  @DisplayName("keyset: each offered order's second page seeks on its own index, unsorted")
+  Stream<DynamicTest> eachOfferedOrdersSecondPageSeeksOnItsOwnIndex() {
+    return EVERY_ORDER_BESIDES_THE_DEFAULT.stream()
+        .map(offered -> DynamicTest.dynamicTest("sort=" + offered.sort(), () -> secondPageSeeksOnItsOwnIndex(offered)));
   }
 
-  @ParameterizedTest(name = "sort={0}")
-  @MethodSource("everyOrderBesidesTheDefault")
-  @DisplayName("keyset: each offered order's second page seeks on its own index, unsorted")
-  void eachOfferedOrdersSecondPageSeeksOnItsOwnIndex(String sort, ListingOrder order) {
-    String sortedChildren = bigFolderChildren + "?sort=" + sort;
+  private void secondPageSeeksOnItsOwnIndex(OfferedOrder offered) {
+    String sortedChildren = bigFolderChildren + "?sort=" + offered.sort();
     NodePage firstPage = pageAt(client, sortedChildren, alice());
     String secondPageStatement = secondPageStatementAfter(sortedChildren, firstPage);
 
     StepVerifier.create(planOf(secondPageStatement))
         .assertNext(plan -> {
-          JsonNode orderScan = indexScanOf(plan, order.indexName().orElseThrow());
+          JsonNode orderScan = indexScanOf(plan, offered.order().indexName().orElseThrow());
 
           assertThat(nodeTypesOf(plan)).as("plan %s", plan).doesNotContain("Sort", "Incremental Sort");
           assertThat(orderScan.path("Index Cond").asString()).as("plan %s", plan).contains("ROW(");
@@ -380,5 +381,8 @@ class ListingPlanIT {
     }
 
     return planNodes;
+  }
+
+  private record OfferedOrder(String sort, ListingOrder order) {
   }
 }

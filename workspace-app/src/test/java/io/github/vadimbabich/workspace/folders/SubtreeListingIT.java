@@ -209,13 +209,13 @@ class SubtreeListingIT {
   }
 
   @Test
-  @DisplayName("every application connection starts with a statement timeout of 20 seconds")
+  @DisplayName("every application connection starts with the configured statement timeout")
   void everyApplicationConnectionStartsWithAStatementTimeout() {
     Mono<String> statementTimeout = Mono.usingWhen(
         applicationConnections.create(), SubtreeListingIT::statementTimeoutOf, Connection::close);
 
     StepVerifier.create(statementTimeout)
-        .expectNext("20s")
+        .expectNext("5s")
         .verifyComplete();
   }
 

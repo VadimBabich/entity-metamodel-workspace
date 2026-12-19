@@ -40,6 +40,14 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
+      # Failsafe runs the slowest integration test classes first, by the times it kept from the last run.
+      - name: Restore the integration test times
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: workspace-app/.surefire-*
+          key: integration-test-times-${{ github.run_id }}
+          restore-keys: integration-test-times-
+
       # Unit tests, ArchUnit rules, and the integration tests against PostgreSQL in Testcontainers.
       # -C: an artifact whose checksum does not match fails the build instead of a warning.
       - name: Build and test

@@ -249,6 +249,10 @@
             <configuration>
               <forkCount>${it.forks}</forkCount>
               <reuseForks>true</reuseForks>
+              <!-- Slowest classes first, by the times of the last run, which Failsafe keeps in .surefire-* in this
+                   folder, outside target, so a clean keeps them; CI restores them from a cache. Without them the
+                   order is the file system's. -->
+              <runOrder>balanced</runOrder>
               <summaryFile>${it.forked-summary}</summaryFile>
               <!-- Without both, verify ignores the budget check's result. -->
               <summaryFiles>

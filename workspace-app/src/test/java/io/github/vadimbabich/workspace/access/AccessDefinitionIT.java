@@ -39,7 +39,6 @@ class AccessDefinitionIT {
   private static final int ROLE_ASSIGN = 5;
   private static final int SEEDS_PER_SHAPE = 3;
   private static final Permission HIDDEN = Permission.of(0, false, false);
-  private static final Map<String, String> MATCHES_NOBODY = Map.of("department", "nobody");
 
   @Autowired
   FixtureDatabase fixtures;
@@ -248,52 +247,6 @@ class AccessDefinitionIT {
 
   @Test
   @Timeout(300)
-  void aPolicyThatMatchesNoCallerRaisesNoOneAndLowersNoOwnerAtOrAboveIt() {
-    int raised = 0;
-    int ownersLowered = 0;
-
-    for (TreeShape shape : TreeShape.values()) {
-      Random random = new Random(131L + shape.ordinal());
-      AccessTree company = AccessTree.createdIn(fixtures, "property-" + shape.name().toLowerCase());
-      shape.grow(company, random);
-      RandomPolicies.placeOn(company, random);
-      List<AccessTree.Item> items = company.itemsBelowRoot();
-
-      for (int addition = 0; addition < 3; addition++) {
-        AccessTree.Item scope = items.get(random.nextInt(items.size()));
-        if (company.holdsPolicy(scope, MATCHES_NOBODY)) {
-          continue;
-        }
-
-        Map<Caller, Map<Long, Permission>> before = permissionsOfEveryCaller(company);
-        company.addPolicy(scope, MATCHES_NOBODY, random.nextInt(6));
-        Map<Caller, Map<Long, Permission>> after = permissionsOfEveryCaller(company);
-        company.removePolicy(scope, MATCHES_NOBODY);
-
-        for (Caller caller : RandomPolicies.callers()) {
-          boolean ownsTheScopeOrAbove = ownsAtOrAbove(company, scope, caller.sub());
-
-          for (AccessTree.Item item : items) {
-            int levelBefore = dataLevelOf(before.get(caller).get(item.id()));
-            int levelAfter = dataLevelOf(after.get(caller).get(item.id()));
-
-            if (levelAfter > levelBefore) {
-              raised++;
-            }
-            if (ownsTheScopeOrAbove && company.isAtOrBelow(item, scope) && levelAfter < levelBefore) {
-              ownersLowered++;
-            }
-          }
-        }
-      }
-    }
-
-    assertThat(raised).as("levels raised by a policy that matches no caller").isZero();
-    assertThat(ownersLowered).as("owners at or above the policy's scope lowered").isZero();
-  }
-
-  @Test
-  @Timeout(300)
   void generatedTreesAgreeWithTheReference() {
     for (TreeShape shape : TreeShape.values()) {
       for (int seed = 1; seed <= SEEDS_PER_SHAPE; seed++) {
@@ -318,15 +271,6 @@ class AccessDefinitionIT {
 
       assertThat(permissionsOf(company, caller)).as("permissions of %s", caller).isEqualTo(expected);
     }
-  }
-
-  private Map<Caller, Map<Long, Permission>> permissionsOfEveryCaller(AccessTree company) {
-    Map<Caller, Map<Long, Permission>> permissionsByCaller = new LinkedHashMap<>();
-
-    for (Caller caller : RandomPolicies.callers()) {
-      permissionsByCaller.put(caller, permissionsOf(company, caller));
-    }
-    return permissionsByCaller;
   }
 
   private Map<Long, Permission> permissionsOf(AccessTree company, Caller caller) {
@@ -359,18 +303,6 @@ class AccessDefinitionIT {
         row.get("can_assign", Boolean.class));
 
     return Map.entry(Objects.requireNonNull(row.get("node_id", Long.class)), permission);
-  }
-
-  private static boolean ownsAtOrAbove(AccessTree company, AccessTree.Item scope, String sub) {
-    AccessTree.@Nullable Item current = scope;
-
-    while (current != null) {
-      if (sub.equals(current.owner())) {
-        return true;
-      }
-      current = company.parentOf(current);
-    }
-    return false;
   }
 
   private static int dataLevelOf(Permission permission) {

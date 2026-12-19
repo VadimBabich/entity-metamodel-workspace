@@ -19,6 +19,12 @@ public class TestDatabase {
   static final String APPLICATION_PASSWORD = "workspace-app-local-development-password";
   static final String MIGRATION_PASSWORD = "workspace-migrator-local-development-password";
 
+  /**
+   * The application's connection options with a shorter statement timeout, so that a test of a stuck read waits
+   * seconds, not the deployed 20. {@code DatabaseOptionsTest} keeps the rest equal to {@code application.yaml}.
+   */
+  public static final String APPLICATION_OPTIONS = "pg_trgm.word_similarity_threshold=0.4;statement_timeout=5s";
+
   private static final String ROLE_SCRIPT = "../deploy/compose/postgres/initdb/01-roles.sql";
   private static final String CONTAINER_INIT_DIRECTORY = "/docker-entrypoint-initdb.d/";
 
@@ -36,6 +42,7 @@ public class TestDatabase {
       registry.add("spring.r2dbc.url", () -> r2dbcUrlOf(postgres));
       registry.add("spring.r2dbc.username", () -> APPLICATION_ROLE);
       registry.add("spring.r2dbc.password", () -> APPLICATION_PASSWORD);
+      registry.add("spring.r2dbc.properties.options", () -> APPLICATION_OPTIONS);
       registry.add("spring.flyway.url", postgres::getJdbcUrl);
       registry.add("spring.flyway.user", () -> MIGRATION_ROLE);
       registry.add("spring.flyway.password", () -> MIGRATION_PASSWORD);
