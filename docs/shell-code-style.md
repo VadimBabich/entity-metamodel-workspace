@@ -1,8 +1,8 @@
 # Shell code style
 
 Rules for every shell script here: the guards in `.github/scripts/`, the git hooks in `.githooks/`,
-the Claude Code hooks in `.claude/hooks/`, `deploy/compose/smoke-test.sh`, and inline `run:` blocks
-in `.github/workflows/`. Adopted from
+the Claude Code hooks in `.claude/hooks/`, `deploy/compose/smoke-test.sh`,
+`deploy/sonar/sonar-scan.sh`, and inline `run:` blocks in `.github/workflows/`. Adopted from
 [entity-metamodel](https://github.com/VadimBabich/entity-metamodel), where each rule in §1 and §2
 records a defect that shipped and was caught.
 
