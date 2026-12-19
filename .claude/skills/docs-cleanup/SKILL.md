@@ -7,7 +7,7 @@ argument-hint: "[path or glob; defaults to files changed against main]"
 # Documentation cleanup
 
 A reduction task, not a documentation-writing task. Assume a comment is unnecessary until it proves
-otherwise; let the code carry intent. The rules are `CLAUDE.md` § Comments, in every file type.
+otherwise; let the code carry intent. The rules are `AGENTS.md` § Comments, in every file type.
 
 Scope: $ARGUMENTS. If empty, the files changed against `main`
 (`git diff --name-only main...HEAD` plus `git status --short`). Do not edit outside the scope.
