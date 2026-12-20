@@ -96,7 +96,7 @@ services:
       - s3-data:/data
 
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     profiles: ["observability"]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
