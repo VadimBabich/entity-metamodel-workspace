@@ -9,12 +9,14 @@ tags, permissions) built the way an adopter would build it: Spring Boot 4.2, Web
 PostgreSQL 19, an OpenAPI contract, Keycloak for identity. It is a demonstration, not a product, and
 is not published to any package registry.
 
-**Status:** the first cut's reads, and the first writes. Eight operations read the top-level
+**Status:** the first cut's reads, and the first writes. Nine operations read the top-level
 folders, a folder's children, everything below a folder, its folder tree, one item by id with an
-ETag, the items shared with the caller, a file's versions, and the trash. Five write: create a
-folder, in a folder or at the top level, rename an item, move it to the trash, and restore it. A
-user sees and changes only their company's items that their role and the access policies allow.
-Listings filter, search and page with a signed keyset cursor.
+ETag, the items shared with the caller, a file's versions, the trash, and the state of a removal
+accepted for later. Six write: create a folder, in a folder or at the top level, rename an
+item, move it to the trash, restore it, and remove it for good; a job removes what was in the trash for
+30 days. A user sees and changes only their company's items
+that their role and the access policies allow. Listings filter, search and page with a signed keyset
+cursor.
 [What it does not do yet](#what-it-does-not-do-yet) lists the gaps.
 
 ## Run it
@@ -141,9 +143,14 @@ docs/                 documentation and code styles
 
 ## What it does not do yet
 
-- **Few writes:** create a folder, rename, trash and restore. No upload, download, move, copy,
-  permanent removal or policy operation; the demonstration files and policies come from the compose
-  seed.
+- **Few writes:** create a folder, rename, trash, restore and purge. No upload, download, move,
+  copy or policy operation; the demonstration files and policies come from the compose seed.
+- **A purge removes a folder in one transaction**, under the database's 20 s limit for a statement:
+  a folder of 20,000 items takes under 1 s, after a check of the caller's level on every item
+  inside that takes about 20 ms. A folder too large for the limit fails and stays in the
+  trash. Purging removes rows only: no bytes are stored yet, and blob rows are kept.
+- **Only the caller who asked reads an operation**; there is no administrator role yet. A purge
+  accepted with 202 is judged when it is accepted, not again when the job runs it.
 - **Every page of the trash reads the company's trashed items:** about 115 ms with 20,000 in one
   folder, 350 ms over 2,000 folders, and nothing limits how many such reads run at once.
 - **Folding joins cases and Unicode forms, not look-alikes:** `Invoice` holds `invoice`, but a

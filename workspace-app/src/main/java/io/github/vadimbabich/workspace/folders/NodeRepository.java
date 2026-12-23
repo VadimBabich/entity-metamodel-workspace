@@ -12,6 +12,8 @@ import io.github.vadimbabich.workspace.config.RowLocks;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.AppUser__;
 import io.github.vadimbabich.workspace.domain.CallerCapabilities;
+import io.github.vadimbabich.workspace.domain.CompanyTrashAge;
+import io.github.vadimbabich.workspace.domain.CompanyTrashAge__;
 import io.github.vadimbabich.workspace.domain.FolderBranch;
 import io.github.vadimbabich.workspace.domain.FolderBranch__;
 import io.github.vadimbabich.workspace.domain.Node;
@@ -19,6 +21,8 @@ import io.github.vadimbabich.workspace.domain.NodeDepth;
 import io.github.vadimbabich.workspace.domain.NodeDepth__;
 import io.github.vadimbabich.workspace.domain.NodePermission__;
 import io.github.vadimbabich.workspace.domain.Node__;
+import io.github.vadimbabich.workspace.domain.PurgeableItem;
+import io.github.vadimbabich.workspace.domain.PurgeableItem__;
 import io.github.vadimbabich.workspace.domain.RemovalPermission;
 import io.github.vadimbabich.workspace.domain.RemovalPermission__;
 import io.github.vadimbabich.workspace.domain.RestorePermission;
@@ -87,6 +91,12 @@ interface NodeQueries {
   Mono<RestorePermission> restorePermission(long companyId, long nodeId);
 
   Mono<Boolean> isRestorableItem(long companyId, long nodeId);
+
+  Mono<PurgeableItem> purgeableItem(long companyId, long nodeId);
+
+  Mono<List<PurgeableItem>> longestTrashedIn(long companyId, Instant trashedBefore, int limit);
+
+  Mono<List<Long>> companiesHoldingTrashOlderThan(Instant trashedBefore);
 
   Mono<List<BranchFolder>> listableFoldersBelow(long companyId, long folderId, int depth, int foldersSought);
 }
@@ -299,6 +309,53 @@ class NodeQueriesImpl implements NodeQueries {
   }
 
   @Override
+  public Mono<PurgeableItem> purgeableItem(long companyId, long nodeId) {
+    FluentSelect<PurgeableItem> purgeableItem = FluentSelect.from(PurgeableItem__.ENTITY)
+        .where(PurgeableItem__.COMPANY_ID.is(companyId).and(PurgeableItem__.NODE_ID.is(nodeId)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "purgeableItem")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.render(purgeableItem).preview())
+        .log("query");
+
+    return executor.one(purgeableItem);
+  }
+
+  @Override
+  public Mono<List<PurgeableItem>> longestTrashedIn(long companyId, Instant trashedBefore, int limit) {
+    Condition trashedLongEnoughAgo = PurgeableItem__.COMPANY_ID.is(companyId)
+        .and(PurgeableItem__.TRASHED_AT.lt(trashedBefore));
+    FluentSelect<PurgeableItem> longestTrashedFirst = FluentSelect.from(PurgeableItem__.ENTITY)
+        .where(trashedLongEnoughAgo)
+        .orderBy(PurgeableItem__.TRASHED_AT.asc(), PurgeableItem__.NODE_ID.asc())
+        .limit(limit);
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "longestTrashedIn")
+        .addKeyValue("companyId", companyId)
+        .addKeyValue("limit", limit)
+        .addKeyValue("sqlPreview", () -> renderer.render(longestTrashedFirst).preview())
+        .log("query");
+
+    return executor.list(longestTrashedFirst);
+  }
+
+  @Override
+  public Mono<List<Long>> companiesHoldingTrashOlderThan(Instant trashedBefore) {
+    FluentSelect<CompanyTrashAge> companiesWithOldTrash = FluentSelect.from(CompanyTrashAge__.ENTITY)
+        .where(CompanyTrashAge__.OLDEST_TRASHED_AT.lt(trashedBefore))
+        .orderBy(CompanyTrashAge__.COMPANY_ID.asc());
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "companiesHoldingTrashOlderThan")
+        .addKeyValue("sqlPreview", () -> renderer.render(companiesWithOldTrash).preview())
+        .log("query");
+
+    return executor.list(companiesWithOldTrash, row -> row.read(CompanyTrashAge__.ENTITY).companyId());
+  }
+
+  @Override
   public Mono<List<BranchFolder>> listableFoldersBelow(long companyId, long folderId, int depth, int foldersSought) {
     Condition inTheTree = Node__.COMPANY_ID.is(companyId)
         .and(TreeMembership.isAListableFolderBelow(folderId, depth, foldersSought));
@@ -508,6 +565,10 @@ interface NodeUpdates {
 
   Mono<Boolean> restore(long companyId, long nodeId);
 
+  Mono<Boolean> purgeIfTrashedAt(long companyId, long nodeId, Instant trashedAt);
+
+  Mono<Boolean> purgeIfTrashedBefore(long companyId, long nodeId, Instant trashedBefore);
+
   Mono<Boolean> holdLiveFolder(long companyId, long folderId);
 }
 
@@ -561,8 +622,31 @@ class NodeUpdatesImpl implements NodeUpdates {
   }
 
   @Override
+  public Mono<Boolean> purgeIfTrashedAt(long companyId, long nodeId, Instant trashedAt) {
+    Criteria trashedThen = purgeableItem(companyId, nodeId)
+        .and(PurgeableItem__.TRASHED_AT.name()).is(trashedAt);
+
+    return purged(trashedThen);
+  }
+
+  @Override
+  public Mono<Boolean> purgeIfTrashedBefore(long companyId, long nodeId, Instant trashedBefore) {
+    Criteria trashedLongEnoughAgo = purgeableItem(companyId, nodeId)
+        .and(PurgeableItem__.TRASHED_AT.name()).lessThan(trashedBefore);
+
+    return purged(trashedLongEnoughAgo);
+  }
+
+  @Override
   public Mono<Boolean> holdLiveFolder(long companyId, long folderId) {
     return rowLocks.sharedOn(Node.class, liveItem(companyId, folderId));
+  }
+
+  // A trigger removes everything below the item, and reports no row if the item left the trash or was trashed anew
+  // meanwhile.
+  private Mono<Boolean> purged(Criteria purgeableItem) {
+    return entityTemplate.delete(Query.query(purgeableItem), PurgeableItem.class)
+        .map(purgedRows -> purgedRows > 0);
   }
 
   private Mono<Boolean> trashed(Criteria item, Instant trashedAt) {
@@ -579,6 +663,11 @@ class NodeUpdatesImpl implements NodeUpdates {
 
     return entityTemplate.update(Query.query(item), newName, Node.class)
         .map(renamedRows -> renamedRows > 0);
+  }
+
+  private static Criteria purgeableItem(long companyId, long nodeId) {
+    return Criteria.where(PurgeableItem__.COMPANY_ID.name()).is(companyId)
+        .and(PurgeableItem__.NODE_ID.name()).is(nodeId);
   }
 
   private static Criteria liveItem(long companyId, long nodeId) {

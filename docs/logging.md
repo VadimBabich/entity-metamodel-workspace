@@ -42,6 +42,13 @@ root cause. The line is `ERROR`, or `WARN` when the server sheds load at capacit
 capacity, or with the identity provider unavailable) has no stack trace. Messages and paths are cut at 1,000
 characters and stack traces at 4,000, so a line stays under Docker's 16 KiB split.
 
+## Purge jobs
+
+An item a purge job cannot remove writes one `ERROR` line with `companyId`, `nodeId`, `error.type` and
+`error.message`; for a purge a caller asked for, also `operationId`. The item stays in the trash. A
+purge a caller asked for that met a deadlock or lost its connection writes the same keys at `WARN`: the next run tries it
+again. A removal that succeeds writes no line: the audit trail records it.
+
 ## Security events
 
 | Refusal | Level | `event.action` |
@@ -67,8 +74,9 @@ framework is named by one word, never by the framework's message.
 |---|---|
 | `queryName` | the repository query a `query` line belongs to |
 | `sqlPreview` | the statement with every bound value redacted, then one line per binding |
-| `companyId` | the company whose root folder is read |
-| `nodeId` | the item read by id |
+| `companyId` | the company a query reads for, or whose item a purge job could not remove |
+| `nodeId` | the item read by id, or the one a purge job could not remove |
+| `operationId` | the operation read by id, or the accepted purge that failed |
 | `folderId` | the folder a query reads below, or checks the caller may list |
 | `depth` | how many levels below that folder are read |
 | `scope` | the listing a page belongs to: top level, a folder's children, a subtree, or shared items |

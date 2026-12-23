@@ -50,6 +50,14 @@ public final class ListingRequests {
     return TRASH + "/" + wireIdOf(itemId) + "/restoration";
   }
 
+  public static String trashedItemPath(long itemId) {
+    return TRASH + "/" + wireIdOf(itemId);
+  }
+
+  public static String operationPath(String wireOperationId) {
+    return "/api/v1/operations/" + wireOperationId;
+  }
+
   public static String versionsPath(long fileId) {
     return "/api/v1/files/" + wireIdOf(fileId) + "/versions";
   }

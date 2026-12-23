@@ -19,10 +19,19 @@ class RemovableItems {
     this.nodes = nodes;
   }
 
+  Mono<RemovalPermission> withAllInside(Caller caller, long itemId) {
+    return item(caller, itemId)
+        .flatMap(RemovableItems::removableWithContentOrRefused);
+  }
+
   Mono<RemovalPermission> item(Caller caller, long itemId) {
     return nodes.removalPermission(caller.companyId(), itemId)
         .filter(removal -> Boolean.TRUE.equals(removal.visible()))
         .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND))
         .flatMap(removal -> grantedOrRefused(removal.canDelete(), removal));
+  }
+
+  private static Mono<RemovalPermission> removableWithContentOrRefused(RemovalPermission removal) {
+    return grantedOrRefused(removal.canDeleteContent(), removal);
   }
 }

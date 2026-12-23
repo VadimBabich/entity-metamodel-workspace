@@ -2,6 +2,7 @@ package io.github.vadimbabich.workspace.web;
 
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /** Turns stored keys into the contract's opaque ids and back. Clients may not rely on the decimal form. */
@@ -20,14 +21,19 @@ public final class WireIdentifiers {
 
   /** Refuses an id that names no stored key as a missing item. */
   public static long storedIdOf(String wireId) {
+    return storedIdOf(wireId, () -> new ProblemConditionException(ProblemCondition.ITEM_NOT_FOUND));
+  }
+
+  /** As {@link #storedIdOf(String)}, with the given refusal. */
+  public static long storedIdOf(String wireId, Supplier<ProblemConditionException> missing) {
     if (!CANONICAL_DECIMAL.matcher(wireId).matches()) {
-      throw new ProblemConditionException(ProblemCondition.ITEM_NOT_FOUND);
+      throw missing.get();
     }
 
     try {
       return Long.parseLong(wireId);
     } catch (NumberFormatException _) {
-      throw new ProblemConditionException(ProblemCondition.ITEM_NOT_FOUND);
+      throw missing.get();
     }
   }
 }

@@ -5,10 +5,11 @@ import io.github.vadimbabich.workspace.config.CallerSettingsSource;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import reactor.util.context.ContextView;
 import tools.jackson.databind.json.JsonMapper;
 
-// Any authentication but a caller CallerFilter resolved gets no settings, so the access views show nothing. The
-// attributes are the published ones, today only sub.
+// An authentication without a resolved caller gets no settings, so the access views show nothing. It always comes
+// before an acting party, so a request cannot pose as one.
 @Component
 class AuthenticatedCallerSettings implements CallerSettingsSource {
 
@@ -23,7 +24,19 @@ class AuthenticatedCallerSettings implements CallerSettingsSource {
   @Override
   public Mono<CallerSettings> currentCaller() {
     return CallerAuthentication.current()
+        .map(this::settingsOf)
+        .switchIfEmpty(Mono.deferContextual(this::settingsOfTheActingParty));
+  }
+
+  private Mono<CallerSettings> settingsOfTheActingParty(ContextView context) {
+    return Mono.justOrEmpty(ActingParty.foundIn(context))
         .map(this::settingsOf);
+  }
+
+  private CallerSettings settingsOf(ActingParty actingParty) {
+    String attributesJson = json.writeValueAsString(Map.of(SUB, actingParty.name()));
+
+    return new CallerSettings(actingParty.name(), actingParty.companyId(), attributesJson, ApiRole.NO_ROLE);
   }
 
   private CallerSettings settingsOf(CallerAuthentication callerAuthentication) {

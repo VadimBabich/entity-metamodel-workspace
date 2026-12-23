@@ -14,6 +14,7 @@ import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.folders.ListingScope.TrashOfTheCaller;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -45,6 +46,18 @@ final class NodePages {
 
     NodePage page = new NodePage(items);
     visiblePage.nextCursor().ifPresent(page::setNextCursor);
+
+    return page;
+  }
+
+  static NodePage trashPageOf(VisibleNodePage trashedItems, Duration retention) {
+    NodePage page = pageOf(trashedItems);
+
+    for (Node trashedItem : page.getItems()) {
+      OffsetDateTime trashedAt = Objects.requireNonNull(trashedItem.getTrashedAt());
+
+      trashedItem.setPurgeAt(trashedAt.plus(retention));
+    }
 
     return page;
   }

@@ -1,0 +1,306 @@
+package io.github.vadimbabich.workspace.folders;
+
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_DELETE;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswer;
+import static io.github.vadimbabich.workspace.support.ListingRequests.TRASH;
+import static io.github.vadimbabich.workspace.support.ListingRequests.bodyAt;
+import static io.github.vadimbabich.workspace.support.ListingRequests.expectProblem;
+import static io.github.vadimbabich.workspace.support.ListingRequests.namesWalking;
+import static io.github.vadimbabich.workspace.support.ListingRequests.operationPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.restorationPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.trashedItemPath;
+import static io.github.vadimbabich.workspace.support.ProblemTypes.ITEM_NOT_FOUND;
+import static io.github.vadimbabich.workspace.support.ProblemTypes.OPERATION_NOT_FOUND;
+import static io.github.vadimbabich.workspace.support.SqlStates.DEADLOCK_DETECTED;
+import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
+import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
+import static io.github.vadimbabich.workspace.support.TestCallers.alice;
+import static io.github.vadimbabich.workspace.support.TestCallers.heidi;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.vadimbabich.workspace.contract.model.Operation;
+import io.github.vadimbabich.workspace.contract.model.OperationState;
+import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.RecordedChange;
+import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import java.net.URI;
+import java.time.Duration;
+import java.util.List;
+import java.util.Objects;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+
+@WorkspaceIntegrationTest
+@DisplayName("The purge of a folder with content, accepted and done later")
+class PurgeOperationIT {
+
+  private static final int ITEMS_OF_A_LARGE_FOLDER = 20_000;
+
+  @Autowired
+  WebTestClient client;
+
+  @Autowired
+  FixtureDatabase fixtures;
+
+  @Autowired
+  TrashPurgeSchedule schedule;
+
+  @Autowired
+  DatabaseClient applicationDatabase;
+
+  private long projects;
+  private long archive;
+  private long kept;
+
+  @BeforeEach
+  void seedATrashedFolderHoldingAFileAndAFolderWithAnItemTrashedOnItsOwn() {
+    projects = fixtures.seedAcmeWithFolder("Projects");
+    fixtures.insertChildren(projects, "kind_rank, name", "(0, 'Archive'), (0, 'Other'), (1, 'live.txt')");
+    archive = fixtures.idOf(ACME, "Archive");
+
+    fixtures.insertChildren(archive, "kind_rank, name", "(1, 'kept.txt'), (0, 'Inner')");
+    kept = fixtures.idOf(ACME, "kept.txt");
+    long inner = fixtures.idOf(ACME, "Inner");
+    fixtures.insertChildren(inner, "kind_rank, name", "(1, 'old.txt')");
+
+    long other = fixtures.idOf(ACME, "Other");
+    fixtures.insertChildren(other, "kind_rank, name", "(1, 'other.txt')");
+
+    fixtures.run("update node set deleted_at = now() where name in ('old.txt', 'Archive', 'Other')");
+  }
+
+  @AfterEach
+  void letVersionsBeDeletedAgain() {
+    fixtures.allowDeletingVersions();
+  }
+
+  @Test
+  @DisplayName("once the job has run, the folder is gone with everything below it and the operation has succeeded")
+  void onceTheJobHasRunTheFolderIsGoneAndTheOperationHasSucceeded() {
+    fixtures.writeVersion(kept, "acme/kept/1", 10, "2026-01-01T12:00:00Z");
+    fixtures.writePolicy(kept, EVERYONE, LEVEL_DELETE);
+    String operationId = acceptedPurgeOf(archive);
+
+    acceptedPurgesRun();
+
+    Operation finished = bodyAt(client, operationPath(operationId), alice(), Operation.class);
+    assertThat(finished.getState()).isEqualTo(OperationState.SUCCEEDED);
+    assertThat(finished.getFinishedAt()).isNotNull();
+    assertThat(finished.getProblemType()).isNull();
+    assertThat(fixtures.rowsOf("node where name in ('Archive', 'kept.txt', 'Inner', 'old.txt')")).isZero();
+    assertThat(fixtures.rowsOf("version")).isZero();
+    assertThat(fixtures.rowsOf("acl.access_policy where node_id = " + kept)).isZero();
+    assertThat(fixtures.rowsOf("node where name in ('Other', 'other.txt', 'live.txt')")).isEqualTo(3);
+  }
+
+  @Test
+  @DisplayName("every removed item is recorded in the audit trail under the caller who asked for the purge")
+  void everyRemovedItemIsRecordedUnderTheCallerWhoAsked() {
+    String operationId = acceptedPurgeOf(archive);
+    fixtures.forgetRecordedChanges();
+
+    acceptedPurgesRun();
+
+    assertThat(operationId).isNotBlank();
+    StepVerifier.create(RecordedChange.allIn(fixtures))
+        .assertNext(recordedChanges -> {
+          assertThat(recordedChanges).hasSize(4);
+          assertThat(recordedChanges).extracting(RecordedChange::actor).containsOnly(ALICE);
+          assertThat(recordedChanges).extracting(RecordedChange::action).containsOnly("delete");
+        })
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a folder restored before the job ran stays, and the operation fails as the same request would now")
+  void aFolderRestoredBeforeTheJobRanStaysAndTheOperationFails() {
+    String operationId = acceptedPurgeOf(archive);
+    client.mutateWith(alice()).post().uri(restorationPath(archive)).exchange().expectStatus().isOk();
+
+    acceptedPurgesRun();
+
+    Operation finished = bodyAt(client, operationPath(operationId), alice(), Operation.class);
+    assertThat(finished.getState()).isEqualTo(OperationState.FAILED);
+    assertThat(finished.getFinishedAt()).isNotNull();
+    assertThat(finished.getProblemType()).isEqualTo(URI.create(ITEM_NOT_FOUND));
+    assertThat(fixtures.rowsOf("node where name in ('Archive', 'kept.txt', 'Inner', 'old.txt')")).isEqualTo(4);
+  }
+
+  @Test
+  @DisplayName("a folder restored, filled and trashed again before the job ran stays, and the operation fails")
+  void aFolderTrashedAgainBeforeTheJobRanStaysAndTheOperationFails() {
+    String operationId = acceptedPurgeOf(archive);
+    client.mutateWith(alice()).post().uri(restorationPath(archive)).exchange().expectStatus().isOk();
+    fixtures.insertChildren(archive, "kind_rank, name", "(1, 'added-meanwhile.txt')");
+    fixtures.run("update node set deleted_at = now() + interval '1 second' where node_id = " + archive);
+
+    acceptedPurgesRun();
+
+    Operation finished = bodyAt(client, operationPath(operationId), alice(), Operation.class);
+    assertThat(finished.getState()).isEqualTo(OperationState.FAILED);
+    assertThat(finished.getProblemType()).isEqualTo(URI.create(ITEM_NOT_FOUND));
+    assertThat(fixtures.rowsOf("node where name in ('Archive', 'kept.txt', 'added-meanwhile.txt')")).isEqualTo(3);
+  }
+
+  @Test
+  @DisplayName("a purge the database refuses fails without a problem type, and the other accepted purge is still done")
+  void aPurgeTheDatabaseRefusesFailsAndTheOtherIsStillDone() {
+    fixtures.writeVersion(kept, "acme/kept/1", 10, "2026-01-01T12:00:00Z");
+    String refusedOperationId = acceptedPurgeOf(archive);
+    String otherOperationId = acceptedPurgeOf(fixtures.idOf(ACME, "Other"));
+    fixtures.refuseDeletingVersions();
+
+    acceptedPurgesRun();
+
+    Operation refused = bodyAt(client, operationPath(refusedOperationId), alice(), Operation.class);
+    Operation other = bodyAt(client, operationPath(otherOperationId), alice(), Operation.class);
+    assertThat(refused.getState()).isEqualTo(OperationState.FAILED);
+    assertThat(refused.getProblemType()).isNull();
+    assertThat(other.getState()).isEqualTo(OperationState.SUCCEEDED);
+    assertThat(fixtures.rowsOf("node where name in ('Archive', 'kept.txt', 'Inner', 'old.txt')")).isEqualTo(4);
+    assertThat(namesWalking(client, TRASH, alice())).containsExactly("Archive");
+  }
+
+  @Test
+  @DisplayName("a purge stopped by a deadlock stays pending, and the next run of the job does it")
+  void aPurgeStoppedByADeadlockIsDoneByTheNextRun() {
+    fixtures.writeVersion(kept, "acme/kept/1", 10, "2026-01-01T12:00:00Z");
+    String operationId = acceptedPurgeOf(archive);
+    fixtures.refuseDeletingVersions(DEADLOCK_DETECTED);
+
+    acceptedPurgesRun();
+
+    assertThat(stateOf(operationId)).isEqualTo(OperationState.PENDING);
+
+    fixtures.allowDeletingVersions();
+    acceptedPurgesRun();
+
+    assertThat(stateOf(operationId)).isEqualTo(OperationState.SUCCEEDED);
+    assertThat(fixtures.rowsOf("node where node_id = " + archive)).isZero();
+  }
+
+  @Test
+  @DisplayName("a purge whose connection is lost stays pending, and the next run of the job does it")
+  void aPurgeWhoseConnectionIsLostIsDoneByTheNextRun() {
+    String operationId = acceptedPurgeOf(archive);
+    String rowHeld = "select 1 from node where node_id = %d for update".formatted(kept);
+    Mono<Void> waitingConnectionEnded = applicationDatabase
+        .sql("select pg_terminate_backend(pid) from pg_locks where not granted")
+        .then();
+
+    Mono<Boolean> purgesDone = fixtures.answeredOnceTheOtherRolledBack(rowHeld, waitingConnectionEnded, () -> {
+      acceptedPurgesRun();
+
+      return true;
+    });
+
+    expectAnswer(purgesDone, true);
+
+    assertThat(stateOf(operationId)).isEqualTo(OperationState.PENDING);
+
+    acceptedPurgesRun();
+
+    assertThat(stateOf(operationId)).isEqualTo(OperationState.SUCCEEDED);
+  }
+
+  @Test
+  @DisplayName("a folder of 20,000 items is removed well inside the 20 seconds the database gives one statement")
+  void aLargeFolderIsRemovedInTime() {
+    fixtures.run("""
+        insert into node (company_id, parent_id, created_by, owner, kind_rank, name)
+        select 1, %d, 'seed', 'seed', 1, 'bulk-' || n || '.txt'
+        from generate_series(1, %d) n
+        """.formatted(archive, ITEMS_OF_A_LARGE_FOLDER));
+    String operationId = acceptedPurgeOf(archive);
+
+    StepVerifier.create(schedule.purgeAcceptedItems())
+        .expectComplete()
+        .verify(Duration.ofSeconds(10));
+
+    assertThat(stateOf(operationId)).isEqualTo(OperationState.SUCCEEDED);
+    assertThat(fixtures.rowsOf("node where name like 'bulk-%'")).isZero();
+  }
+
+  @Test
+  @DisplayName("a second run of the job leaves a finished operation as it is")
+  void aSecondRunLeavesAFinishedOperationAsItIs() {
+    String operationId = acceptedPurgeOf(archive);
+    acceptedPurgesRun();
+    Operation afterTheFirstRun = bodyAt(client, operationPath(operationId), alice(), Operation.class);
+
+    acceptedPurgesRun();
+
+    Operation afterTheSecondRun = bodyAt(client, operationPath(operationId), alice(), Operation.class);
+    assertThat(afterTheSecondRun).isEqualTo(afterTheFirstRun);
+  }
+
+  @Test
+  @DisplayName("another caller of the company, an absent id and an id that is none answer alike")
+  void anotherCallerAndAnAbsentIdAnswerAlike() {
+    String operationId = acceptedPurgeOf(archive);
+
+    expectProblem(client, operationPath(operationId), heidi(), HttpStatus.NOT_FOUND, OPERATION_NOT_FOUND);
+
+    for (String namingNoOperation : List.of("999999", "0", "not-a-number")) {
+      expectProblem(client, operationPath(namingNoOperation), alice(), HttpStatus.NOT_FOUND, OPERATION_NOT_FOUND);
+    }
+  }
+
+  @Test
+  @DisplayName("an operation is read for seven days after it finished and no longer, a pending one however old")
+  void anOperationIsReadForSevenDaysAfterItFinished() {
+    String finishedOperationId = acceptedPurgeOf(archive);
+    String pendingOperationId = acceptedPurgeOf(fixtures.idOf(ACME, "Other"));
+    fixtures.run("""
+        update operation set state = 'succeeded', finished_at = now() - interval '6 days 23 hours'
+        where operation_id = %s
+        """.formatted(finishedOperationId));
+    fixtures.run("update operation set created_at = now() - interval '60 days'");
+
+    assertThat(stateOf(finishedOperationId)).isEqualTo(OperationState.SUCCEEDED);
+    assertThat(stateOf(pendingOperationId)).isEqualTo(OperationState.PENDING);
+
+    fixtures.run("update operation set finished_at = now() - interval '7 days 1 hour' where state = 'succeeded'");
+
+    expectProblem(client, operationPath(finishedOperationId), alice(), HttpStatus.NOT_FOUND, OPERATION_NOT_FOUND);
+  }
+
+  @Test
+  @DisplayName("accepting an operation removes the company's operations that finished more than seven days ago")
+  void acceptingAnOperationRemovesTheExpiredOnes() {
+    acceptedPurgeOf(archive);
+    fixtures.run("update operation set state = 'failed', finished_at = now() - interval '8 days'");
+
+    String newOperationId = acceptedPurgeOf(archive);
+
+    assertThat(fixtures.rowsOf("operation")).isEqualTo(1);
+    assertThat(fixtures.rowsOf("operation where operation_id = " + newOperationId)).isEqualTo(1);
+  }
+
+  private String acceptedPurgeOf(long itemId) {
+    Operation accepted = client.mutateWith(alice()).delete().uri(trashedItemPath(itemId)).exchange()
+        .expectStatus().isAccepted()
+        .expectBody(Operation.class)
+        .returnResult().getResponseBody();
+
+    return Objects.requireNonNull(accepted).getId();
+  }
+
+  private OperationState stateOf(String operationId) {
+    return bodyAt(client, operationPath(operationId), alice(), Operation.class).getState();
+  }
+
+  private void acceptedPurgesRun() {
+    StepVerifier.create(schedule.purgeAcceptedItems())
+        .verifyComplete();
+  }
+}

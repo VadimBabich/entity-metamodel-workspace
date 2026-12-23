@@ -43,6 +43,27 @@ class LimitPropertiesTest {
   }
 
   @Test
+  @DisplayName("the trash keeps an item for some time, 30 days by default, and a purge job handles at least one")
+  void theTrashKeepsAnItemForSomeTimeAndAJobHandlesAtLeastOne() {
+    TrashProperties unconfigured = new Binder(new MapConfigurationPropertySource())
+        .bindOrCreate("workspace.trash", TrashProperties.class);
+
+    assertThat(unconfigured.retention()).hasDays(30);
+    assertThat(unconfigured.purgesPerRun()).isEqualTo(100);
+    assertThat(new TrashProperties(Duration.ofMillis(1), 1).purgesPerRun()).isEqualTo(1);
+
+    assertThatThrownBy(() -> new TrashProperties(Duration.ZERO, 100))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.trash.retention");
+    assertThatThrownBy(() -> new TrashProperties(Duration.ofDays(-1), 100))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.trash.retention");
+    assertThatThrownBy(() -> new TrashProperties(Duration.ofDays(30), 0))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.trash.purges-per-run");
+  }
+
+  @Test
   @DisplayName("a caller runs at least one subtree read, and the instance at least as many as one caller")
   void aCallerRunsAtLeastOneSubtreeReadAndTheInstanceAtLeastAsMany() {
     assertThat(new SubtreeProperties(1, 1, RETRY_AFTER, READ_TIMEOUT).readsPerInstance()).isEqualTo(1);
