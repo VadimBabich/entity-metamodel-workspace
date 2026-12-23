@@ -136,6 +136,8 @@ Per file type:
   Write there only what a reader needs for a task and cannot get from the code, a test, a check or an
   existing statement. First correct or delete what the change made wrong; add only for a changed
   command, setting, interface, procedure or decision. A rule lives in one file; others link to it.
+  What one operation takes and answers lives in `workspace.yaml`; `docs/architecture.md` keeps
+  the reason and what holds across operations.
   Unchanged behaviour needs no documentation. Before adding a sentence, search the documentation and
   the skills for the same statement; if it exists, link to it or correct it in place. Before
   finishing, read every other file that mentions the same subject and make them agree: no tool finds
