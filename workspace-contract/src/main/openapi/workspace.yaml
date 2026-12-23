@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.29.0
+  version: 0.30.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -27,6 +27,8 @@ tags:
     description: What others have opened to the caller.
   - name: items
     description: One item, folder or file, by its id.
+  - name: trash
+    description: Trashed items and their return.
 
 paths:
   /api/v1/top-level-folders:
@@ -97,9 +99,7 @@ paths:
               schema:
                 type: string
             ETag:
-              description: A strong validator of this representation.
-              schema:
-                type: string
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -202,9 +202,7 @@ paths:
               schema:
                 type: string
             ETag:
-              description: A strong validator of this representation.
-              schema:
-                type: string
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -374,9 +372,7 @@ paths:
           description: The item.
           headers:
             ETag:
-              description: A strong validator of this representation.
-              schema:
-                type: string
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -415,15 +411,7 @@ paths:
           description: The item to rename.
           schema:
             $ref: '#/components/schemas/Identifier'
-        - name: If-Match
-          in: header
-          required: false
-          description: >
-            ETags of this item the caller holds; when none is current, the answer is 412 and nothing changes. An
-            asterisk asks only that the item exists.
-          schema:
-            type: string
-            maxLength: 1024
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         description: The changes, as a JSON merge patch.
@@ -436,9 +424,7 @@ paths:
           description: The item as changed, as a read of it returns it.
           headers:
             ETag:
-              description: A strong validator of this representation.
-              schema:
-                type: string
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -457,6 +443,55 @@ paths:
           $ref: '#/components/responses/PreconditionFailed'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+    delete:
+      tags: [items]
+      operationId: trashItem
+      security:
+        - bearerAuth: [delete]
+      x-spring-security-pre-authorize: "hasAuthority('delete')"
+      summary: Move an item, folder or file, to the trash.
+      description: >
+        Trashes an item the caller may delete; it leaves every listing and can be restored. A folder takes what is
+        in it along: nothing below it is marked, and all of it returns with the folder. A folder holding a live
+        item is trashed only with force, and only when the caller may delete every live item in it, at any depth;
+        items already in the trash, and what lies below them, are not counted. With If-Match the item is trashed
+        only while it is as the caller read it.
+        Requires the `delete` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item to trash.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - name: force
+          in: query
+          required: false
+          description: True trashes a folder together with the live items in it; without it such a folder is refused.
+          schema:
+            type: boolean
+            default: false
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: The item is in the trash.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '409':
+          $ref: '#/components/responses/FolderNotEmpty'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
         '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
@@ -542,6 +577,87 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/trash:
+    get:
+      tags: [trash]
+      operationId: listTrash
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: List the trashed items the caller may restore.
+      description: >
+        Returns the items of the caller's company that were trashed themselves and that the caller may restore,
+        each with the time it was trashed; never what lies below a trashed folder, which returns with that folder.
+        Folders come first, then by name, and no item names its parent. An item renamed, trashed or restored
+        between pages may be skipped or listed twice.
+        Requires the `write` role.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of trashed items.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodePage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/trash/{itemId}/restoration:
+    post:
+      tags: [trash]
+      operationId: restoreItem
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Restore a trashed item to the folder it was in.
+      description: >
+        Returns a trashed item to its folder under its name, with everything below it that was not trashed on its
+        own. The caller must be able to see the item as it would be once live and to write to its folder. It is
+        refused while a folder above it is in the trash, and when a live item of the folder has taken its name.
+        The request has no body. The response carries the item's ETag.
+        Requires the `write` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The trashed item to restore.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      responses:
+        '200':
+          description: The item as restored, as a read of it returns it.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/TrashedItemNotFound'
+        '409':
+          $ref: '#/components/responses/RestoreRefused'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -552,7 +668,23 @@ components:
         An access token with the roles `list`, `read`, `write`, `delete` or `assign`, each including the ones
         before it. A token without an operation's role is answered 403.
 
+  headers:
+    ETag:
+      description: A strong validator of this representation.
+      schema:
+        type: string
+
   parameters:
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: >
+        ETags of this item the caller holds; when none is current, the answer is 412 and nothing changes. An
+        asterisk asks only that the item exists.
+      schema:
+        type: string
+        maxLength: 1024
     Limit:
       name: limit
       in: query
@@ -755,6 +887,18 @@ components:
     FolderTooDeep:
       description: >
         folder-too-deep: the folder is at the greatest depth and takes no folder.
+    FolderNotEmpty:
+      description: >
+        folder-not-empty: the folder holds a live item and force was not sent. Nothing was changed.
+    TrashedItemNotFound:
+      description: >
+        item-not-found: no item of the caller's company has this id, or it is not in the trash, or it would be
+        hidden from the caller if it were live. The cases answer alike.
+    RestoreRefused:
+      description: >
+        ancestor-trashed: a folder above the item is in the trash; restore that folder first. name-taken: a live
+        item of the folder has the item's name, regardless of case and Unicode form, and the body's existingItemId
+        names it when the caller may see it; rename that item, then restore. Nothing was changed.
     PreconditionFailed:
       description: >
         precondition-failed: no ETag in If-Match is current, because the item or the caller's capabilities changed
@@ -777,7 +921,8 @@ components:
     PermissionDenied:
       description: >
         permission-denied: the token lacks the operation's role, or the caller may see the item but not do this
-        with it, or may not write at the top level.
+        with it, or may not write at the top level or to the folder an item returns to, or may not delete a live
+        item inside the folder being trashed; the answer names no item.
     ItemNotFound:
       description: >
         item-not-found: no item of the caller's company has this id, or it is trashed, below a trashed folder, of
@@ -950,6 +1095,10 @@ components:
             maxLength: 256
         capabilities:
           $ref: '#/components/schemas/Capabilities'
+        trashedAt:
+          type: string
+          format: date-time
+          description: When the item was trashed; present only in the trash listing.
 
     FolderTree:
       type: object

@@ -9,12 +9,12 @@ tags, permissions) built the way an adopter would build it: Spring Boot 4.2, Web
 PostgreSQL 19, an OpenAPI contract, Keycloak for identity. It is a demonstration, not a product, and
 is not published to any package registry.
 
-**Status:** the first cut's reads, and the first two writes. Seven operations read the top-level
+**Status:** the first cut's reads, and the first writes. Eight operations read the top-level
 folders, a folder's children, everything below a folder, its folder tree, one item by id with an
-ETag, the items shared with the caller, and a file's versions. Three write: create a folder, in a
-folder or at the top level, and rename an item. A user sees and changes only their company's items
-that their role and the access policies allow. Listings filter, search and page with a signed keyset
-cursor.
+ETag, the items shared with the caller, a file's versions, and the trash. Five write: create a
+folder, in a folder or at the top level, rename an item, move it to the trash, and restore it. A
+user sees and changes only their company's items that their role and the access policies allow.
+Listings filter, search and page with a signed keyset cursor.
 [What it does not do yet](#what-it-does-not-do-yet) lists the gaps.
 
 ## Run it
@@ -141,8 +141,11 @@ docs/                 documentation and code styles
 
 ## What it does not do yet
 
-- **Two writes only:** create a folder and rename an item. No upload, download, move, trash or
-  policy operation; the demonstration files and policies come from the compose seed.
+- **Few writes:** create a folder, rename, trash and restore. No upload, download, move, copy,
+  permanent removal or policy operation; the demonstration files and policies come from the compose
+  seed.
+- **Every page of the trash reads the company's trashed items:** about 115 ms with 20,000 in one
+  folder, 350 ms over 2,000 folders, and nothing limits how many such reads run at once.
 - **Folding joins cases and Unicode forms, not look-alikes:** `Invoice` holds `invoice`, but a
   full-width or Cyrillic `A` is another letter, and Turkish `İ` does not fold to `i`.
 - **The audit trail has no reader.** Every change of an item or a policy is recorded in

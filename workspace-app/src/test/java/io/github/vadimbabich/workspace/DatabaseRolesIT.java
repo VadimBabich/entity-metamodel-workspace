@@ -125,9 +125,12 @@ class DatabaseRolesIT {
             "acl.caller SELECT",
             "acl.folder_branch SELECT",
             "acl.node_permission SELECT",
+            "acl.removal_permission SELECT",
+            "acl.restore_permission SELECT",
             "acl.root_permission SELECT",
             "acl.shared_permission SELECT",
             "acl.subtree_permission SELECT",
+            "acl.trash_permission SELECT",
             "public.app_user INSERT",
             "public.app_user SELECT",
             "public.app_user UPDATE",
@@ -159,6 +162,7 @@ class DatabaseRolesIT {
             "INSERT parent_id",
             "INSERT size_bytes",
             "INSERT user_metadata",
+            "UPDATE deleted_at",
             "UPDATE modified_by",
             "UPDATE name"))
         .verifyComplete();

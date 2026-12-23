@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # End-to-end check of the local stack: seeds the demonstration data, then checks the identities, every user's
-# listings and refusals, a folder created and renamed, the log lines, Prometheus's scrape and rules, and the
-# dashboards' queries. Run after
+# listings and refusals, a folder created, renamed, trashed and restored, the log lines, Prometheus's scrape and
+# rules, and the dashboards' queries. Run after
 # `./mvnw -B package -DskipTests`, from any directory:
 #
 #   deploy/compose/smoke-test.sh
@@ -403,9 +403,7 @@ page_at() {
   fi
 
   response_status="$(status_of "${api_response}")"
-  if [ "${response_status}" != "200" ]; then
-    fail "${username}'s GET ${path} answered HTTP ${response_status}, expected 200"
-  fi
+  expect_status "${username}'s GET ${path}" "${response_status}" 200
 
   body_of "${api_response}"
 }
@@ -767,6 +765,7 @@ rename_status() {
   local item_id="$2"
   local new_name="$3"
   shift 3
+
   local api_response
 
   if ! api_response="$(api_write PATCH "${access_token}" "/api/v1/items/${item_id}" \
@@ -817,6 +816,73 @@ check_recorded_rename() {
   log_info "erin's rename is recorded once in the audit table, under the token's sub and the request's trace id"
 }
 
+# Prints the status of a request that sends no body.
+bodiless_status() {
+  local method="$1"
+  local access_token="$2"
+  local path="$3"
+  local api_response
+
+  if ! api_response="$(http_call -X "${method}" -H "Authorization: Bearer ${access_token}" \
+    "${API_URL}${path}")"; then
+    fail "the ${method} ${path} did not complete"
+  fi
+
+  status_of "${api_response}"
+}
+
+expect_status() {
+  local request_description="$1"
+  local response_status="$2"
+  local expected_status="$3"
+
+  if [ "${response_status}" != "${expected_status}" ]; then
+    fail "${request_description} answered HTTP ${response_status}, expected ${expected_status}"
+  fi
+}
+
+# Leaves the folder live, as it found it. With force, so that a folder someone filled by hand is still trashed.
+check_trash_and_restore() {
+  local erin_token="$1"
+  local folder_id="$2"
+  local frank_token
+  local response_status
+  local page
+  local trashed_ids
+  local trashed_id
+  local found_in_the_trash=false
+
+  response_status="$(bodiless_status DELETE "${erin_token}" "/api/v1/items/${folder_id}?force=true")"
+  expect_status "erin's DELETE of a folder, holding only the write role," "${response_status}" 403
+
+  frank_token="$(token_for frank)"
+  response_status="$(bodiless_status DELETE "${frank_token}" "/api/v1/items/${folder_id}?force=true")"
+  expect_status "frank's DELETE of the folder" "${response_status}" 204
+
+  response_status="$(status_for "/api/v1/items/${folder_id}" "${erin_token}")"
+  expect_status "erin's read of the trashed folder" "${response_status}" 404
+
+  page="$(page_at erin "${erin_token}" '/api/v1/trash?limit=100')"
+  trashed_ids="$(read_page "erin's trash" "${ITEM_IDS}" "${page}")"
+  while IFS= read -r trashed_id; do
+    if [ "${trashed_id}" = "${folder_id}" ]; then
+      found_in_the_trash=true
+    fi
+  done <<< "${trashed_ids}"
+
+  if [ "${found_in_the_trash}" != "true" ]; then
+    fail "erin's trash does not list the folder frank trashed: [${trashed_ids}]"
+  fi
+
+  response_status="$(bodiless_status POST "${erin_token}" "/api/v1/trash/${folder_id}/restoration")"
+  expect_status "erin's restore of the folder" "${response_status}" 200
+
+  response_status="$(status_for "/api/v1/items/${folder_id}" "${erin_token}")"
+  expect_status "erin's read of the restored folder" "${response_status}" 200
+  log_info "erin may not trash (403); frank, holding the delete role, trashes the folder, and erin finds it in \
+the trash and restores it"
+}
+
 # Leaves the folder under its first name, so a later run starts from the same state. The other name is this run's
 # own: a run stopped before the rename back leaves a folder under it, which no later run then meets.
 check_folder_writes() {
@@ -839,23 +905,18 @@ check_folder_writes() {
 
   response_status="$(rename_status "${erin_token}" "${folder_id}" "${renamed_name}" \
     -H "If-Match: ${tag_read}")"
-  if [ "${response_status}" != "200" ]; then
-    fail "erin's rename under the ETag just read answered HTTP ${response_status}, expected 200"
-  fi
+  expect_status "erin's rename under the ETag just read" "${response_status}" 200
 
   response_status="$(rename_status "${erin_token}" "${folder_id}" "${WRITTEN_FOLDER_NAME}" \
     -H "If-Match: ${tag_read}")"
-  if [ "${response_status}" != "412" ]; then
-    fail "erin's rename under the ETag from before the first rename answered HTTP ${response_status}, expected 412"
-  fi
+  expect_status "erin's rename under the ETag from before the first rename" "${response_status}" 412
 
   response_status="$(rename_status "${erin_token}" "${folder_id}" "${WRITTEN_FOLDER_NAME}")"
-  if [ "${response_status}" != "200" ]; then
-    fail "erin's rename back, without If-Match, answered HTTP ${response_status}, expected 200"
-  fi
+  expect_status "erin's rename back, without If-Match," "${response_status}" 200
   log_info "erin renames the folder under its ETag, is refused under the stale one (412), and renames it back"
 
   check_recorded_rename "${erin_token}" "${renamed_name}"
+  check_trash_and_restore "${erin_token}" "${folder_id}"
 
   dave_token="$(token_for dave)"
   if ! api_response="$(post_written_folder "${dave_token}" "${projects_id}")"; then
@@ -863,9 +924,7 @@ check_folder_writes() {
   fi
 
   response_status="$(status_of "${api_response}")"
-  if [ "${response_status}" != "403" ]; then
-    fail "dave, holding the read role, was answered HTTP ${response_status} on creating a folder, expected 403"
-  fi
+  expect_status "dave's POST of a folder, holding only the read role," "${response_status}" 403
   log_info "dave, holding the read role, creates nothing (403)"
 }
 

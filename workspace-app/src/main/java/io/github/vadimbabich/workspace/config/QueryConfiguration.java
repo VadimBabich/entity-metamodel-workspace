@@ -6,6 +6,7 @@ import io.r2dbc.spi.ConnectionFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.r2dbc.convert.R2dbcConverter;
+import org.springframework.data.r2dbc.core.StatementMapper;
 import org.springframework.data.r2dbc.dialect.DialectResolver;
 import org.springframework.data.r2dbc.dialect.R2dbcDialect;
 import org.springframework.data.relational.core.mapping.RelationalMappingContext;
@@ -14,8 +15,8 @@ import org.springframework.r2dbc.core.DatabaseClient;
 @Configuration(proxyBeanMethods = false)
 class QueryConfiguration {
 
-  // A bean of its own so a preview is rendered by the executor's renderer. The executor adds a paged query's
-  // window afterwards, so a page's preview has no LIMIT or OFFSET.
+  // A bean of its own, so previews render as the executor's queries do. The executor adds LIMIT and OFFSET later, so
+  // a page's preview lacks them.
   @Bean
   QueryRenderer queryRenderer(RelationalMappingContext mappingContext, ConnectionFactory connectionFactory) {
     R2dbcDialect dialect = DialectResolver.getDialect(connectionFactory);
@@ -31,5 +32,17 @@ class QueryConfiguration {
       R2dbcConverter converter) {
 
     return new MetamodelQueryExecutor(databaseClient, queryRenderer, converter);
+  }
+
+  @Bean
+  RowLocks rowLocks(
+      DatabaseClient databaseClient,
+      ConnectionFactory connectionFactory,
+      R2dbcConverter converter,
+      RelationalMappingContext mappingContext) {
+    R2dbcDialect dialect = DialectResolver.getDialect(connectionFactory);
+    StatementMapper statementMapper = StatementMapper.create(dialect, converter);
+
+    return new RowLocks(databaseClient, statementMapper, mappingContext);
   }
 }

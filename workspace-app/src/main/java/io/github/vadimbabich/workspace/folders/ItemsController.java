@@ -7,6 +7,7 @@ import io.github.vadimbabich.workspace.contract.model.ItemView;
 import io.github.vadimbabich.workspace.contract.model.VersionPage;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpHeaders;
@@ -19,11 +20,14 @@ class ItemsController implements ItemsApi {
 
   private final ItemService items;
   private final ItemWrites writes;
+  private final TrashService trash;
   private final ItemRepresentations representations;
 
-  ItemsController(ItemService items, ItemWrites writes, ItemRepresentations representations) {
+  ItemsController(
+      ItemService items, ItemWrites writes, TrashService trash, ItemRepresentations representations) {
     this.items = items;
     this.writes = writes;
+    this.trash = trash;
     this.representations = representations;
   }
 
@@ -50,6 +54,16 @@ class ItemsController implements ItemsApi {
   }
 
   @Override
+  public Mono<Void> trashItem(
+      String itemId, Boolean force, @Nullable String ifMatch, ServerWebExchange exchange) {
+    long storedItemId = WireIdentifiers.storedIdOf(itemId);
+    FolderContent content = FolderContent.asForced(force);
+
+    return Caller.current()
+        .flatMap(caller -> trashed(caller, storedItemId, content, exchange));
+  }
+
+  @Override
   public Mono<VersionPage> listFileVersions(String fileId, Integer page, Integer size, ServerWebExchange exchange) {
     long storedFileId = WireIdentifiers.storedIdOf(fileId);
     PageRequest pageRequest = PageRequest.of(page, size);
@@ -59,15 +73,29 @@ class ItemsController implements ItemsApi {
         .map(VersionPages::pageOf);
   }
 
-  private Mono<ReadItem> renamed(Caller caller, long itemId, ItemName name, ServerWebExchange exchange) {
-    HttpHeaders requestHeaders = exchange.getRequest().getHeaders();
+  private Mono<Void> trashed(Caller caller, long itemId, FolderContent content, ServerWebExchange exchange) {
+    Optional<ItemPrecondition> expectation = expectationIn(exchange);
 
-    if (!representations.namesAnExpectedStateIn(requestHeaders)) {
+    if (expectation.isEmpty()) {
+      return trash.trash(caller, itemId, content);
+    }
+
+    return trash.trashIfCurrent(caller, itemId, content, expectation.get());
+  }
+
+  private Mono<ReadItem> renamed(Caller caller, long itemId, ItemName name, ServerWebExchange exchange) {
+    Optional<ItemPrecondition> expectation = expectationIn(exchange);
+
+    if (expectation.isEmpty()) {
       return writes.rename(caller, itemId, name);
     }
 
-    ItemPrecondition expectation = representations.statedByIfMatchIn(requestHeaders);
+    return writes.renameIfCurrent(caller, itemId, name, expectation.get());
+  }
 
-    return writes.renameIfCurrent(caller, itemId, name, expectation);
+  private Optional<ItemPrecondition> expectationIn(ServerWebExchange exchange) {
+    HttpHeaders requestHeaders = exchange.getRequest().getHeaders();
+
+    return representations.statedByIfMatchIn(requestHeaders);
   }
 }

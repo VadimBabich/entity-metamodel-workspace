@@ -6,8 +6,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 
 /**
- * The problems the API answers with, each a problem type of RFC 9457 with its status. A code is both the last segment
- * of its type URI, which clients match on, and the key of its title and detail, so renaming one breaks the API.
+ * The problems the API answers with (RFC 9457). A code is part of the type URI clients match on, so renaming one
+ * breaks the API.
  */
 public enum ProblemCondition {
 
@@ -20,6 +20,8 @@ public enum ProblemCondition {
   PERMISSION_DENIED("permission-denied", HttpStatus.FORBIDDEN),
   ITEM_NOT_FOUND("item-not-found", HttpStatus.NOT_FOUND),
   NAME_TAKEN("name-taken", HttpStatus.CONFLICT),
+  FOLDER_NOT_EMPTY("folder-not-empty", HttpStatus.CONFLICT),
+  ANCESTOR_TRASHED("ancestor-trashed", HttpStatus.CONFLICT),
   PRECONDITION_FAILED("precondition-failed", HttpStatus.PRECONDITION_FAILED),
   FOLDER_TOO_DEEP("folder-too-deep", HttpStatus.UNPROCESSABLE_CONTENT),
   TOO_MANY_SUBTREE_READS("too-many-subtree-reads", HttpStatus.TOO_MANY_REQUESTS),

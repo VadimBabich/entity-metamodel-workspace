@@ -3,8 +3,7 @@ package io.github.vadimbabich.workspace.identity;
 import java.util.Collection;
 import org.springframework.security.core.GrantedAuthority;
 
-// Each role includes the ones before it. Keycloak expands that into the token; a caller's level is the highest
-// role held, 0 for none.
+// Each role includes the ones before it. A caller's level is the highest role held, 0 for none.
 enum ApiRole {
 
   LIST("list", 1),
@@ -27,13 +26,21 @@ enum ApiRole {
     int highestLevel = NO_ROLE;
 
     for (GrantedAuthority authority : authorities) {
-      for (ApiRole role : values()) {
-        if (role.roleName.equals(authority.getAuthority())) {
-          highestLevel = Math.max(highestLevel, role.level);
-        }
-      }
+      int grantedLevel = levelOf(authority);
+
+      highestLevel = Math.max(highestLevel, grantedLevel);
     }
 
     return highestLevel;
+  }
+
+  private static int levelOf(GrantedAuthority authority) {
+    for (ApiRole role : values()) {
+      if (role.roleName.equals(authority.getAuthority())) {
+        return role.level;
+      }
+    }
+
+    return NO_ROLE;
   }
 }

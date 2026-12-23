@@ -149,8 +149,6 @@ class SchemaIT {
         .verify();
   }
 
-
-
   @Test
   void aFileMustHaveAParent() {
     Mono<Void> topLevelFile = statement("""
@@ -417,8 +415,6 @@ class SchemaIT {
         .verify();
   }
 
-
-
   @Test
   void noTableOrColumnIsAReservedWord() {
     Mono<List<String>> reservedNames = namesOf("""
@@ -489,6 +485,9 @@ class SchemaIT {
   void everyRowPolicyLimitsReadsAndWritesToTheTransactionsCompany() {
     String companyOfTheTransaction =
         "(company_id = (NULLIF(current_setting('workspace.company_id'::text, true), ''::text))::bigint)";
+    String limitedToTheCompany = String.join(
+        " | ", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction);
+
     Mono<List<String>> rowPolicies = namesOf("""
         select concat_ws(' | ', n.nspname || '.' || c.relname, p.cmd, p.roles::text, p.qual, p.with_check)
         from pg_class c
@@ -499,10 +498,10 @@ class SchemaIT {
 
     StepVerifier.create(rowPolicies)
         .assertNext(policies -> assertThat(policies).containsExactlyInAnyOrder(
-            String.join(" | ", "acl.access_policy", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction),
-            String.join(" | ", "public.blob", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction),
-            String.join(" | ", "public.node", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction),
-            String.join(" | ", "public.version", "ALL", "{public}", companyOfTheTransaction, companyOfTheTransaction)))
+            "acl.access_policy | " + limitedToTheCompany,
+            "public.blob | " + limitedToTheCompany,
+            "public.node | " + limitedToTheCompany,
+            "public.version | " + limitedToTheCompany))
         .verifyComplete();
   }
 
@@ -557,7 +556,8 @@ class SchemaIT {
             "node_listing_by_type_name_descending",
             "node_live_name",
             "node_one_root",
-            "node_pkey"))
+            "node_pkey",
+            "node_trashed"))
         .verifyComplete();
   }
 

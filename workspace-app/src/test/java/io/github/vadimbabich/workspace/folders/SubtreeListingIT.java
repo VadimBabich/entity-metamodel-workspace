@@ -34,6 +34,8 @@ import io.github.vadimbabich.workspace.support.StatementLog;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.Readable;
+import io.r2dbc.spi.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -248,7 +250,7 @@ class SubtreeListingIT {
   @DisplayName("a cursor whose item was trashed since answers invalid-cursor")
   void aCursorWhoseItemWasTrashedSinceAnswersInvalidCursor() {
     String cursorAfterDeep = pageAt(client, descendantsPath(projects) + "?limit=2", alice()).getNextCursor();
-    fixtures.run("update node set deleted_at = now() where node_id = " + deep);
+    fixtures.trash(deep);
 
     expectRefusal(client, descendantsPath(projects) + "?limit=2&cursor=" + cursorAfterDeep, alice(), INVALID_CURSOR);
   }
@@ -415,7 +417,13 @@ class SubtreeListingIT {
   }
 
   private static Mono<String> statementTimeoutOf(Connection connection) {
-    return Mono.from(connection.createStatement("select current_setting('statement_timeout')").execute())
-        .flatMap(execution -> Mono.from(execution.map(row -> Objects.requireNonNull(row.get(0, String.class)))));
+    Statement timeoutQuery = connection.createStatement("select current_setting('statement_timeout')");
+
+    return Mono.from(timeoutQuery.execute())
+        .flatMap(execution -> Mono.from(execution.map(SubtreeListingIT::firstTextIn)));
+  }
+
+  private static String firstTextIn(Readable row) {
+    return Objects.requireNonNull(row.get(0, String.class));
   }
 }

@@ -1,15 +1,17 @@
 package io.github.vadimbabich.workspace.folders;
 
+import static io.github.vadimbabich.workspace.folders.Refusals.confirmedOr;
+import static io.github.vadimbabich.workspace.folders.Refusals.missingRoot;
+
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.SharedWithTheCaller;
 import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
+import io.github.vadimbabich.workspace.folders.ListingScope.TrashOfTheCaller;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
-import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
-import java.util.Objects;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Slice;
@@ -40,10 +42,12 @@ class FolderListingService {
 
   @Transactional(readOnly = true)
   Mono<VisibleNodePage> sharedItems(Caller caller, int limit, @Nullable String cursor) {
-    ListingQuery sharedItems = ListingQuery.of(
-        caller, new SharedWithTheCaller(), ListingOrder.NAME_ASCENDING, ListingFilters.NONE);
+    return unfilteredPage(caller, new SharedWithTheCaller(), cursor, limit);
+  }
 
-    return pageUnderTheRoot(sharedItems, cursor, limit);
+  @Transactional(readOnly = true)
+  Mono<VisibleNodePage> trash(Caller caller, int limit, @Nullable String cursor) {
+    return unfilteredPage(caller, new TrashOfTheCaller(), cursor, limit);
   }
 
   @Transactional(readOnly = true)
@@ -62,9 +66,16 @@ class FolderListingService {
     return pageInListableFolder(subtree, folderId, cursor, limit);
   }
 
+  private Mono<VisibleNodePage> unfilteredPage(
+      Caller caller, ListingScope scope, @Nullable String cursor, int limit) {
+    ListingQuery unfilteredByName = ListingQuery.of(caller, scope, ListingOrder.NAME_ASCENDING, ListingFilters.NONE);
+
+    return pageUnderTheRoot(unfilteredByName, cursor, limit);
+  }
+
   private Mono<VisibleNodePage> pageUnderTheRoot(ListingQuery query, @Nullable String cursor, int limit) {
     return nodes.rootOf(query.companyId())
-        .switchIfEmpty(Mono.error(() -> new IllegalStateException("the caller's company has no root folder")))
+        .switchIfEmpty(missingRoot())
         .flatMap(rootId -> visiblePage(query, rootId, cursor, limit));
   }
 
@@ -101,20 +112,14 @@ class FolderListingService {
     return anchorIsVisible.then(Mono.defer(() -> nodes.pageAfter(folder, order, anchorId, limit)));
   }
 
-  // A subtree's or a shared list's anchor is checked by its id: asking whether it is still in the list would compute
-  // the list a second time for every page after the first. The cursor is already bound to the caller and the query.
+  // Checked by id: looking for the anchor in the list would compute the list again for every page. The cursor is
+  // already bound to the caller and the query.
   private Mono<Boolean> anchorIsStillVisible(ListedFolder folder, long anchorId) {
     return switch (folder.scope()) {
       case TopLevel _, ChildrenOf _ -> nodes.isVisibleChildIn(folder, anchorId);
       case SubtreeOf _, SharedWithTheCaller _ -> nodes.isVisibleItem(folder.companyId(), anchorId);
+      case TrashOfTheCaller _ -> nodes.isRestorableItem(folder.companyId(), anchorId);
     };
-  }
-
-  private static Mono<Void> confirmedOr(Mono<Boolean> check, ProblemCondition refusal) {
-    return check
-        .filter(Boolean::booleanValue)
-        .switchIfEmpty(Mono.error(() -> new ProblemConditionException(refusal)))
-        .then();
   }
 
   private VisibleNodePage visibleNodePageOf(ListingQuery query, Slice<VisibleNode> page) {
@@ -129,7 +134,7 @@ class FolderListingService {
     }
 
     VisibleNode lastNode = page.getContent().getLast();
-    String nextCursor = cursors.cursorAfter(query, Objects.requireNonNull(lastNode.node().id()));
+    String nextCursor = cursors.cursorAfter(query, Nodes.idOf(lastNode.node()));
 
     return Optional.of(nextCursor);
   }

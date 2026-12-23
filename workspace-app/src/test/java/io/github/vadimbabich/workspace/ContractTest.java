@@ -61,7 +61,10 @@ class ContractTest {
         "get /api/v1/me/shared-items",
         "get /api/v1/items/{itemId}",
         "patch /api/v1/items/{itemId}",
-        "get /api/v1/files/{fileId}/versions");
+        "delete /api/v1/items/{itemId}",
+        "get /api/v1/files/{fileId}/versions",
+        "get /api/v1/trash",
+        "post /api/v1/trash/{itemId}/restoration");
   }
 
   @Test
@@ -351,10 +354,9 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(9).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(11).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
-
 
   @Test
   void everyEnumConstantOfABodyIsUpperSnakeCase() {

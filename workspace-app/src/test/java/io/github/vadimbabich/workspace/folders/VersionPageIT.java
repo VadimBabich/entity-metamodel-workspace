@@ -31,7 +31,6 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 @DisplayName("A file's versions, a page at a time")
 class VersionPageIT {
 
-
   @Autowired
   WebTestClient client;
 
@@ -53,7 +52,7 @@ class VersionPageIT {
     long binned = fixtures.idOf(ACME, "Binned");
     fixtures.insertChildren(closed, "kind_rank, name", "(1, 'hidden.txt')");
     fixtures.insertChildren(binned, "kind_rank, name", "(1, 'binned.txt')");
-    fixtures.run("update node set deleted_at = now() where node_id = " + binned);
+    fixtures.trash(binned);
     fixtures.writePolicy(closed, EVERYONE, 0);
     fixtures.writePolicy(fixtures.idOf(ACME, "peek.txt"), EVERYONE, 1);
 

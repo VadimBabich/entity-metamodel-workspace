@@ -12,6 +12,7 @@ import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.SharedWithTheCaller;
 import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
+import io.github.vadimbabich.workspace.folders.ListingScope.TrashOfTheCaller;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -75,11 +76,11 @@ final class NodePages {
     return actor;
   }
 
-  // A parent is shown only where the caller may list it: the top level's is the company's root, whose id is not part
-  // of the API, and a shared item's is a folder the caller may not list.
+  // Shown only where the caller may list the parent: the root's id is not part of the API, and the folder of a shared
+  // or trashed item may be out of reach.
   private static Optional<Long> parentIdShownIn(ListingScope scope, VisibleNode visibleNode) {
     return switch (scope) {
-      case TopLevel _, SharedWithTheCaller _ -> Optional.empty();
+      case TopLevel _, SharedWithTheCaller _, TrashOfTheCaller _ -> Optional.empty();
       case ChildrenOf _, SubtreeOf _ -> Optional.ofNullable(visibleNode.node().parentId());
     };
   }
@@ -95,20 +96,27 @@ final class NodePages {
   private static void describe(Node contractNode, VisibleNode visibleNode) {
     io.github.vadimbabich.workspace.domain.Node storedNode = visibleNode.node();
 
-    contractNode.setId(WireIdentifiers.wireFormOf(Objects.requireNonNull(storedNode.id())));
+    contractNode.setId(WireIdentifiers.wireFormOf(Nodes.idOf(storedNode)));
     contractNode.setKind(kindOf(storedNode));
     contractNode.setName(storedNode.name());
+
     contractNode.setCreatedAt(utcOf(storedNode.createdAt()));
     contractNode.setCreatedBy(actorOf(storedNode.createdBy(), visibleNode.creator().orElse(null)));
     contractNode.setModifiedAt(utcOf(storedNode.modifiedAt()));
     contractNode.setModifiedBy(actorOf(storedNode.modifiedBy(), visibleNode.modifier().orElse(null)));
+
     contractNode.setMetadata(metadataShownTo(visibleNode));
     contractNode.setCapabilities(capabilitiesOf(visibleNode.capabilities()));
+
     contractNode.setContentType(storedNode.contentType());
     StoredMediaKinds.kindOf(storedNode.mediaKind()).ifPresent(contractNode::setMediaKind);
 
     if (!storedNode.isFolder()) {
       contractNode.setSizeBytes(storedNode.sizeBytes());
+    }
+
+    if (storedNode.deletedAt() != null) {
+      contractNode.setTrashedAt(utcOf(storedNode.deletedAt()));
     }
   }
 

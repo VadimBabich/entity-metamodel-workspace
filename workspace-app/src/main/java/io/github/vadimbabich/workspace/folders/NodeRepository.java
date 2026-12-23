@@ -8,6 +8,7 @@ import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.FluentSelect;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.MetamodelQueryExecutor;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.ProjectedRow;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.QueryRenderer;
+import io.github.vadimbabich.workspace.config.RowLocks;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.AppUser__;
 import io.github.vadimbabich.workspace.domain.CallerCapabilities;
@@ -18,14 +19,20 @@ import io.github.vadimbabich.workspace.domain.NodeDepth;
 import io.github.vadimbabich.workspace.domain.NodeDepth__;
 import io.github.vadimbabich.workspace.domain.NodePermission__;
 import io.github.vadimbabich.workspace.domain.Node__;
+import io.github.vadimbabich.workspace.domain.RemovalPermission;
+import io.github.vadimbabich.workspace.domain.RemovalPermission__;
+import io.github.vadimbabich.workspace.domain.RestorePermission;
+import io.github.vadimbabich.workspace.domain.RestorePermission__;
 import io.github.vadimbabich.workspace.domain.RootPermission;
 import io.github.vadimbabich.workspace.domain.RootPermission__;
 import io.github.vadimbabich.workspace.domain.SharedPermission__;
 import io.github.vadimbabich.workspace.domain.SubtreePermission__;
+import io.github.vadimbabich.workspace.domain.TrashPermission__;
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.SharedWithTheCaller;
 import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
+import io.github.vadimbabich.workspace.folders.ListingScope.TrashOfTheCaller;
 import io.github.vadimbabich.workspace.query.ListingFilterConditions;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.ListingKeyset;
@@ -33,8 +40,8 @@ import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.query.NameFold;
 import io.github.vadimbabich.workspace.query.PermissionConditions;
 import io.github.vadimbabich.workspace.query.TreeMembership;
+import java.time.Instant;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,6 +80,14 @@ interface NodeQueries {
 
   Mono<Long> visibleChildNamed(long companyId, long folderId, String name);
 
+  Mono<RemovalPermission> removalPermission(long companyId, long nodeId);
+
+  Mono<TrashedItem> trashedItem(long companyId, long nodeId);
+
+  Mono<RestorePermission> restorePermission(long companyId, long nodeId);
+
+  Mono<Boolean> isRestorableItem(long companyId, long nodeId);
+
   Mono<List<BranchFolder>> listableFoldersBelow(long companyId, long folderId, int depth, int foldersSought);
 }
 
@@ -105,7 +120,7 @@ class NodeQueriesImpl implements NodeQueries {
         .log("query");
 
     return executor.one(root)
-        .map(rootFolder -> Objects.requireNonNull(rootFolder.id()));
+        .map(Nodes::idOf);
   }
 
   @Override
@@ -221,7 +236,66 @@ class NodeQueriesImpl implements NodeQueries {
         .log("query");
 
     return executor.one(visibleChild)
-        .map(child -> Objects.requireNonNull(child.id()));
+        .map(Nodes::idOf);
+  }
+
+  @Override
+  public Mono<RemovalPermission> removalPermission(long companyId, long nodeId) {
+    FluentSelect<RemovalPermission> removalOfTheItem = FluentSelect.from(RemovalPermission__.ENTITY)
+        .where(RemovalPermission__.COMPANY_ID.is(companyId).and(RemovalPermission__.NODE_ID.is(nodeId)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "removalPermission")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.render(removalOfTheItem).preview())
+        .log("query");
+
+    return executor.one(removalOfTheItem);
+  }
+
+  @Override
+  public Mono<TrashedItem> trashedItem(long companyId, long nodeId) {
+    Condition visibleTrashedItem = trashedIn(companyId)
+        .and(Node__.ID.is(nodeId))
+        .and(RestorePermission__.VISIBLE.is(true));
+    FluentSelect<Node> trashedItem = withRestorePermissions()
+        .where(visibleTrashedItem);
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "trashedItem")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.render(trashedItem).preview())
+        .log("query");
+
+    return executor.one(trashedItem, NodeQueriesImpl::trashedItemOf);
+  }
+
+  @Override
+  public Mono<RestorePermission> restorePermission(long companyId, long nodeId) {
+    FluentSelect<RestorePermission> restoreOfTheItem = FluentSelect.from(RestorePermission__.ENTITY)
+        .where(RestorePermission__.COMPANY_ID.is(companyId).and(RestorePermission__.NODE_ID.is(nodeId)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "restorePermission")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.render(restoreOfTheItem).preview())
+        .log("query");
+
+    return executor.one(restoreOfTheItem);
+  }
+
+  @Override
+  public Mono<Boolean> isRestorableItem(long companyId, long nodeId) {
+    FluentSelect<Node> restorableItem = restorableIn(companyId)
+        .where(Node__.ID.is(nodeId));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "isRestorableItem")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.renderExistsProbe(restorableItem).preview())
+        .log("query");
+
+    return executor.exists(restorableItem);
   }
 
   @Override
@@ -264,6 +338,7 @@ class NodeQueriesImpl implements NodeQueries {
       case TopLevel _, ChildrenOf _ -> matchingChildrenIn(folder);
       case SubtreeOf _ -> visibleBelow(folder);
       case SharedWithTheCaller _ -> sharedWithTheCaller(folder);
+      case TrashOfTheCaller _ -> restorableFromTheTrashOf(folder.companyId());
     };
   }
 
@@ -277,28 +352,41 @@ class NodeQueriesImpl implements NodeQueries {
 
     return switch (folder.scope()) {
       case TopLevel _ -> visibleChildren.where(Node__.KIND_RANK.is(Node.FOLDER));
-      case ChildrenOf _, SubtreeOf _, SharedWithTheCaller _ -> visibleChildren;
+      case ChildrenOf _, SubtreeOf _, SharedWithTheCaller _, TrashOfTheCaller _ -> visibleChildren;
     };
   }
 
   private static FluentSelect<Node> visibleBelow(ListedFolder folder) {
-    Condition liveItemsBelow = liveIn(folder.companyId());
-    FluentSelect<Node> visibleDescendants = FluentSelect.from(Node__.ENTITY)
-        .join(SubtreePermission__.ENTITY).on(PermissionConditions.permissionOfTheItemBelow(folder.folderId()))
-        .alsoSelect(SubtreePermission__.ENTITY)
-        .where(liveItemsBelow.and(SubtreePermission__.VISIBLE.is(true)));
+    Condition permissionBelowTheFolder = PermissionConditions.permissionOfTheItemBelow(folder.folderId());
+    Condition visibleLiveItems = liveIn(folder.companyId())
+        .and(SubtreePermission__.VISIBLE.is(true));
+    FluentSelect<Node> visibleDescendants = nodesWith(SubtreePermission__.ENTITY, permissionBelowTheFolder)
+        .where(visibleLiveItems);
 
     return matchingTheFilters(visibleDescendants, folder.filters(), SubtreePermission__.CAN_READ.is(true));
   }
 
   private static FluentSelect<Node> sharedWithTheCaller(ListedFolder folder) {
-    Condition liveSharedItems = liveIn(folder.companyId());
-    FluentSelect<Node> sharedItems = FluentSelect.from(Node__.ENTITY)
-        .join(SharedPermission__.ENTITY).on(PermissionConditions.permissionOfTheSharedItem())
-        .alsoSelect(SharedPermission__.ENTITY)
-        .where(liveSharedItems.and(SharedPermission__.VISIBLE.is(true)));
+    Condition permissionByTheShare = PermissionConditions.permissionOfTheSharedItem();
+    Condition visibleLiveItems = liveIn(folder.companyId())
+        .and(SharedPermission__.VISIBLE.is(true));
+    FluentSelect<Node> sharedItems = nodesWith(SharedPermission__.ENTITY, permissionByTheShare)
+        .where(visibleLiveItems);
 
     return matchingTheFilters(sharedItems, folder.filters(), SharedPermission__.CAN_READ.is(true));
+  }
+
+  private static FluentSelect<Node> restorableFromTheTrashOf(long companyId) {
+    return nodesWith(TrashPermission__.ENTITY, PermissionConditions.permissionOfTheTrashedItem())
+        .where(Node__.COMPANY_ID.is(companyId));
+  }
+
+  private static FluentSelect<Node> restorableIn(long companyId) {
+    Condition restorableTrash = trashedIn(companyId)
+        .and(RestorePermission__.CAN_RESTORE.is(true));
+
+    return withRestorePermissions()
+        .where(restorableTrash);
   }
 
   private static FluentSelect<Node> matchingTheFilters(
@@ -313,9 +401,17 @@ class NodeQueriesImpl implements NodeQueries {
   }
 
   private static FluentSelect<Node> withPermissions() {
+    return nodesWith(NodePermission__.ENTITY, PermissionConditions.permissionOfTheItem());
+  }
+
+  private static FluentSelect<Node> withRestorePermissions() {
+    return nodesWith(RestorePermission__.ENTITY, PermissionConditions.restorePermissionOfTheItem());
+  }
+
+  private static FluentSelect<Node> nodesWith(EntityRef<?> permissions, Condition permissionOfTheNode) {
     return FluentSelect.from(Node__.ENTITY)
-        .join(NodePermission__.ENTITY).on(PermissionConditions.permissionOfTheItem())
-        .alsoSelect(NodePermission__.ENTITY);
+        .join(permissions).on(permissionOfTheNode)
+        .alsoSelect(permissions);
   }
 
   private static FluentSelect<Node> withActorNames(FluentSelect<Node> nodes) {
@@ -329,6 +425,11 @@ class NodeQueriesImpl implements NodeQueries {
   private static Condition liveIn(long companyId) {
     return Node__.COMPANY_ID.is(companyId)
         .and(Node__.DELETED_AT.isNull());
+  }
+
+  private static Condition trashedIn(long companyId) {
+    return Node__.COMPANY_ID.is(companyId)
+        .and(Node__.DELETED_AT.isNull().not());
   }
 
   private static Condition visibleLiveChildOf(long companyId, long folderId) {
@@ -371,7 +472,15 @@ class NodeQueriesImpl implements NodeQueries {
       case TopLevel _, ChildrenOf _ -> row.read(NodePermission__.ENTITY);
       case SubtreeOf _ -> row.read(SubtreePermission__.ENTITY);
       case SharedWithTheCaller _ -> row.read(SharedPermission__.ENTITY);
+      case TrashOfTheCaller _ -> row.read(TrashPermission__.ENTITY);
     };
+  }
+
+  private static TrashedItem trashedItemOf(ProjectedRow row) {
+    Node node = row.read(Node__.ENTITY);
+    RestorePermission permission = row.read(RestorePermission__.ENTITY);
+
+    return new TrashedItem(node, permission);
   }
 
   private static BranchFolder branchFolderOf(ProjectedRow row) {
@@ -392,15 +501,25 @@ interface NodeUpdates {
   Mono<Boolean> rename(long companyId, long nodeId, ItemName name, String modifier);
 
   Mono<Boolean> renameAtRevision(long companyId, long nodeId, long revision, ItemName name, String modifier);
+
+  Mono<Boolean> trash(long companyId, long nodeId, Instant trashedAt);
+
+  Mono<Boolean> trashAtRevision(long companyId, long nodeId, long revision, Instant trashedAt);
+
+  Mono<Boolean> restore(long companyId, long nodeId);
+
+  Mono<Boolean> holdLiveFolder(long companyId, long folderId);
 }
 
 @Component
 class NodeUpdatesImpl implements NodeUpdates {
 
   private final R2dbcEntityTemplate entityTemplate;
+  private final RowLocks rowLocks;
 
-  NodeUpdatesImpl(R2dbcEntityTemplate entityTemplate) {
+  NodeUpdatesImpl(R2dbcEntityTemplate entityTemplate, RowLocks rowLocks) {
     this.entityTemplate = entityTemplate;
+    this.rowLocks = rowLocks;
   }
 
   @Override
@@ -408,7 +527,7 @@ class NodeUpdatesImpl implements NodeUpdates {
     Node newFolder = Node.newFolder(companyId, folderId, name.text(), creator);
 
     return entityTemplate.insert(newFolder)
-        .map(insertedFolder -> Objects.requireNonNull(insertedFolder.id()));
+        .map(Nodes::idOf);
   }
 
   @Override
@@ -418,13 +537,42 @@ class NodeUpdatesImpl implements NodeUpdates {
 
   @Override
   public Mono<Boolean> renameAtRevision(long companyId, long nodeId, long revision, ItemName name, String modifier) {
-    Criteria unchangedItem = liveItem(companyId, nodeId)
-        .and(Node__.REVISION.name()).is(revision);
-
-    return renamed(unchangedItem, name, modifier);
+    return renamed(unchangedItem(companyId, nodeId, revision), name, modifier);
   }
 
-  // The time of the change and the next revision are the database's: its triggers set both.
+  @Override
+  public Mono<Boolean> trash(long companyId, long nodeId, Instant trashedAt) {
+    return trashed(liveItem(companyId, nodeId), trashedAt);
+  }
+
+  @Override
+  public Mono<Boolean> trashAtRevision(long companyId, long nodeId, long revision, Instant trashedAt) {
+    return trashed(unchangedItem(companyId, nodeId, revision), trashedAt);
+  }
+
+  @Override
+  public Mono<Boolean> restore(long companyId, long nodeId) {
+    Criteria trashedItem = itemOf(companyId, nodeId)
+        .and(Node__.DELETED_AT.name()).isNotNull();
+    Update noTrashMark = Update.update(Node__.DELETED_AT.name(), null);
+
+    return entityTemplate.update(Query.query(trashedItem), noTrashMark, Node.class)
+        .map(restoredRows -> restoredRows > 0);
+  }
+
+  @Override
+  public Mono<Boolean> holdLiveFolder(long companyId, long folderId) {
+    return rowLocks.sharedOn(Node.class, liveItem(companyId, folderId));
+  }
+
+  private Mono<Boolean> trashed(Criteria item, Instant trashedAt) {
+    Update trashMark = Update.update(Node__.DELETED_AT.name(), trashedAt);
+
+    return entityTemplate.update(Query.query(item), trashMark, Node.class)
+        .map(trashedRows -> trashedRows > 0);
+  }
+
+  // Triggers set the time of the change and the next revision.
   private Mono<Boolean> renamed(Criteria item, ItemName name, String modifier) {
     Update newName = Update.update(Node__.NAME.name(), name.text())
         .set(Node__.MODIFIED_BY.name(), modifier);
@@ -434,8 +582,17 @@ class NodeUpdatesImpl implements NodeUpdates {
   }
 
   private static Criteria liveItem(long companyId, long nodeId) {
-    return Criteria.where(Node__.COMPANY_ID.name()).is(companyId)
-        .and(Node__.ID.name()).is(nodeId)
+    return itemOf(companyId, nodeId)
         .and(Node__.DELETED_AT.name()).isNull();
+  }
+
+  private static Criteria itemOf(long companyId, long nodeId) {
+    return Criteria.where(Node__.COMPANY_ID.name()).is(companyId)
+        .and(Node__.ID.name()).is(nodeId);
+  }
+
+  private static Criteria unchangedItem(long companyId, long nodeId, long revision) {
+    return liveItem(companyId, nodeId)
+        .and(Node__.REVISION.name()).is(revision);
   }
 }

@@ -139,12 +139,11 @@ class ItemWriteRulesIT {
       "update node set owner = 'sub-alice' where node_id = %d",
       "update node set created_by = 'sub-alice' where node_id = %d",
       "update node set parent_id = parent_id where node_id = %d",
-      "update node set deleted_at = now() where node_id = %d",
       "update node set modified_at = now() where node_id = %d",
       "update node set revision = 0 where node_id = %d",
       "delete from node where node_id = %d"
   })
-  void theApplicationRoleChangesNothingOfAnItemButItsNameAndModifier(String statement) {
+  void theApplicationRoleChangesNothingOfAnItemButItsNameModifierAndTrashMark(String statement) {
     String refusedWrite = statement.formatted(reports) + " returning true";
 
     StepVerifier.create(flagsAs(aliceAt(ROLE_WRITE), refusedWrite))
@@ -152,18 +151,20 @@ class ItemWriteRulesIT {
         .verify();
   }
 
-  @Test
-  void anItemOfAnotherCompanyIsNotRenamed() {
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "update node set name = 'taken', modified_by = 'sub-alice' where node_id = %d returning true",
+      "update node set deleted_at = now() where node_id = %d returning true"
+  })
+  void anItemOfAnotherCompanyIsNeitherRenamedNorTrashed(String statement) {
     fixtures.run("""
         insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
         values (%d, %d, 0, 'plans', 'seed', 'seed')
         """.formatted(globex, fixtures.rootOf("globex")));
-    String rename = """
-        update node set name = 'taken', modified_by = 'sub-alice' where node_id = %d returning true
-        """.formatted(fixtures.idOf("globex", "plans"));
+    String writeInAnotherCompany = statement.formatted(fixtures.idOf("globex", "plans"));
 
-    StepVerifier.create(flagsAs(aliceAt(ROLE_WRITE), rename))
-        .assertNext(renamedRows -> assertThat(renamedRows).isEmpty())
+    StepVerifier.create(flagsAs(aliceAt(ROLE_WRITE), writeInAnotherCompany))
+        .assertNext(writtenRows -> assertThat(writtenRows).isEmpty())
         .verifyComplete();
   }
 

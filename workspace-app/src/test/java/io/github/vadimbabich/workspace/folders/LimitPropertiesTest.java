@@ -33,6 +33,7 @@ class LimitPropertiesTest {
 
     assertThat(new FolderProperties(1).greatestDepth()).isEqualTo(1);
     assertThat(unconfigured.greatestDepth()).as("the default is the deepest the setting takes").isEqualTo(100);
+
     assertThatThrownBy(() -> new FolderProperties(0))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("workspace.folders.greatest-depth");

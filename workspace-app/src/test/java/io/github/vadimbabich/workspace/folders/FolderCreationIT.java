@@ -3,6 +3,8 @@ package io.github.vadimbabich.workspace.folders;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_NONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_READ;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswer;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.trashing;
 import static io.github.vadimbabich.workspace.support.ListingRequests.TOP_LEVEL;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectProblem;
@@ -26,7 +28,6 @@ import io.github.vadimbabich.workspace.contract.model.Item;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -144,7 +145,7 @@ class FolderCreationIT {
   void whatIsNotAFolderTheCallerSeesAnswersLikeAnAbsentId() {
     long hidden = fixtures.idOf(ACME, "Archive");
     fixtures.writePolicy(hidden, EVERYONE, LEVEL_NONE);
-    fixtures.run("insert into company (alias, name) values ('globex', 'Globex')");
+    fixtures.insertGlobex();
     fixtures.run("""
         insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
         select company_id, node_id, 0, 'Plans', 'seed', 'seed' from node where company_id = 2 and parent_id is null
@@ -316,9 +317,10 @@ class FolderCreationIT {
   @Test
   @DisplayName("of several creations of one name at once, one creates the folder and the others are refused")
   void ofSeveralCreationsOfOneNameAtOnceOneSucceeds() {
+    Mono<HttpStatus> creation = Mono.fromCallable(() -> statusOfCreating("Drafts"))
+        .subscribeOn(Schedulers.boundedElastic());
     Mono<List<HttpStatus>> statuses = Flux.range(0, CREATES_AT_ONCE)
-        .flatMap(_ -> Mono.fromCallable(() -> statusOfCreating("Drafts")).subscribeOn(Schedulers.boundedElastic()),
-            CREATES_AT_ONCE)
+        .flatMap(_ -> creation, CREATES_AT_ONCE)
         .collectList();
 
     StepVerifier.create(statuses)
@@ -389,10 +391,19 @@ class FolderCreationIT {
         fixtures.policyWritten(projects, EVERYONE, LEVEL_READ),
         () -> statusOfCreating("Drafts"));
 
-    StepVerifier.create(creationStatus)
-        .expectNext(HttpStatus.FORBIDDEN)
-        .expectComplete()
-        .verify(Duration.ofSeconds(30));
+    expectAnswer(creationStatus, HttpStatus.FORBIDDEN);
+
+    assertThat(liveItemsNamed("Drafts")).isZero();
+  }
+
+  @Test
+  @DisplayName("a creation in a folder another transaction is trashing waits for it, and creates nothing in the trash")
+  void aCreationInAFolderBeingTrashedCreatesNothing() {
+    String trashedByAnother = trashing(projects);
+    Mono<HttpStatus> creationStatus = fixtures.answeredOnceTheOtherCommitted(
+        trashedByAnother, () -> statusOfCreating("Drafts"));
+
+    expectAnswer(creationStatus, HttpStatus.NOT_FOUND);
 
     assertThat(liveItemsNamed("Drafts")).isZero();
   }
@@ -400,7 +411,7 @@ class FolderCreationIT {
   @Test
   @DisplayName("a member of another company creates in their own company, never in this one")
   void aCallerOfAnotherCompanyCreatesNothingHere() {
-    fixtures.run("insert into company (alias, name) values ('globex', 'Globex')");
+    fixtures.insertGlobex();
     fixtures.writeDefaultPolicy("globex");
 
     WebTestClient.ResponseSpec refusal = client.mutateWith(memberOf("globex", "sub-bob")).post()
