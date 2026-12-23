@@ -8,6 +8,8 @@ public final class ProblemTypes {
   public static final String INVALID_REQUEST = BASE + "invalid-request";
   public static final String INVALID_NAME = BASE + "invalid-name";
   public static final String FOLDER_TOO_DEEP = BASE + "folder-too-deep";
+  public static final String FILE_AT_TOP_LEVEL = BASE + "file-at-top-level";
+  public static final String FOLDER_INTO_ITSELF = BASE + "folder-into-itself";
   public static final String NAME_TAKEN = BASE + "name-taken";
   public static final String PRECONDITION_FAILED = BASE + "precondition-failed";
   public static final String FOLDER_NOT_EMPTY = BASE + "folder-not-empty";

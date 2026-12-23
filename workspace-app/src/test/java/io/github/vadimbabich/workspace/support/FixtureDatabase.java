@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
+import java.util.function.Consumer;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.r2dbc.core.DatabaseClient.GenericExecuteSpec;
 import reactor.core.publisher.Flux;
@@ -101,6 +102,13 @@ public final class FixtureDatabase {
   public static <T> void expectAnswer(Mono<T> answer, T expected) {
     StepVerifier.create(answer)
         .expectNext(expected)
+        .expectComplete()
+        .verify(LONGEST_WAIT_FOR_AN_ANSWER);
+  }
+
+  public static <T> void expectAnswerThat(Mono<T> answer, Consumer<T> requirements) {
+    StepVerifier.create(answer)
+        .assertNext(requirements)
         .expectComplete()
         .verify(LONGEST_WAIT_FOR_AN_ANSWER);
   }

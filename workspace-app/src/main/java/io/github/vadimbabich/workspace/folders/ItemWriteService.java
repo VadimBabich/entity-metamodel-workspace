@@ -33,6 +33,7 @@ class ItemWriteService {
   @Transactional
   Mono<ReadItem> createFolderIn(Caller caller, long folderId, ItemName name) {
     return writableFolder(caller, folderId)
+        .delayUntil(_ -> nodes.holdTreeShapeOf(caller.companyId()))
         .flatMap(_ -> nodes.depthOf(caller.companyId(), folderId))
         .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND))
         .delayUntil(this::aboveTheGreatestDepthOrRefused)
@@ -132,7 +133,9 @@ class ItemWriteService {
   }
 
   private Mono<Void> aboveTheGreatestDepthOrRefused(int folderDepth) {
-    if (folderDepth >= folders.greatestDepth()) {
+    int levelsInsideANewFolder = 0;
+
+    if (!folders.admitsFolderIn(folderDepth, levelsInsideANewFolder)) {
       return refused(ProblemCondition.FOLDER_TOO_DEEP);
     }
 

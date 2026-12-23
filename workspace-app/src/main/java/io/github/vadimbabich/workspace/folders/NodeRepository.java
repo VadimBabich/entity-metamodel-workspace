@@ -8,6 +8,7 @@ import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.FluentSelect;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.MetamodelQueryExecutor;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.ProjectedRow;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.QueryRenderer;
+import io.github.vadimbabich.workspace.config.CompanyLocks;
 import io.github.vadimbabich.workspace.config.RowLocks;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.AppUser__;
@@ -16,6 +17,10 @@ import io.github.vadimbabich.workspace.domain.CompanyTrashAge;
 import io.github.vadimbabich.workspace.domain.CompanyTrashAge__;
 import io.github.vadimbabich.workspace.domain.FolderBranch;
 import io.github.vadimbabich.workspace.domain.FolderBranch__;
+import io.github.vadimbabich.workspace.domain.FolderHeight;
+import io.github.vadimbabich.workspace.domain.FolderHeight__;
+import io.github.vadimbabich.workspace.domain.MovePermission;
+import io.github.vadimbabich.workspace.domain.MovePermission__;
 import io.github.vadimbabich.workspace.domain.Node;
 import io.github.vadimbabich.workspace.domain.NodeDepth;
 import io.github.vadimbabich.workspace.domain.NodeDepth__;
@@ -70,6 +75,10 @@ interface NodeQueries {
 
   Mono<Integer> depthOf(long companyId, long nodeId);
 
+  Mono<Integer> heightOf(long companyId, long folderId);
+
+  Mono<Boolean> liesWithin(long companyId, long nodeId, long folderId);
+
   Mono<Boolean> isListableFolder(long companyId, long folderId);
 
   Mono<Slice<VisibleNode>> firstPageIn(ListedFolder folder, ListingOrder order, int limit);
@@ -85,6 +94,8 @@ interface NodeQueries {
   Mono<Long> visibleChildNamed(long companyId, long folderId, String name);
 
   Mono<RemovalPermission> removalPermission(long companyId, long nodeId);
+
+  Mono<Boolean> isMovableItem(long companyId, long nodeId);
 
   Mono<TrashedItem> trashedItem(long companyId, long nodeId);
 
@@ -160,6 +171,38 @@ class NodeQueriesImpl implements NodeQueries {
 
     return executor.one(depthOfTheItem)
         .map(NodeDepth::depth);
+  }
+
+  @Override
+  public Mono<Integer> heightOf(long companyId, long folderId) {
+    FluentSelect<FolderHeight> heightOfTheFolder = FluentSelect.from(FolderHeight__.ENTITY)
+        .where(FolderHeight__.COMPANY_ID.is(companyId).and(FolderHeight__.NODE_ID.is(folderId)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "heightOf")
+        .addKeyValue("folderId", folderId)
+        .addKeyValue("sqlPreview", () -> renderer.render(heightOfTheFolder).preview())
+        .log("query");
+
+    return executor.one(heightOfTheFolder)
+        .map(FolderHeight::height);
+  }
+
+  @Override
+  public Mono<Boolean> liesWithin(long companyId, long nodeId, long folderId) {
+    Condition theItem = Node__.COMPANY_ID.is(companyId)
+        .and(Node__.ID.is(nodeId));
+    FluentSelect<Node> itemWithinTheFolder = FluentSelect.from(Node__.ENTITY)
+        .where(theItem.and(TreeMembership.liesWithin(folderId)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "liesWithin")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("folderId", folderId)
+        .addKeyValue("sqlPreview", () -> renderer.renderExistsProbe(itemWithinTheFolder).preview())
+        .log("query");
+
+    return executor.exists(itemWithinTheFolder);
   }
 
   @Override
@@ -261,6 +304,22 @@ class NodeQueriesImpl implements NodeQueries {
         .log("query");
 
     return executor.one(removalOfTheItem);
+  }
+
+  @Override
+  public Mono<Boolean> isMovableItem(long companyId, long nodeId) {
+    Condition theItem = MovePermission__.COMPANY_ID.is(companyId)
+        .and(MovePermission__.NODE_ID.is(nodeId));
+    FluentSelect<MovePermission> movableItem = FluentSelect.from(MovePermission__.ENTITY)
+        .where(theItem.and(MovePermission__.CAN_MOVE.is(true)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "isMovableItem")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.renderExistsProbe(movableItem).preview())
+        .log("query");
+
+    return executor.exists(movableItem);
   }
 
   @Override
@@ -559,6 +618,8 @@ interface NodeUpdates {
 
   Mono<Boolean> renameAtRevision(long companyId, long nodeId, long revision, ItemName name, String modifier);
 
+  Mono<Void> move(long companyId, long nodeId, long folderId, String name, String modifier);
+
   Mono<Boolean> trash(long companyId, long nodeId, Instant trashedAt);
 
   Mono<Boolean> trashAtRevision(long companyId, long nodeId, long revision, Instant trashedAt);
@@ -570,6 +631,12 @@ interface NodeUpdates {
   Mono<Boolean> purgeIfTrashedBefore(long companyId, long nodeId, Instant trashedBefore);
 
   Mono<Boolean> holdLiveFolder(long companyId, long folderId);
+
+  Mono<Boolean> holdLiveItem(long companyId, long nodeId);
+
+  Mono<Void> holdFolderMovesOf(long companyId);
+
+  Mono<Void> holdTreeShapeOf(long companyId);
 }
 
 @Component
@@ -577,10 +644,12 @@ class NodeUpdatesImpl implements NodeUpdates {
 
   private final R2dbcEntityTemplate entityTemplate;
   private final RowLocks rowLocks;
+  private final CompanyLocks companyLocks;
 
-  NodeUpdatesImpl(R2dbcEntityTemplate entityTemplate, RowLocks rowLocks) {
+  NodeUpdatesImpl(R2dbcEntityTemplate entityTemplate, RowLocks rowLocks, CompanyLocks companyLocks) {
     this.entityTemplate = entityTemplate;
     this.rowLocks = rowLocks;
+    this.companyLocks = companyLocks;
   }
 
   @Override
@@ -599,6 +668,16 @@ class NodeUpdatesImpl implements NodeUpdates {
   @Override
   public Mono<Boolean> renameAtRevision(long companyId, long nodeId, long revision, ItemName name, String modifier) {
     return renamed(unchangedItem(companyId, nodeId, revision), name, modifier);
+  }
+
+  @Override
+  public Mono<Void> move(long companyId, long nodeId, long folderId, String name, String modifier) {
+    Update newPlace = Update.update(Node__.PARENT_ID.name(), folderId)
+        .set(Node__.NAME.name(), name)
+        .set(Node__.MODIFIED_BY.name(), modifier);
+
+    return entityTemplate.update(Query.query(liveItem(companyId, nodeId)), newPlace, Node.class)
+        .then();
   }
 
   @Override
@@ -640,6 +719,21 @@ class NodeUpdatesImpl implements NodeUpdates {
   @Override
   public Mono<Boolean> holdLiveFolder(long companyId, long folderId) {
     return rowLocks.sharedOn(Node.class, liveItem(companyId, folderId));
+  }
+
+  @Override
+  public Mono<Boolean> holdLiveItem(long companyId, long nodeId) {
+    return rowLocks.exclusiveOn(Node.class, liveItem(companyId, nodeId));
+  }
+
+  @Override
+  public Mono<Void> holdFolderMovesOf(long companyId) {
+    return companyLocks.exclusiveOn(companyId);
+  }
+
+  @Override
+  public Mono<Void> holdTreeShapeOf(long companyId) {
+    return companyLocks.sharedOn(companyId);
   }
 
   // A trigger removes everything below the item, and reports no row if the item left the trash or was trashed anew

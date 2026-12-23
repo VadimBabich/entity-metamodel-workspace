@@ -12,7 +12,7 @@ is not published to any package registry.
 **Status:** the first cut's reads, and the first writes. Nine operations read the top-level
 folders, a folder's children, everything below a folder, its folder tree, one item by id with an
 ETag, the items shared with the caller, a file's versions, the trash, and the state of a removal
-accepted for later. Six write: create a folder, in a folder or at the top level, rename an
+accepted for later. Six write: create a folder, in a folder or at the top level, rename or move an
 item, move it to the trash, restore it, and remove it for good; a job removes what was in the trash for
 30 days. A user sees and changes only their company's items
 that their role and the access policies allow. Listings filter, search and page with a signed keyset
@@ -101,7 +101,7 @@ What the first cut shows of the library, each backed by a test:
 | The raw door with bound values: pg_trgm fuzzy search, its distance as an `ExpressionSort` and in the keyset | `NameSearch`, `OrderColumn.DISTANCE_TO_SEARCH`, `FuzzySearchIT` |
 | The raw door over jsonb: metadata containment built by the database | `MetadataSearch`, `MetadataSearchIT` |
 | A jsonb column read as a value type through a registered converter | `UserMetadata`, `ConversionConfigurationTest` |
-| `exists` | listable-folder and cursor-anchor checks |
+| `exists` | listable-folder and cursor-anchor checks; with a raw condition, whether a folder would move into itself, `TreeMembership.liesWithin`, `ItemMoveIT` |
 | A join that also selects the joined entity | each item with its permission row |
 | One table joined twice by left outer join, read as an optional interface projection | creator and modifier from `app_user`, `NodeQueriesImpl.withActorNames`, `FolderListingIT` |
 | A schema-qualified view as an entity | `acl.node_permission` as `NodePermission` |
@@ -115,7 +115,7 @@ What the first cut shows of the library, each backed by a test:
 | Typed `gte`, `lt`, `in`, escaped `like`, and a parenthesised `or` that never widens the listing | `ListingFilterConditions`, `FilteredListingIT` |
 | `RenderedStatement.preview()` | every fragment's `DEBUG` line |
 | A one-row view as an entity, read with `one` | may the caller write at the top level, `acl.root_permission` as `RootPermission`, `FolderCreationIT` |
-| Metamodel property names in a partial update and its criteria | a rename's `Update` and `Criteria`, `NodeUpdatesImpl`, `ItemRenameIT` |
+| Metamodel property names in a partial update and its criteria | a rename's and a move's `Update` and `Criteria`, `NodeUpdatesImpl`, `ItemRenameIT` |
 
 Each fragment logs its typed queries as the library renders them, bound values withheld. They are
 the only loggers in the `directory` and `folders` packages, so this shows every typed query:
@@ -143,12 +143,15 @@ docs/                 documentation and code styles
 
 ## What it does not do yet
 
-- **Few writes:** create a folder, rename, trash, restore and purge. No upload, download, move,
+- **Few writes:** create a folder, rename, move, trash, restore and purge. No upload, download,
   copy or policy operation; the demonstration files and policies come from the compose seed.
 - **A purge removes a folder in one transaction**, under the database's 20 s limit for a statement:
   a folder of 20,000 items takes under 1 s, after a check of the caller's level on every item
   inside that takes about 20 ms. A folder too large for the limit fails and stays in the
   trash. Purging removes rows only: no bytes are stored yet, and blob rows are kept.
+- **A move of a folder checks the caller's level on every item inside, also in the trash:** 70 ms for
+  20,000 files, during which the company's other folder moves wait. An item there that the caller may
+  not delete refuses the move with a 403 that does not name it.
 - **Only the caller who asked reads an operation**; there is no administrator role yet. A purge
   accepted with 202 is judged when it is accepted, not again when the job runs it.
 - **Every page of the trash reads the company's trashed items:** about 115 ms with 20,000 in one

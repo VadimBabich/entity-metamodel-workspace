@@ -177,8 +177,11 @@ class ItemRenameIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"{}", "{\"name\": \"\"}", "{\"name\": null}", "{\"parentId\": \"7\"}"})
-  void aPatchWithoutANameInItsBoundsIsAnInvalidRequest(String patch) {
+  @ValueSource(strings = {
+      "{}", "{\"name\": \"\"}", "{\"name\": null}", "{\"name\": null, \"parentId\": null}", "{\"parentId\": \"\"}"
+  })
+  @DisplayName("a patch that changes nothing, takes the name away or holds a member out of its bounds is refused")
+  void aPatchOffItsSchemaIsAnInvalidRequest(String patch) {
     WebTestClient.ResponseSpec refusal = client.mutateWith(alice()).patch().uri(itemPath(report))
         .contentType(MERGE_PATCH)
         .bodyValue(patch)
@@ -192,14 +195,14 @@ class ItemRenameIT {
   void aMemberThePatchDoesNotDefineIsRefusedAndPointedAt() {
     client.mutateWith(alice()).patch().uri(itemPath(report))
         .contentType(MERGE_PATCH)
-        .bodyValue("{\"name\": \"summary.pdf\", \"parentId\": \"7\"}")
+        .bodyValue("{\"name\": \"summary.pdf\", \"owner\": \"7\"}")
         .exchange()
         .expectStatus().isBadRequest()
         .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
         .expectBody()
         .jsonPath("$.type").isEqualTo(INVALID_REQUEST)
         .jsonPath("$.errors.length()").isEqualTo(1)
-        .jsonPath("$.errors[0].pointer").isEqualTo("/parentId");
+        .jsonPath("$.errors[0].pointer").isEqualTo("/owner");
 
     assertThat(nameOf(report)).isEqualTo("report.pdf");
   }

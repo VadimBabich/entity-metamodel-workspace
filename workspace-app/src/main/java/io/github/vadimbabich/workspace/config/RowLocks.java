@@ -26,6 +26,10 @@ public class RowLocks {
     return heldOn(entityType, rows, LockMode.PESSIMISTIC_READ);
   }
 
+  public Mono<Boolean> exclusiveOn(Class<?> entityType, CriteriaDefinition rows) {
+    return heldOn(entityType, rows, LockMode.PESSIMISTIC_WRITE);
+  }
+
   private Mono<Boolean> heldOn(Class<?> entityType, CriteriaDefinition rows, LockMode lockMode) {
     RelationalPersistentEntity<?> entity = mappingContext.getRequiredPersistentEntity(entityType);
     SqlIdentifier table = entity.getQualifiedTableName();

@@ -35,6 +35,11 @@ class QueryConfiguration {
   }
 
   @Bean
+  CompanyLocks companyLocks(DatabaseClient databaseClient) {
+    return new CompanyLocks(databaseClient);
+  }
+
+  @Bean
   RowLocks rowLocks(
       DatabaseClient databaseClient,
       ConnectionFactory connectionFactory,

@@ -34,6 +34,7 @@ class ItemWriteServiceTest {
   void aFolderGoneAfterItWasFoundWritableIsNotFound() {
     VisibleNode writableFolder = aWritableFolder();
     when(nodes.visibleItem(COMPANY, FOLDER)).thenReturn(Mono.just(writableFolder));
+    when(nodes.holdTreeShapeOf(COMPANY)).thenReturn(Mono.empty());
     when(nodes.depthOf(COMPANY, FOLDER)).thenReturn(Mono.empty());
 
     Mono<ReadItem> creation = writes.createFolderIn(ALICE, FOLDER, new ItemName("Drafts"));

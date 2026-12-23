@@ -23,6 +23,7 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 - a folder created, renamed under its ETag and refused under a stale one;
 - that rename recorded in the audit table under the caller and the request's trace id;
 - the folder refused to erin's `write` role, trashed by frank, listed in erin's trash and restored by her;
+- a folder refused to erin's `write` role, moved and renamed by frank, and refused a place below itself;
 - a trashed folder with content purged by frank through the purge job, and an empty one purged at once;
 - ECS log lines, including the refusal of a disabled user;
 - the management scrape, Prometheus evaluating the alert rules, and every dashboard query returning a series
@@ -127,7 +128,7 @@ globex gets `globex-projects`, owned by bob. Each folder holds a subfolder and t
 version each; nothing writes bytes yet, so storage keys name no object. `smoke-test.sh` runs both
 seeds. It also has erin create a folder `smoke-test` in `projects`, rename it and rename it back,
 frank trash it and erin restore it, so that folder stays after a run. The folder `smoke-purge` it
-creates is purged before the run ends.
+creates, in which frank moves a folder, is purged before the run ends.
 
 ## Alert rules
 

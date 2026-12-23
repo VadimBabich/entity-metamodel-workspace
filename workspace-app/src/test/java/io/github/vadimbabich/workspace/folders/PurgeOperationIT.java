@@ -152,6 +152,38 @@ class PurgeOperationIT {
   }
 
   @Test
+  @DisplayName("a folder moved out while the purge waits for its row stays with its content, and the rest is removed")
+  void aFolderMovedOutWhileThePurgeWaitsStaysWithItsContent() {
+    long inner = fixtures.idOf(ACME, "Inner");
+    long movedAlong = fixtures.idOf(ACME, "old.txt");
+    fixtures.writeVersion(movedAlong, "acme/old/1", 10, "2026-01-01T12:00:00Z");
+    fixtures.writePolicy(inner, EVERYONE, LEVEL_DELETE);
+    String operationId = acceptedPurgeOf(archive);
+
+    acceptedPurgesRunOnceTheOtherCommitted(moveInto(projects, inner));
+
+    assertThat(stateOf(operationId)).isEqualTo(OperationState.SUCCEEDED);
+    assertThat(fixtures.rowsOf("node where node_id in (%d, %d)".formatted(inner, movedAlong))).isEqualTo(2);
+    assertThat(fixtures.rowsOf("version where node_id = " + movedAlong)).isEqualTo(1);
+    assertThat(fixtures.rowsOf("acl.access_policy where node_id = " + inner)).isEqualTo(1);
+    assertThat(fixtures.rowsOf("node where name in ('Archive', 'kept.txt')")).isZero();
+  }
+
+  @Test
+  @DisplayName("an item moved in while the purge waits is not removed unasked: the purge fails and removes nothing")
+  void anItemMovedInWhileThePurgeWaitsIsNotRemoved() {
+    long inner = fixtures.idOf(ACME, "Inner");
+    long live = fixtures.idOf(ACME, "live.txt");
+    String operationId = acceptedPurgeOf(archive);
+
+    acceptedPurgesRunOnceTheOtherCommitted(moveInto(inner, live));
+
+    assertThat(stateOf(operationId)).isEqualTo(OperationState.FAILED);
+    assertThat(fixtures.rowsOf("node where name in ('Archive', 'kept.txt', 'Inner', 'old.txt', 'live.txt')"))
+        .isEqualTo(5);
+  }
+
+  @Test
   @DisplayName("a purge the database refuses fails without a problem type, and the other accepted purge is still done")
   void aPurgeTheDatabaseRefusesFailsAndTheOtherIsStillDone() {
     fixtures.writeVersion(kept, "acme/kept/1", 10, "2026-01-01T12:00:00Z");
@@ -302,5 +334,19 @@ class PurgeOperationIT {
   private void acceptedPurgesRun() {
     StepVerifier.create(schedule.purgeAcceptedItems())
         .verifyComplete();
+  }
+
+  private void acceptedPurgesRunOnceTheOtherCommitted(String heldStatement) {
+    Mono<Boolean> purgesDone = fixtures.answeredOnceTheOtherCommitted(heldStatement, () -> {
+      acceptedPurgesRun();
+
+      return true;
+    });
+
+    expectAnswer(purgesDone, true);
+  }
+
+  private static String moveInto(long folderId, long itemId) {
+    return "update node set parent_id = %d where node_id = %d".formatted(folderId, itemId);
   }
 }

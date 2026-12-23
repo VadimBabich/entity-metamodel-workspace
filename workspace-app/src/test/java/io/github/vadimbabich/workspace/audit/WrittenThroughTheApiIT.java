@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.audit;
 import static io.github.vadimbabich.workspace.support.ListingRequests.MERGE_PATCH;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.itemPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.wireIdOf;
 import static io.github.vadimbabich.workspace.support.RecordedChange.json;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
 import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
@@ -81,6 +82,31 @@ class WrittenThroughTheApiIT {
 
     StepVerifier.create(RecordedChange.allIn(fixtures))
         .assertNext(recordedChanges -> assertThat(recordedChanges).containsExactly(renaming))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a move is recorded once, on the moved folder alone, with both parents")
+  void aMoveIsRecordedWithBothParents() {
+    long root = fixtures.rootOf(ACME);
+    fixtures.insertChildren(root, "kind_rank, name", "(0, 'Archive')");
+    long archive = fixtures.idOf(ACME, "Archive");
+    fixtures.insertChildren(projects, "kind_rank, name", "(1, 'report.pdf')");
+    fixtures.forgetRecordedChanges();
+
+    client.mutateWith(alice()).patch().uri(itemPath(projects))
+        .header("traceparent", ClientTrace.TRACEPARENT)
+        .contentType(MERGE_PATCH)
+        .bodyValue(Map.of("parentId", wireIdOf(archive)))
+        .exchange()
+        .expectStatus().isOk();
+
+    JsonNode bothParents = json("{\"parent_id\": {\"old\": %d, \"new\": %d}}".formatted(root, archive));
+    RecordedChange move = new RecordedChange(
+        1L, ALICE, ClientTrace.TRACE_ID, "item", "update", projects, null, bothParents);
+
+    StepVerifier.create(RecordedChange.allIn(fixtures))
+        .assertNext(recordedChanges -> assertThat(recordedChanges).containsExactly(move))
         .verifyComplete();
   }
 }
