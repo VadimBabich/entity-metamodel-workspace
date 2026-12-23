@@ -22,6 +22,8 @@ public final class FixtureDatabase {
   public static final int LEVEL_NONE = 0;
   public static final int LEVEL_READ = 2;
 
+  private static final String RECORDED_CHANGES_FORGOTTEN = "delete from audit.record";
+
   private final ConnectionFactory migrationRoleConnections;
   private final DatabaseClient migrationRoleClient;
 
@@ -110,11 +112,23 @@ public final class FixtureDatabase {
         .one();
   }
 
+  /** The audit records go last: the truncation of an audited table writes one. */
   public Mono<Void> deleteAllRows() {
-    return migrationRoleClient.sql("""
+    Mono<Void> tablesEmptied = migrationRoleClient.sql("""
             truncate version, blob, acl.access_policy, app_user, node, company restart identity
             """)
         .then();
+    Mono<Void> recordsForgotten = migrationRoleClient.sql(RECORDED_CHANGES_FORGOTTEN).then();
+
+    return tablesEmptied.then(recordsForgotten);
+  }
+
+  public void forgetRecordedChanges() {
+    run(RECORDED_CHANGES_FORGOTTEN);
+  }
+
+  public long companyIdOf(String companyAlias) {
+    return longSelectedBy("select company_id from company where alias = :alias", Map.of("alias", companyAlias));
   }
 
   /** The id of a company's item, by name; the root, which has no name, is {@link #rootOf(String)}. */

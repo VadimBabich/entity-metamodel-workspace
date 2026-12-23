@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
+import io.github.vadimbabich.workspace.support.ClientTrace;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.TestCallers;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
@@ -56,8 +57,6 @@ class LogLinesIT {
   private static final int ERROR_MESSAGE_MAX_LENGTH = 1_000;
   private static final String TRACE_ID = "[0-9a-f]{32}";
   private static final String SPAN_ID = "[0-9a-f]{16}";
-  private static final String CLIENT_TRACE_ID = "0af7651916cd43dd8448eb211c80319c";
-  private static final String CLIENT_TRACEPARENT = "00-" + CLIENT_TRACE_ID + "-b7ad6b7169203331-01";
   private static final String OLDER_CLIENT_TRACE_ID = "463ac35c9f6413ad";
   private static final String OLDER_CLIENT_B3 = OLDER_CLIENT_TRACE_ID + "-0020000000000001-1";
   private static final ParameterizedTypeReference<Map<String, Object>> PROBLEM = new ParameterizedTypeReference<>() {
@@ -167,7 +166,8 @@ class LogLinesIT {
         .setCause(new IllegalStateException(INTERNAL_DETAIL, rootCause))
         .log("library failure");
 
-    String stackTrace = onlyLineWhere(output, "message", "library failure").path("error").path("stack_trace").asString();
+    JsonNode failureLine = onlyLineWhere(output, "message", "library failure");
+    String stackTrace = failureLine.path("error").path("stack_trace").asString();
     int maxLength = environment.getRequiredProperty(STACK_TRACE_MAX_LENGTH, Integer.class);
 
     assertThat(stackTrace)
@@ -222,7 +222,7 @@ class LogLinesIT {
     fixtures.seedAcme();
 
     Map<String, Object> problem = client.mutateWith(TestCallers.acmeMember()).get().uri(FILTER_UNAVAILABLE)
-        .header("traceparent", CLIENT_TRACEPARENT)
+        .header("traceparent", ClientTrace.TRACEPARENT)
         .exchange()
         .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
         .expectBody(PROBLEM)
@@ -231,8 +231,8 @@ class LogLinesIT {
 
     JsonNode warning = onlyServerErrorLineIn(output, Objects.requireNonNull(problem));
 
-    assertThat(problem).containsEntry("traceId", CLIENT_TRACE_ID);
-    assertThat(warning.path("trace").path("id").asString()).isEqualTo(CLIENT_TRACE_ID);
+    assertThat(problem).containsEntry("traceId", ClientTrace.TRACE_ID);
+    assertThat(warning.path("trace").path("id").asString()).isEqualTo(ClientTrace.TRACE_ID);
   }
 
   @Test

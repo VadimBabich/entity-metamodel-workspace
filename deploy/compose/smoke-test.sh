@@ -795,6 +795,28 @@ item_tag() {
   printf '%s' "${entity_tag}"
 }
 
+check_recorded_rename() {
+  local access_token="$1"
+  local new_name="$2"
+  local subject_in_token
+  local recorded_renames
+
+  if ! subject_in_token="$(printf '%s' "${access_token}" | token_subject)"; then
+    fail "erin's token names no subject"
+  fi
+
+  if ! recorded_renames="$(query_value "select count(*) from audit.record
+      where actor = '${subject_in_token}' and action = 'update' and request_id ~ '^[0-9a-f]{32}\$'
+        and changes -> 'name' ->> 'new' = '${new_name}'")"; then
+    fail "the audit records could not be read"
+  fi
+  if [ "${recorded_renames}" != "1" ]; then
+    fail "erin's rename to ${new_name} left ${recorded_renames} audit records under her sub and a trace id, expected 1"
+  fi
+
+  log_info "erin's rename is recorded once in the audit table, under the token's sub and the request's trace id"
+}
+
 # Leaves the folder under its first name, so a later run starts from the same state. The other name is this run's
 # own: a run stopped before the rename back leaves a folder under it, which no later run then meets.
 check_folder_writes() {
@@ -832,6 +854,8 @@ check_folder_writes() {
     fail "erin's rename back, without If-Match, answered HTTP ${response_status}, expected 200"
   fi
   log_info "erin renames the folder under its ETag, is refused under the stale one (412), and renames it back"
+
+  check_recorded_rename "${erin_token}" "${renamed_name}"
 
   dave_token="$(token_for dave)"
   if ! api_response="$(post_written_folder "${dave_token}" "${projects_id}")"; then

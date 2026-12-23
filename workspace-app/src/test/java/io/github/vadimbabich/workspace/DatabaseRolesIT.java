@@ -76,7 +76,8 @@ class DatabaseRolesIT {
     Mono<List<String>> ownedByAnotherRole = relationNamesOf("""
         select c.relname
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
-        where n.nspname in ('public', 'acl') and c.relkind in ('r', 'p', 'S') and pg_get_userbyid(c.relowner) <> '%s'
+        where n.nspname in ('public', 'acl', 'audit') and c.relkind in ('r', 'p', 'S')
+          and pg_get_userbyid(c.relowner) <> '%s'
         """.formatted(MIGRATION_ROLE));
 
     StepVerifier.create(ownedByAnotherRole)
@@ -193,7 +194,10 @@ class DatabaseRolesIT {
       "drop table node",
       "alter table node disable trigger all",
       "truncate node",
-      "select count(*) from flyway_schema_history"
+      "select count(*) from flyway_schema_history",
+      "select count(*) from audit.record",
+      "delete from audit.record",
+      "select audit.actor()"
   })
   void theApplicationRoleIsRefused(String statement) {
     StepVerifier.create(applicationDatabase.sql(statement).then())

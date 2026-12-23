@@ -145,8 +145,9 @@ docs/                 documentation and code styles
   policy operation; the demonstration files and policies come from the compose seed.
 - **Folding joins cases and Unicode forms, not look-alikes:** `Invoice` holds `invoice`, but a
   full-width or Cyrillic `A` is another letter, and Turkish `İ` does not fold to `i`.
-- **A write leaves no audit record.** A rename overwrites the previous name, and no log line or
-  table says who changed what.
+- **The audit trail has no reader.** Every change of an item or a policy is recorded in
+  `audit.record`, but no operation returns it, a refused request is not recorded, and nothing
+  removes old months yet; `docs/architecture.md` says how it is written.
 - **Folders nest 100 deep** (`workspace.folders.greatest-depth`); a folder at that depth takes no
   folder and answers 422 `folder-too-deep`.
 - **Paging gives no snapshot.** An item renamed or moved between pages may be skipped or listed

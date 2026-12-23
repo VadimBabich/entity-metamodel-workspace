@@ -15,6 +15,7 @@ public final class ListingRequests {
 
   public static final String TOP_LEVEL = "/api/v1/top-level-folders";
   public static final String SHARED_ITEMS = "/api/v1/me/shared-items";
+  public static final MediaType MERGE_PATCH = MediaType.valueOf("application/merge-patch+json");
 
   private ListingRequests() {
   }
