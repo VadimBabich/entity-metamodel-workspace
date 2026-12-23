@@ -793,10 +793,18 @@ rename_status() {
   local new_name="$3"
   shift 3
 
+  patch_status "${access_token}" "${item_id}" "{\"name\": \"${new_name}\"}" "$@"
+}
+
+patch_status() {
+  local access_token="$1"
+  local item_id="$2"
+  local merge_patch="$3"
+  shift 3
   local api_response
 
   if ! api_response="$(api_write PATCH "${access_token}" "/api/v1/items/${item_id}" \
-    "${MERGE_PATCH}" "{\"name\": \"${new_name}\"}" "$@")"; then
+    "${MERGE_PATCH}" "${merge_patch}" "$@")"; then
     fail "the PATCH of item ${item_id} did not complete"
   fi
 
@@ -949,6 +957,54 @@ wait_until_succeeded() {
   fail "operation ${operation_id} was still pending after ${ATTEMPTS} attempts: the purge job does not run"
 }
 
+move_status() {
+  local access_token="$1"
+  local item_id="$2"
+  local new_folder_id="$3"
+  local new_name="$4"
+
+  patch_status "${access_token}" "${item_id}" "{\"name\": \"${new_name}\", \"parentId\": \"${new_folder_id}\"}"
+}
+
+# Works inside the folder that check_purge removes afterwards. The moved folder gets a name of this run's own, so a
+# run stopped before the purge leaves nothing a later one clashes with.
+check_move() {
+  local projects_id="$1"
+  local erin_token="$2"
+  local frank_token
+  local folder_id
+  local moved_folder_id
+  local new_folder_id
+  local moved_name
+  local response_status
+  local page
+  local ids_in_the_new_folder
+
+  frank_token="$(token_for frank)"
+  moved_name="moved-$(date +%s)"
+  folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
+  moved_folder_id="$(created_or_found_folder_id "${frank_token}" "${folder_id}" 'to-move')"
+  new_folder_id="$(created_or_found_folder_id "${frank_token}" "${folder_id}" "new-place-for-${moved_name}")"
+
+  response_status="$(move_status "${erin_token}" "${moved_folder_id}" "${new_folder_id}" "${moved_name}")"
+  expect_status "erin's move of a folder, holding only the write role," "${response_status}" 403
+
+  response_status="$(move_status "${frank_token}" "${folder_id}" "${new_folder_id}" "${moved_name}")"
+  expect_status "frank's move of a folder into one below it" "${response_status}" 409
+
+  response_status="$(move_status "${frank_token}" "${moved_folder_id}" "${new_folder_id}" "${moved_name}")"
+  expect_status "frank's move of a folder" "${response_status}" 200
+
+  page="$(page_at frank "${frank_token}" "/api/v1/folders/${new_folder_id}/children")"
+  ids_in_the_new_folder="$(read_page "the new folder" "${ITEM_IDS}" "${page}")"
+  if [ "${ids_in_the_new_folder}" != "${moved_folder_id}" ]; then
+    fail "the new folder lists [${ids_in_the_new_folder}], expected only the moved folder ${moved_folder_id}"
+  fi
+
+  log_info "erin may not move a folder (403); frank, holding the delete role, moves and renames it in one request, \
+but not into a folder below itself (409)"
+}
+
 # Leaves nothing behind: both folders it creates are removed for good. A run stopped half-way leaves a folder of
 # this name live or in the trash; live, the next run finds and removes it, and in the trash it is in nobody's way.
 check_purge() {
@@ -1050,6 +1106,7 @@ check_folder_writes() {
 
   check_recorded_rename "${erin_token}" "${renamed_name}"
   check_trash_and_restore "${erin_token}" "${folder_id}"
+  check_move "${projects_id}" "${erin_token}"
   check_purge "${projects_id}"
 
   dave_token="$(token_for dave)"

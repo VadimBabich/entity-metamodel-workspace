@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.31.0
+  version: 0.32.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -399,18 +399,22 @@ paths:
       security:
         - bearerAuth: [write]
       x-spring-security-pre-authorize: "hasAuthority('write')"
-      summary: Rename an item, folder or file.
+      summary: Rename or move an item, folder or file.
       description: >
-        Renames an item the caller may write to, by a JSON merge patch whose only member is name; any other member
-        is refused. Another live item of that name in the folder refuses it; a trashed one does not. With If-Match
-        the rename happens only while the item is as the caller read it, so it never overwrites an unseen change.
-        The response carries the new ETag.
+        Changes an item's name, its folder or both, by a JSON merge patch of name and parentId; any other member is
+        refused. Another live item of the resulting name in the resulting folder refuses it; a trashed one does not.
+        With If-Match the change happens only while the item is as the caller read it, so it never overwrites an
+        unseen change. The response carries the new ETag.
+        A rename needs write on the item. A move needs delete on the item and on every item in it, at any depth and
+        also in the trash, and write on the folder it moves to; so in practice it needs the `delete` role too. A folder takes
+        everything in it along. An item without a policy of its own takes its access from the folder it is in, so a
+        move can change who sees it; a move that would hide the item from the caller is refused.
         Requires the `write` role.
       parameters:
         - name: itemId
           in: path
           required: true
-          description: The item to rename.
+          description: The item to change.
           schema:
             $ref: '#/components/schemas/Identifier'
         - $ref: '#/components/parameters/IfMatch'
@@ -440,11 +444,13 @@ paths:
         '404':
           $ref: '#/components/responses/ItemNotFound'
         '409':
-          $ref: '#/components/responses/NameTaken'
+          $ref: '#/components/responses/ItemChangeRefused'
         '412':
           $ref: '#/components/responses/PreconditionFailed'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/DestinationUnsuitable'
         '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
@@ -975,6 +981,15 @@ components:
         name-taken: a live item of this name, regardless of case and Unicode form, is already there; nothing was
         changed. The body's existingItemId names it when the caller may see it, so a repeated create can tell that
         the first one succeeded.
+    ItemChangeRefused:
+      description: >
+        name-taken: a live item of the resulting name, regardless of case and Unicode form, is already in the
+        resulting folder, and the body's existingItemId names it when the caller may see it. folder-into-itself: the
+        folder would move into itself or into a folder below it. Nothing was changed.
+    DestinationUnsuitable:
+      description: >
+        folder-too-deep: the moved folder, or one inside it, would lie deeper than folders nest.
+        file-at-top-level: the top level holds folders only. Nothing was changed.
     FolderTooDeep:
       description: >
         folder-too-deep: the folder is at the greatest depth and takes no folder.
@@ -1017,12 +1032,14 @@ components:
     PermissionDenied:
       description: >
         permission-denied: the token lacks the operation's role, or the caller may see the item but not do this
-        with it, or may not write at the top level or to the folder an item returns to, or may not delete a live
-        item inside the folder being trashed or removed for good; the answer names no item.
+        with it, or may not write at the top level or to the folder an item moves or returns to, or may not delete
+        a live item inside the folder being trashed or removed for good, or any item inside the folder being moved,
+        or would no longer see the item after its move; the answer names no item.
     ItemNotFound:
       description: >
         item-not-found: no item of the caller's company has this id, or it is trashed, below a trashed folder, of
-        the wrong kind, or hidden from the caller. The cases answer alike.
+        the wrong kind, or hidden from the caller. The cases answer alike. When the id is one the body gives, an
+        entry of the errors list points at it, as a JSON pointer, in its pointer member.
     NotModified:
       description: >
         The representation named by If-None-Match is current; the answer repeats the ETag, without a body.
@@ -1115,10 +1132,17 @@ components:
 
     ItemChanges:
       type: object
-      required: [name]
+      minProperties: 1
+      description: What to change of an item; a member left out stays as it is.
       properties:
         name:
           $ref: '#/components/schemas/ItemName'
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonSetter(nulls = com.fasterxml.jackson.annotation.Nulls.FAIL)'
+        parentId:
+          description: The folder to move the item into; null moves a folder to the top level.
+          oneOf:
+            - $ref: '#/components/schemas/Identifier'
+            - type: 'null'
 
     Capabilities:
       type: object

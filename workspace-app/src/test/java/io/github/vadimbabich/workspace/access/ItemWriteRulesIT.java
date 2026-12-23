@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.access;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_READ;
 import static io.github.vadimbabich.workspace.support.SqlStates.CHECK_VIOLATION;
+import static io.github.vadimbabich.workspace.support.SqlStates.FOREIGN_KEY_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.INSUFFICIENT_PRIVILEGE;
 import static io.github.vadimbabich.workspace.support.SqlStates.UNIQUE_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.refusedWith;
@@ -138,12 +139,11 @@ class ItemWriteRulesIT {
   @ValueSource(strings = {
       "update node set owner = 'sub-alice' where node_id = %d",
       "update node set created_by = 'sub-alice' where node_id = %d",
-      "update node set parent_id = parent_id where node_id = %d",
       "update node set modified_at = now() where node_id = %d",
       "update node set revision = 0 where node_id = %d",
       "delete from node where node_id = %d"
   })
-  void theApplicationRoleChangesNothingOfAnItemButItsNameModifierAndTrashMark(String statement) {
+  void theApplicationRoleChangesNothingOfAnItemButItsPlaceNameModifierAndTrashMark(String statement) {
     String refusedWrite = statement.formatted(reports) + " returning true";
 
     StepVerifier.create(flagsAs(aliceAt(ROLE_WRITE), refusedWrite))
@@ -166,6 +166,26 @@ class ItemWriteRulesIT {
     StepVerifier.create(flagsAs(aliceAt(ROLE_WRITE), writeInAnotherCompany))
         .assertNext(writtenRows -> assertThat(writtenRows).isEmpty())
         .verifyComplete();
+  }
+
+  @Test
+  void aMoveIsTimedByTheDatabase() {
+    String move = "update node set parent_id = parent_id where node_id = %d returning modified_at > created_at"
+        .formatted(reports);
+
+    StepVerifier.create(flagsAs(aliceAt(ROLE_WRITE), move))
+        .expectNext(List.of(true))
+        .verifyComplete();
+  }
+
+  @Test
+  void anItemIsNotMovedUnderAnotherCompanysFolder() {
+    String move = "update node set parent_id = %d where node_id = %d returning true"
+        .formatted(fixtures.rootOf("globex"), reports);
+
+    StepVerifier.create(flagsAs(aliceAt(ROLE_WRITE), move))
+        .expectErrorSatisfies(refusedWith(FOREIGN_KEY_VIOLATION))
+        .verify();
   }
 
   @Test

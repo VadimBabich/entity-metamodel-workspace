@@ -325,7 +325,7 @@ class ContractTest {
       }
     }
 
-    assertThat(identifierMembers).isNotEmpty().allSatisfy(member -> assertThat(entriesOf(member))
+    assertThat(identifierMembers).isNotEmpty().allSatisfy(member -> assertThat(entriesOf(withoutNull(member)))
         .containsEntry("$ref", IDENTIFIER_REFERENCE));
   }
 
@@ -539,6 +539,20 @@ class ContractTest {
 
     assertThat(reference).startsWith(SHARED_SCHEMA);
     return mapOf(schemas().get(reference.substring(SHARED_SCHEMA.length())));
+  }
+
+  // A nullable member states its type as the first of two alternatives.
+  private static Map<?, ?> withoutNull(Map<?, ?> member) {
+    if (!member.containsKey("oneOf")) {
+      return member;
+    }
+
+    List<?> alternatives = listOf(member.get("oneOf"));
+
+    assertThat(alternatives).hasSize(2);
+    assertThat(entriesOf(mapOf(alternatives.getLast()))).containsEntry("type", "null");
+
+    return mapOf(alternatives.getFirst());
   }
 
   private static boolean isIdentifierName(String name) {

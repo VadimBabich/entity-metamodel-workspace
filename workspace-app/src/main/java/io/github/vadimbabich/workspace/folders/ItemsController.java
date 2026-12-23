@@ -45,12 +45,12 @@ class ItemsController implements ItemsApi {
   public Mono<Item> updateItem(
       String itemId, Mono<ItemChanges> itemChanges, @Nullable String ifMatch, ServerWebExchange exchange) {
     long storedItemId = WireIdentifiers.storedIdOf(itemId);
-    Mono<ItemName> requestedName = itemChanges.map(changes -> new ItemName(changes.getName()));
+    Mono<RequestedChanges> requestedChanges = itemChanges.map(RequestedChanges::of);
 
     return Caller.current()
-        .zipWith(requestedName, (caller, name) -> renamed(caller, storedItemId, name, exchange))
-        .flatMap(rename -> rename)
-        .map(renamedItem -> representations.withItsTag(renamedItem, exchange));
+        .zipWith(requestedChanges, (caller, changes) -> changed(caller, storedItemId, changes, exchange))
+        .flatMap(change -> change)
+        .map(changedItem -> representations.withItsTag(changedItem, exchange));
   }
 
   @Override
@@ -81,6 +81,25 @@ class ItemsController implements ItemsApi {
     }
 
     return trash.trashIfCurrent(caller, itemId, content, expectation.get());
+  }
+
+  private Mono<ReadItem> changed(Caller caller, long itemId, RequestedChanges changes, ServerWebExchange exchange) {
+    if (changes.destination().isPresent()) {
+      return moved(caller, itemId, changes.destination().get(), changes.newName(), exchange);
+    }
+
+    ItemName newName = changes.newName().orElseThrow();
+
+    return renamed(caller, itemId, newName, exchange);
+  }
+
+  private Mono<ReadItem> moved(
+      Caller caller, long itemId, Destination destination, Optional<ItemName> newName, ServerWebExchange exchange) {
+    ItemPrecondition anyRevision = _ -> true;
+    ItemPrecondition expectation = expectationIn(exchange).orElse(anyRevision);
+    ItemMove move = new ItemMove(destination, newName, expectation);
+
+    return writes.move(caller, itemId, move);
   }
 
   private Mono<ReadItem> renamed(Caller caller, long itemId, ItemName name, ServerWebExchange exchange) {

@@ -15,10 +15,12 @@ class ItemWrites {
   private static final String EXISTING_ITEM = "existingItemId";
 
   private final ItemWriteService writes;
+  private final ItemMoveService moves;
   private final TrashService trash;
 
-  ItemWrites(ItemWriteService writes, TrashService trash) {
+  ItemWrites(ItemWriteService writes, ItemMoveService moves, TrashService trash) {
     this.writes = writes;
+    this.moves = moves;
     this.trash = trash;
   }
 
@@ -36,6 +38,10 @@ class ItemWrites {
 
   Mono<ReadItem> renameIfCurrent(Caller caller, long itemId, ItemName name, ItemPrecondition expectation) {
     return namingTheHolderOnAClash(caller, writes.renameIfCurrent(caller, itemId, name, expectation));
+  }
+
+  Mono<ReadItem> move(Caller caller, long itemId, ItemMove move) {
+    return namingTheHolderOnAClash(caller, moves.move(caller, itemId, move));
   }
 
   Mono<ReadItem> restore(Caller caller, long itemId) {

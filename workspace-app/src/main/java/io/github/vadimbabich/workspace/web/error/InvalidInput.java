@@ -7,17 +7,22 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.exc.UnrecognizedPropertyException;
 
 /**
- * One invalid part of a request, as an entry of a problem's {@code errors} member. It names a body member by a JSON
- * pointer (RFC 6901, plain form, as a fragment is not valid for application/json) or a query parameter by its name.
+ * One entry of a problem's {@code errors} member. The pointer is a plain JSON pointer (RFC 6901), because its
+ * fragment form is not valid for application/json.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record InvalidInput(String detail, @Nullable String pointer, @Nullable String parameter) {
 
   private static final String UNKNOWN_MEMBER = "The request body's schema has no such member.";
+  private static final String MISSING_ITEM = "No item the caller may see has this id.";
   private static final String UNDECLARED_PARAMETER = "The operation documents no such query parameter.";
 
   public static InvalidInput unknownMember(UnrecognizedPropertyException unknownMember) {
     return new InvalidInput(UNKNOWN_MEMBER, pointerTo(unknownMember.getPath()), null);
+  }
+
+  public static InvalidInput missingItemAt(String pointer) {
+    return new InvalidInput(MISSING_ITEM, pointer, null);
   }
 
   public static InvalidInput undeclaredParameter(String parameterName) {

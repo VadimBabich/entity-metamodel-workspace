@@ -31,7 +31,7 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | Table | Holds | Written by |
 |---|---|---|
 | `company` | one row per Keycloak organization; inserting one creates its root folder | the seed |
-| `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only | the seed; the application creates folders and renames, trashes, restores and purges items |
+| `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only | the seed; the application creates folders and renames, moves, trashes, restores and purges items |
 | `app_user` | one row per token `sub`, created on a caller's first request with an API role | the application |
 | `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed |
 | `version` | one immutable content state of a file; the newest sets the file's size and last change by trigger | the seed |
@@ -51,7 +51,7 @@ the company predicate every statement still carries; it cannot stop code that ru
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
 `node` its grants are by column: insert of what a new folder is made of, update of `name`,
-`modified_by` and `deleted_at`. It cannot move, delete or hand over an item, nor create companies or
+`parent_id`, `modified_by` and `deleted_at`. It cannot delete or hand over an item, nor create companies or
 versions, whose triggers write columns it may not. It holds nothing in the schema `audit`, not even
 usage.
 
@@ -83,10 +83,30 @@ The application reads no groups and calls no Keycloak Admin API.
 ## Writes
 
 `POST /folders/{id}/children` and `POST /top-level-folders` create a folder, owned by its creator;
-`PATCH /items/{id}` renames an item with a JSON merge patch. A creation and a rename
+`PATCH /items/{id}` renames an item with a JSON merge patch, or moves it. A creation and a rename
 need the role `write` and the level write on the target folder or item; for the top level,
 `acl.root_permission` answers, since the permission view has no row for a root. A write answers what
 a read would, under the same ETag.
+
+A patch that holds `parentId` moves the item, and renames it too when it holds `name`; `null` moves a
+folder to the top level.
+
+- **A move** takes the item out of its folder, so it needs the role `delete` and the level delete on
+  the item and on every item inside. Unlike for trashing, items in the trash count
+  (`acl.move_permission`): the owner of the new folder is not bound by policies below it, and could
+  otherwise restore and read what a policy hid from them. A move also needs the level write on the
+  new folder. It counts as a modification.
+- **Access follows the new folder.** An item keeps its owner and its own policy; one without a
+  policy is from then on judged by the new folder's, so a move may show it to more callers or
+  fewer. No level beyond those above is asked for that. Only a move that would hide the item from
+  the caller is refused, 403.
+- **Refused by place:** `workspace.yaml` names the codes. For `folder-too-deep`, trashed folders
+  inside the moved one count too. A new folder the caller cannot see is 404 with an `errors` entry
+  pointing at `/parentId`; without that entry, the 404 means the item in the path.
+- **Folder moves of a company run one at a time**, under a transaction advisory lock (`CompanyLocks`)
+  taken before the check. Two crossing moves lock different rows, so without it both would pass
+  and cut a circle of folders off the tree. Moving a file takes no such lock. Creating a folder
+  in another shares it, so that the depth it is judged by is not changed by a move meanwhile.
 
 `DELETE /items/{id}` moves an item to the trash, `GET /trash` lists what the caller may restore, and
 `POST /trash/{id}/restoration` returns an item to its folder under its name.
@@ -112,8 +132,9 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   `acl.access_policy`. Deleting a row of `purgeable_item`, which lists the items trashed by their
   own mark, runs a trigger that removes the item with everything below it, its versions and its
   policies, in that one statement. The trigger locks the row and compares its mark first, so an item
-  restored, or trashed anew, since the statement read it is left alone. An item that
-  came in below meanwhile makes the purge fail.
+  restored, or trashed anew, since the statement read it is left alone. It then locks everything
+  below and looks again: what a move took out meanwhile stays, and an item that came in meanwhile
+  makes the purge fail.
 - **An operation** is kept for `workspace.operations.retention`; anyone but the caller who started
   it gets 404. It fails with the
   problem type `item-not-found` when the item was restored before the job ran, and without one when
@@ -153,14 +174,17 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   write, rolling it back. A write may wait for another transaction's row or name, and only a later
   statement sees a policy lowered meanwhile. A trash is judged the second time on a row already
   marked, and a restore on one already live, so their views read the item whatever its own mark.
-- **A creation and a restore hold the folder's row** with `for share` (`RowLocks`) until they commit.
-  The insert's foreign key alone does not make a trash of that folder wait, so each would
+  A move is different: once moved, an item's level is that of its new folder. So a move first locks
+  the new folder's row and the item's, judges the item then, and checks only the new folder again.
+- **A creation, a restore and a move hold the folder's row** with `for share` (`RowLocks`) until they
+  commit. The insert's foreign key alone does not make a trash of that folder wait, so each would
   miss the other's uncommitted change and both would succeed. Folders further above are not held:
   one trashed with `force` at that moment takes the new item along unjudged.
 - **`If-Match` is optional.** Every update raises `node.revision` by trigger. A conditional rename
   compares the header with the current ETag, then updates only at the revision it read; a
-  mismatch is 412 `precondition-failed`. Without the header, or with `*`, the change applies as is.
-- **Times are the database's.** The `modified_at` of a rename is set by trigger and never moves back; an
+  conditional move compares it once it holds the item's row. A mismatch is 412
+  `precondition-failed`. Without the header, or with `*`, the change applies as is.
+- **Times are the database's.** The `modified_at` of a rename or a move is set by trigger and never moves back; an
   application clock behind the database's would break `modified_at >= created_at`. The trash mark
   alone is the application's clock: no constraint compares it, and an update cannot send `now()`.
 - **Folders nest 100 deep** (`workspace.folders.greatest-depth`, at most 100); deeper is 422
