@@ -41,6 +41,9 @@ class ContractTest {
       "sort", "q", "sizeGte", "sizeLte", "createdFrom", "createdBefore", "modifiedFrom", "modifiedBefore",
       "mediaKind", "contentType", "contentTypePrefix", "metadata");
 
+  // A purge removes at once, or accepts the work for later.
+  private static final Map<String, Integer> SUCCESSES_OF_AN_OPERATION = Map.of("purgeItem", 2);
+
   private static final Map<?, ?> CONTRACT_DOCUMENT = ContractDocument.document();
 
   @Test
@@ -64,7 +67,9 @@ class ContractTest {
         "delete /api/v1/items/{itemId}",
         "get /api/v1/files/{fileId}/versions",
         "get /api/v1/trash",
-        "post /api/v1/trash/{itemId}/restoration");
+        "delete /api/v1/trash/{itemId}",
+        "post /api/v1/trash/{itemId}/restoration",
+        "get /api/v1/operations/{operationId}");
   }
 
   @Test
@@ -223,7 +228,7 @@ class ContractTest {
   }
 
   @Test
-  void everyOperationListsItsSuccessFirstThenSharedErrorsAndADefault() {
+  void everyOperationListsItsSuccessesFirstThenSharedErrorsAndADefault() {
     for (Operation operation : ContractDocument.operations()) {
       List<String> statuses = new ArrayList<>();
       Map<?, ?> responses = mapOf(operation.definition().get("responses"));
@@ -232,11 +237,14 @@ class ContractTest {
         statuses.add(String.valueOf(status));
       }
 
-      assertThat(statuses.getFirst()).as("first response of %s", operation.path()).startsWith("2");
-      assertThat(statuses).filteredOn(status -> status.startsWith("2")).hasSize(1);
+      int successes = SUCCESSES_OF_AN_OPERATION.getOrDefault(operation.definition().get("operationId"), 1);
+
+      assertThat(statuses.subList(0, successes)).as("first responses of %s", operation.path())
+          .allSatisfy(status -> assertThat(status).startsWith("2"));
+      assertThat(statuses).filteredOn(status -> status.startsWith("2")).hasSize(successes);
       assertThat(statuses).contains("default");
 
-      for (String status : statuses.subList(1, statuses.size())) {
+      for (String status : statuses.subList(successes, statuses.size())) {
         Map<?, ?> errorResponse = mapOf(responses.get(status));
         String reference = textOf(errorResponse.get("$ref"));
 
@@ -354,7 +362,7 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(11).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(13).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
 

@@ -12,7 +12,7 @@ enum ApiRole {
   DELETE("delete", 4),
   ASSIGN("assign", 5);
 
-  private static final int NO_ROLE = 0;
+  static final int NO_ROLE = 0;
 
   private final String roleName;
   private final int level;

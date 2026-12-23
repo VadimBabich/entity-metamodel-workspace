@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.30.0
+  version: 0.31.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -28,7 +28,9 @@ tags:
   - name: items
     description: One item, folder or file, by its id.
   - name: trash
-    description: Trashed items and their return.
+    description: Trashed items, their return and their removal for good.
+  - name: operations
+    description: Work accepted with 202 and finished later.
 
 paths:
   /api/v1/top-level-folders:
@@ -587,7 +589,8 @@ paths:
       summary: List the trashed items the caller may restore.
       description: >
         Returns the items of the caller's company that were trashed themselves and that the caller may restore,
-        each with the time it was trashed; never what lies below a trashed folder, which returns with that folder.
+        each with the time it was trashed and the time from which it is removed for good; never what lies below a
+        trashed folder, which returns with that folder.
         Folders come first, then by name, and no item names its parent. An item renamed, trashed or restored
         between pages may be skipped or listed twice.
         Requires the `write` role.
@@ -607,6 +610,55 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/trash/{itemId}:
+    delete:
+      tags: [trash]
+      operationId: purgeItem
+      security:
+        - bearerAuth: [delete]
+      x-spring-security-pre-authorize: "hasAuthority('delete')"
+      summary: Remove a trashed item for good.
+      description: >
+        Removes a trashed item with everything below it, also what was trashed on its own there; nothing of it can
+        be restored afterwards. The caller must be able to see the item as it would be once live and to delete it
+        and every item in it that is not itself in the trash, at any depth. A file or a folder holding nothing is
+        removed before the answer, 204. A folder holding anything is removed later: the answer is 202 with an
+        operation to read, and until it has succeeded the folder can still be restored, which makes it fail.
+        Requires the `delete` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The trashed item to remove.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      responses:
+        '202':
+          description: The removal is accepted and not done yet.
+          headers:
+            Location:
+              description: Where to read the operation.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '204':
+          description: The item is removed.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/TrashedItemNotFound'
         '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
@@ -653,6 +705,45 @@ paths:
           $ref: '#/components/responses/TrashedItemNotFound'
         '409':
           $ref: '#/components/responses/RestoreRefused'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/operations/{operationId}:
+    get:
+      tags: [operations]
+      operationId: getOperation
+      security:
+        - bearerAuth: [list]
+      x-spring-security-pre-authorize: "hasAuthority('list')"
+      summary: Read an operation the caller started.
+      description: >
+        Returns the state of work a request of the caller was answered 202 for. Only the caller who started it
+        reads it, and only until seven days, by default, after it finished.
+        Requires the `list` role.
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          description: The operation to read, as the 202 answer named it.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      responses:
+        '200':
+          description: The operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
         '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
@@ -893,7 +984,12 @@ components:
     TrashedItemNotFound:
       description: >
         item-not-found: no item of the caller's company has this id, or it is not in the trash, or it would be
-        hidden from the caller if it were live. The cases answer alike.
+        hidden from the caller if it were live, or, for a removal, a folder above it is in the trash. The cases
+        answer alike.
+    OperationNotFound:
+      description: >
+        operation-not-found: no operation of this id was started by the caller, or it finished too long ago. The
+        cases answer alike.
     RestoreRefused:
       description: >
         ancestor-trashed: a folder above the item is in the trash; restore that folder first. name-taken: a live
@@ -922,7 +1018,7 @@ components:
       description: >
         permission-denied: the token lacks the operation's role, or the caller may see the item but not do this
         with it, or may not write at the top level or to the folder an item returns to, or may not delete a live
-        item inside the folder being trashed; the answer names no item.
+        item inside the folder being trashed or removed for good; the answer names no item.
     ItemNotFound:
       description: >
         item-not-found: no item of the caller's company has this id, or it is trashed, below a trashed folder, of
@@ -1099,6 +1195,12 @@ components:
           type: string
           format: date-time
           description: When the item was trashed; present only in the trash listing.
+        purgeAt:
+          type: string
+          format: date-time
+          description: >
+            From when the item is removed for good without a request, 30 days after it was trashed by default;
+            present only in the trash listing.
 
     FolderTree:
       type: object
@@ -1147,6 +1249,43 @@ components:
               description: >
                 The file's newest version; absent for a folder, a file without versions, a caller who may not read
                 it, and the BASIC view.
+    OperationKind:
+      type: string
+      enum: [PURGE]
+
+    OperationState:
+      type: string
+      enum: [PENDING, SUCCEEDED, FAILED]
+
+    Operation:
+      type: object
+      required: [id, kind, state, itemId, createdAt]
+      properties:
+        id:
+          $ref: '#/components/schemas/Identifier'
+        kind:
+          $ref: '#/components/schemas/OperationKind'
+        state:
+          $ref: '#/components/schemas/OperationState'
+          description: PENDING until the work is done; SUCCEEDED and FAILED are final.
+        itemId:
+          $ref: '#/components/schemas/Identifier'
+          description: The item the work is about; after a purge succeeded no item has this id.
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+          description: Present once the state is final.
+        problemType:
+          type: string
+          format: uri
+          description: >
+            Present when the work failed for a reason the same request would be refused for now, as that
+            refusal's problem type; a purge fails with item-not-found when the item was restored or removed
+            meanwhile. A failure without it was not caused by the request, and a new request may succeed.
+
     FileVersion:
       type: object
       required: [id, createdAt, author, sizeBytes]

@@ -474,6 +474,7 @@ class SchemaIT {
             "acl.access_policy true false",
             "public.blob true false",
             "public.node true false",
+            "public.operation true false",
             "public.version true false",
             "public.company false false",
             "public.app_user false false"))
@@ -501,6 +502,7 @@ class SchemaIT {
             "acl.access_policy | " + limitedToTheCompany,
             "public.blob | " + limitedToTheCompany,
             "public.node | " + limitedToTheCompany,
+            "public.operation | " + limitedToTheCompany,
             "public.version | " + limitedToTheCompany))
         .verifyComplete();
   }
@@ -596,7 +598,7 @@ class SchemaIT {
 
     StepVerifier.create(identityLimits)
         .assertNext(limits -> assertThat(limits)
-            .hasSize(6)
+            .hasSize(7)
             .allMatch(limit -> limit.endsWith(" " + LARGEST_EXACT_JSON_INTEGER)))
         .verifyComplete();
   }

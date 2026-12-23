@@ -45,6 +45,7 @@ readonly ACME_TOP_LEVEL_FOLDERS=3
 readonly GLOBEX_TOP_LEVEL_FOLDERS=1
 readonly HANDBOOK_ITEMS='FOLDER:drafts,FILE:brief.txt,FILE:budget.txt'
 readonly WRITTEN_FOLDER_NAME='smoke-test'
+readonly PURGED_FOLDER_NAME='smoke-purge'
 readonly MERGE_PATCH='application/merge-patch+json'
 
 readonly DOCUMENTATION_PATHS=(
@@ -142,6 +143,16 @@ def main():
 
 
 main()
+'
+
+readonly OPERATION_ID='
+import json, sys
+print(json.load(sys.stdin)["id"])
+'
+
+readonly OPERATION_STATE='
+import json, sys
+print(json.load(sys.stdin)["state"])
 '
 
 readonly ITEM_IDS='
@@ -727,36 +738,52 @@ api_write() {
     "${API_URL}${path}"
 }
 
+post_folder() {
+  local access_token="$1"
+  local parent_id="$2"
+  local folder_name="$3"
+
+  api_write POST "${access_token}" "/api/v1/folders/${parent_id}/children" \
+    'application/json' "{\"name\": \"${folder_name}\"}"
+}
+
 post_written_folder() {
   local access_token="$1"
   local parent_id="$2"
 
-  api_write POST "${access_token}" "/api/v1/folders/${parent_id}/children" \
-    'application/json' "{\"name\": \"${WRITTEN_FOLDER_NAME}\"}"
+  post_folder "${access_token}" "${parent_id}" "${WRITTEN_FOLDER_NAME}"
 }
 
 # A later run finds the folder of the first: the 409 names it, as it does for a client that sent a create twice.
-written_folder_id() {
+created_or_found_folder_id() {
   local access_token="$1"
   local parent_id="$2"
+  local folder_name="$3"
   local api_response
   local response_status
   local folder_id
 
-  if ! api_response="$(post_written_folder "${access_token}" "${parent_id}")"; then
-    fail "erin's POST of a folder did not complete"
+  if ! api_response="$(post_folder "${access_token}" "${parent_id}" "${folder_name}")"; then
+    fail "the POST of the folder ${folder_name} did not complete"
   fi
 
   response_status="$(status_of "${api_response}")"
   if ! is_one_of "${response_status}" 201 409; then
-    fail "erin's POST of a folder answered HTTP ${response_status}, expected 201, or 409 on a later run"
+    fail "the POST of the folder ${folder_name} answered HTTP ${response_status}, expected 201, or 409 on a later run"
   fi
 
   if ! folder_id="$(body_of "${api_response}" | python3 -c "${ID_OF_THE_WRITTEN_FOLDER}")"; then
-    fail "erin's POST of a folder answered HTTP ${response_status} without the folder's id; the reason is above"
+    fail "the POST of the folder ${folder_name} answered HTTP ${response_status} without its id; the reason is above"
   fi
 
   printf '%s' "${folder_id}"
+}
+
+written_folder_id() {
+  local access_token="$1"
+  local parent_id="$2"
+
+  created_or_found_folder_id "${access_token}" "${parent_id}" "${WRITTEN_FOLDER_NAME}"
 }
 
 # Further arguments are passed to curl, for an If-Match header.
@@ -883,6 +910,112 @@ check_trash_and_restore() {
 the trash and restores it"
 }
 
+# Prints the state of an operation the caller started.
+operation_state() {
+  local access_token="$1"
+  local operation_id="$2"
+  local operation
+  local state
+
+  operation="$(page_at 'the requester' "${access_token}" "/api/v1/operations/${operation_id}")"
+
+  if ! state="$(printf '%s' "${operation}" | python3 -c "${OPERATION_STATE}")"; then
+    fail "operation ${operation_id} was answered without a state"
+  fi
+
+  printf '%s' "${state}"
+}
+
+wait_until_succeeded() {
+  local access_token="$1"
+  local operation_id="$2"
+  local attempt=1
+  local state
+
+  while [ "${attempt}" -le "${ATTEMPTS}" ]; do
+    state="$(operation_state "${access_token}" "${operation_id}")"
+
+    if [ "${state}" = "SUCCEEDED" ]; then
+      return 0
+    fi
+    if [ "${state}" != "PENDING" ]; then
+      fail "operation ${operation_id} ended as ${state}, expected SUCCEEDED; the application's log says why"
+    fi
+
+    sleep "${RETRY_INTERVAL_SECONDS}"
+    attempt=$((attempt + 1))
+  done
+
+  fail "operation ${operation_id} was still pending after ${ATTEMPTS} attempts: the purge job does not run"
+}
+
+# Leaves nothing behind: both folders it creates are removed for good. A run stopped half-way leaves a folder of
+# this name live or in the trash; live, the next run finds and removes it, and in the trash it is in nobody's way.
+check_purge() {
+  local projects_id="$1"
+  local frank_token
+  local subject_in_token
+  local folder_id
+  local inner_folder_id
+  local api_response
+  local response_status
+  local operation_id
+  local remaining_rows
+  local recorded_removals
+
+  frank_token="$(token_for frank)"
+  if ! subject_in_token="$(printf '%s' "${frank_token}" | token_subject)"; then
+    fail "frank's token names no subject"
+  fi
+
+  folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
+  inner_folder_id="$(created_or_found_folder_id "${frank_token}" "${folder_id}" 'inner')"
+
+  response_status="$(bodiless_status DELETE "${frank_token}" "/api/v1/items/${folder_id}?force=true")"
+  expect_status "frank's DELETE of the folder to purge" "${response_status}" 204
+
+  if ! api_response="$(http_call -X DELETE -H "Authorization: Bearer ${frank_token}" \
+    "${API_URL}/api/v1/trash/${folder_id}")"; then
+    fail "frank's purge of the trashed folder did not complete"
+  fi
+
+  response_status="$(status_of "${api_response}")"
+  expect_status "frank's purge of a trashed folder with content" "${response_status}" 202
+
+  if ! operation_id="$(body_of "${api_response}" | python3 -c "${OPERATION_ID}")"; then
+    fail "frank's purge was accepted without an operation to read"
+  fi
+
+  wait_until_succeeded "${frank_token}" "${operation_id}"
+
+  if ! remaining_rows="$(query_value "select count(*) from node
+      where node_id in (${folder_id}, ${inner_folder_id})")"; then
+    fail "the purged folders could not be looked for"
+  fi
+  if [ "${remaining_rows}" != "0" ]; then
+    fail "the purge succeeded and left ${remaining_rows} of the 2 folders"
+  fi
+
+  if ! recorded_removals="$(query_value "select count(*) from audit.record
+      where actor = '${subject_in_token}' and action = 'delete'
+        and item_id in (${folder_id}, ${inner_folder_id})")"; then
+    fail "the audit records could not be read"
+  fi
+  if [ "${recorded_removals}" != "2" ]; then
+    fail "the purge left ${recorded_removals} audit records under frank's sub, expected 2"
+  fi
+
+  folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
+  response_status="$(bodiless_status DELETE "${frank_token}" "/api/v1/items/${folder_id}")"
+  expect_status "frank's DELETE of the empty folder to purge" "${response_status}" 204
+
+  response_status="$(bodiless_status DELETE "${frank_token}" "/api/v1/trash/${folder_id}")"
+  expect_status "frank's purge of an empty trashed folder" "${response_status}" 204
+
+  log_info "frank purges a trashed folder with content (202, done by the job, recorded under his sub) and an \
+empty one (204)"
+}
+
 # Leaves the folder under its first name, so a later run starts from the same state. The other name is this run's
 # own: a run stopped before the rename back leaves a folder under it, which no later run then meets.
 check_folder_writes() {
@@ -917,6 +1050,7 @@ check_folder_writes() {
 
   check_recorded_rename "${erin_token}" "${renamed_name}"
   check_trash_and_restore "${erin_token}" "${folder_id}"
+  check_purge "${projects_id}"
 
   dave_token="$(token_for dave)"
   if ! api_response="$(post_written_folder "${dave_token}" "${projects_id}")"; then

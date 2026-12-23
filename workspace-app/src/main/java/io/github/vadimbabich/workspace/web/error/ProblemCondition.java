@@ -19,6 +19,7 @@ public enum ProblemCondition {
   UNAUTHENTICATED("unauthenticated", HttpStatus.UNAUTHORIZED),
   PERMISSION_DENIED("permission-denied", HttpStatus.FORBIDDEN),
   ITEM_NOT_FOUND("item-not-found", HttpStatus.NOT_FOUND),
+  OPERATION_NOT_FOUND("operation-not-found", HttpStatus.NOT_FOUND),
   NAME_TAKEN("name-taken", HttpStatus.CONFLICT),
   FOLDER_NOT_EMPTY("folder-not-empty", HttpStatus.CONFLICT),
   ANCESTOR_TRASHED("ancestor-trashed", HttpStatus.CONFLICT),
@@ -39,7 +40,7 @@ public enum ProblemCondition {
   ProblemCondition(String code, HttpStatus status) {
     this.code = code;
     this.status = status;
-    this.type = URI.create(TYPE_BASE + code);
+    this.type = typeOfCode(code);
   }
 
   private static Optional<ProblemCondition> identifiedBy(URI problemType) {
@@ -62,7 +63,11 @@ public enum ProblemCondition {
     return identifiedBy(problemType);
   }
 
-  String code() {
+  public static URI typeOfCode(String code) {
+    return URI.create(TYPE_BASE + code);
+  }
+
+  public String code() {
     return code;
   }
 

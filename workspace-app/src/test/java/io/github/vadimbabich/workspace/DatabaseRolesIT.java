@@ -135,9 +135,40 @@ class DatabaseRolesIT {
             "public.app_user SELECT",
             "public.app_user UPDATE",
             "public.company SELECT",
+            "public.company_trash_age SELECT",
+            "public.company_with_pending_operation SELECT",
             "public.node SELECT",
             "public.node_depth SELECT",
+            "public.operation DELETE",
+            "public.operation SELECT",
+            "public.purgeable_item DELETE",
+            "public.purgeable_item SELECT",
             "public.version SELECT"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("the application writes an operation's columns one by one: it sets no id and no time of acceptance")
+  void theApplicationRoleWritesOnlyTheGrantedColumnsOfAnOperation() {
+    Mono<List<String>> columnPrivileges = relationNamesOf("""
+        select privilege_type || ' ' || column_name
+        from information_schema.column_privileges
+        where grantee = '%s' and table_schema = 'public' and table_name = 'operation'
+          and privilege_type not in ('SELECT', 'DELETE')
+        order by 1
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(columnPrivileges)
+        .assertNext(privileges -> assertThat(privileges).containsExactly(
+            "INSERT company_id",
+            "INSERT created_by",
+            "INSERT item_id",
+            "INSERT item_trashed_at",
+            "INSERT kind",
+            "INSERT state",
+            "UPDATE finished_at",
+            "UPDATE problem_code",
+            "UPDATE state"))
         .verifyComplete();
   }
 

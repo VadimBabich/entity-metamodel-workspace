@@ -23,6 +23,7 @@ public final class FixtureDatabase {
   public static final int LEVEL_NONE = 0;
   public static final int LEVEL_READ = 2;
   public static final int LEVEL_WRITE = 3;
+  public static final int LEVEL_DELETE = 4;
 
   private static final Duration LONGEST_WAIT_FOR_AN_ANSWER = Duration.ofSeconds(30);
   private static final String RECORDED_CHANGES_FORGOTTEN = "delete from audit.record";
@@ -134,7 +135,7 @@ public final class FixtureDatabase {
   /** The audit records go last: the truncation of an audited table writes one. */
   public Mono<Void> deleteAllRows() {
     Mono<Void> tablesEmptied = migrationRoleClient.sql("""
-            truncate version, blob, acl.access_policy, app_user, node, company restart identity
+            truncate operation, version, blob, acl.access_policy, app_user, node, company restart identity
             """)
         .then();
     Mono<Void> recordsForgotten = migrationRoleClient.sql(RECORDED_CHANGES_FORGOTTEN).then();
@@ -229,6 +230,30 @@ public final class FixtureDatabase {
         """.formatted(storageKey, fileId, sizeBytes, createdAt));
 
     return longSelectedBy("select max(version_id) from version", Map.of());
+  }
+
+  /** Undo it with {@link #allowDeletingVersions()}: the trigger outlives the rows. */
+  public void refuseDeletingVersions() {
+    refuseDeletingVersions(SqlStates.RAISED_EXCEPTION);
+  }
+
+  public void refuseDeletingVersions(String sqlState) {
+    run("""
+        create function refused_by_the_test() returns trigger language plpgsql as $$
+        begin
+          raise exception 'refused by the test' using errcode = '%s';
+        end
+        $$
+        """.formatted(sqlState));
+    run("""
+        create trigger refused_by_the_test before delete on version
+          for each row execute function refused_by_the_test()
+        """);
+  }
+
+  public void allowDeletingVersions() {
+    run("drop trigger if exists refused_by_the_test on version");
+    run("drop function if exists refused_by_the_test()");
   }
 
   public long appUserIdOf(String subject) {

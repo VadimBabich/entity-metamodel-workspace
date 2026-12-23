@@ -31,20 +31,22 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | Table | Holds | Written by |
 |---|---|---|
 | `company` | one row per Keycloak organization; inserting one creates its root folder | the seed |
-| `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only | the seed; the application creates folders and renames, trashes and restores items |
+| `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only | the seed; the application creates folders and renames, trashes, restores and purges items |
 | `app_user` | one row per token `sub`, created on a caller's first request with an API role | the application |
 | `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed |
 | `version` | one immutable content state of a file; the newest sets the file's size and last change by trigger | the seed |
 | `blob` | one stored object's key, written once | the seed |
 | `audit.record` | one row per changed item or policy: who, in which request, which columns | triggers on `node` and `acl.access_policy` |
+| `operation` | a purge accepted with 202: who asked, for which item, and how it ended | the application |
 
 Every table and foreign key carries `company_id`, so no row can point into another company. Trashing
-sets `deleted_at`; nothing is deleted, and items under a trashed folder get no access.
+sets `deleted_at` and deletes nothing; items under a trashed folder get no access. Only a purge
+deletes rows.
 
-**Row security** on `node`, `acl.access_policy`, `version` and `blob` shows the application role
-only the company its transaction sets, and nothing when none is set. It backs up the company
-predicate every statement still carries; it cannot stop code that runs arbitrary SQL. `company` and
-`app_user` are read before the company is known, so they have none.
+**Row security** on `node`, `acl.access_policy`, `version`, `blob` and `operation` shows the
+application role only the company its transaction sets, and nothing when none is set. It backs up
+the company predicate every statement still carries; it cannot stop code that runs arbitrary SQL.
+`company` and `app_user` are read before the company is known, so they have none.
 
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
@@ -99,6 +101,38 @@ a read would, under the same ETag.
   could not tell a trashed folder above (409) from a hidden item (404). `acl.trash_permission`
   decides the same for the whole trash, each folder once; through the one-item view a page of
   20,000 trashed items took over five seconds.
+
+`DELETE /trash/{id}` removes a trashed item for good, and a job removes every item 30 days after it
+was trashed (`workspace.trash.retention`); the trash listing names that time as `purgeAt`.
+
+- **Purging by request:** an item below a trashed folder is 404 and goes with that folder. A folder
+  answered 202, also one holding only trashed items, is removed by a job within seconds
+  (`workspace.trash.accepted-purge-interval`, 2 s).
+- **The application deletes through one view.** It holds no delete on `node`, `version` or
+  `acl.access_policy`. Deleting a row of `purgeable_item`, which lists the items trashed by their
+  own mark, runs a trigger that removes the item with everything below it, its versions and its
+  policies, in that one statement. The trigger locks the row and compares its mark first, so an item
+  restored, or trashed anew, since the statement read it is left alone. An item that
+  came in below meanwhile makes the purge fail.
+- **An operation** is kept for `workspace.operations.retention`; anyone but the caller who started
+  it gets 404. It fails with the
+  problem type `item-not-found` when the item was restored before the job ran, and without one when
+  the database refused the removal; the item then stays in the trash. Only a deadlock or a lost
+  connection leaves it pending for the next run. A refusal by foreign key does not: an item came in
+  after the purge was accepted, and a second try would remove it unasked. An item restored and
+  trashed again counts as restored: the operation keeps the trash time it was accepted for.
+  Accepting an operation removes the company's expired ones, so no job visits every company for
+  them.
+- **The jobs run on every instance** (`TrashPurgeSchedule`), one item per transaction: the row lock
+  makes a second instance find the item gone. The purge by age runs hourly
+  (`workspace.trash.expiry-interval`) and takes 100 items of a company per run
+  (`workspace.trash.purges-per-run`). A transaction outside a request has no token, so it
+  runs for an `ActingParty`: the company, a name for the audit trail and no role. The name is the
+  caller's for a purge they asked for and `system:trash-purge` for one by age. Row security hides
+  every company until a transaction names one, so the jobs first read which companies have work
+  from two views that run as their owner and give away company ids only.
+- **No check follows a purge**, as one follows a trash or a restore: nothing is left to judge, and
+  while an item is in the trash nothing it is judged by can change but a policy.
 
 - **Names** are stored as sent, 1 to 255 UTF-16 units, never trimmed. `ItemName` refuses control
   characters, line breaks, half surrogate pairs, a slash, direction overrides and isolates,
