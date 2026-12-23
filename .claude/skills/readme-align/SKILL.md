@@ -46,11 +46,11 @@ versions, ports, status and stated limits read the same in all of them.
 
 ## 4. Standard
 
+- What to write and what to leave out: `AGENTS.md`, under **Markdown files**. Report what each
+  added sentence gives a reader that `workspace.yaml`, a test or another document does not.
 - Story order in `README.md`: what this is → run it → the library in this application → layout →
   what it does not do → contributing.
-- Show value with examples, not adjectives. Short paragraphs, plain English. Banned: "aims to",
-  "powerful and flexible", "enterprise-grade", "robust solution", "it is important to note".
-- State limitations plainly.
+- Show value with examples, not adjectives. State limitations plainly.
 - Link deeper documents rather than repeating them. Wrap prose at 100 columns.
 
 ## 5. Check
