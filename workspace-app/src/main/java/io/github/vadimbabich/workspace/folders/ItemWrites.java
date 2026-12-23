@@ -8,17 +8,18 @@ import java.util.Optional;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-// A name clash aborts the write's transaction, so the item holding the name is read in a second one, which a
-// service method cannot do.
+// A name clash aborts the transaction, so the item holding the name is read in a second one.
 @Component
 class ItemWrites {
 
   private static final String EXISTING_ITEM = "existingItemId";
 
   private final ItemWriteService writes;
+  private final TrashService trash;
 
-  ItemWrites(ItemWriteService writes) {
+  ItemWrites(ItemWriteService writes, TrashService trash) {
     this.writes = writes;
+    this.trash = trash;
   }
 
   Mono<ReadItem> createFolderIn(Caller caller, long folderId, ItemName name) {
@@ -37,6 +38,10 @@ class ItemWrites {
     return namingTheHolderOnAClash(caller, writes.renameIfCurrent(caller, itemId, name, expectation));
   }
 
+  Mono<ReadItem> restore(Caller caller, long itemId) {
+    return namingTheHolderOnAClash(caller, trash.restore(caller, itemId));
+  }
+
   private Mono<ReadItem> namingTheHolderOnAClash(Caller caller, Mono<ReadItem> write) {
     return write.onErrorResume(NameTakenException.class, clash -> refusedNamingTheHolder(caller, clash));
   }
@@ -50,9 +55,11 @@ class ItemWrites {
   private static ProblemConditionException nameTaken(Optional<Long> visibleHolderId) {
     ProblemConditionException refusal = new ProblemConditionException(ProblemCondition.NAME_TAKEN);
 
-    visibleHolderId
-        .map(WireIdentifiers::wireFormOf)
-        .ifPresent(holderId -> refusal.getBody().setProperty(EXISTING_ITEM, holderId));
+    if (visibleHolderId.isPresent()) {
+      String existingItemId = WireIdentifiers.wireFormOf(visibleHolderId.get());
+
+      refusal.getBody().setProperty(EXISTING_ITEM, existingItemId);
+    }
 
     return refusal;
   }

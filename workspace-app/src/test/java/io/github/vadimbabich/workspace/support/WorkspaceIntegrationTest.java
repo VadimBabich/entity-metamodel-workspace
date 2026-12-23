@@ -11,8 +11,8 @@ import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTest
 import org.springframework.context.annotation.Import;
 
 /**
- * The one configuration of every integration test, with {@link TestDatabase} and {@link TestTokens}. A variant of it
- * is a new Spring context and container, so it raises the context budget.
+ * The configuration every integration test shares. A variant starts another context and container, so it raises the
+ * context budget.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)

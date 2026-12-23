@@ -39,7 +39,6 @@ import reactor.core.publisher.Sinks;
 @DisplayName("Shared with me: what the caller may see but cannot reach by browsing")
 class SharedItemsIT {
 
-
   @Autowired
   WebTestClient client;
 
@@ -69,8 +68,8 @@ class SharedItemsIT {
     long deepBin = fixtures.idOf(ACME, "Deep-bin");
     fixtures.insertChildren(deepBin, "kind_rank, name", "(0, 'Below-the-bin')");
     fixtures.insertChildren(fixtures.idOf(ACME, "Below-the-bin"), "kind_rank, name", "(1, 'deep-in-the-bin.txt')");
-    fixtures.run("update node set deleted_at = now() where node_id = " + deepBin);
-    fixtures.run("update node set deleted_at = now() where node_id = " + binned);
+    fixtures.trash(deepBin);
+    fixtures.trash(binned);
     fixtures.run("""
         update node set owner = '%s' where name in ('alices-own.txt', 'Alices-folder', 'in-alices-folder.txt')
         """.formatted(ALICE));
@@ -117,7 +116,10 @@ class SharedItemsIT {
     NodePage shared = pageAt(client, SHARED_ITEMS, alice());
 
     assertThat(shared.getItems())
-        .extracting(Node::getName, item -> item.getCapabilities().getList(), item -> item.getCapabilities().getRead())
+        .extracting(
+            Node::getName,
+            item -> item.getCapabilities().getList(),
+            item -> item.getCapabilities().getRead())
         .containsExactly(
             tuple("Alices-folder", true, false),
             tuple("Inner", true, true),
@@ -155,7 +157,7 @@ class SharedItemsIT {
   @Test
   @DisplayName("never lists another company's item, even one opened to everyone there")
   void neverListsAnotherCompanysItem() {
-    fixtures.run("insert into company (alias, name) values ('globex', 'Globex')");
+    fixtures.insertGlobex();
     fixtures.writeDefaultPolicy("globex");
     fixtures.run("""
         insert into node (company_id, parent_id, kind_rank, name, created_by, owner)

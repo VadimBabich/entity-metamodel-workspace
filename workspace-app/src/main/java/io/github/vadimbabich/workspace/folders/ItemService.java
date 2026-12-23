@@ -1,10 +1,11 @@
 package io.github.vadimbabich.workspace.folders;
 
+import static io.github.vadimbabich.workspace.folders.Nodes.idOf;
+import static io.github.vadimbabich.workspace.folders.Refusals.refused;
+
 import io.github.vadimbabich.workspace.domain.Node;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
-import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
-import java.util.Objects;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -38,7 +39,7 @@ class ItemService {
 
   private Mono<VisibleNode> visibleItemOrNotFound(Caller caller, long itemId) {
     return nodes.visibleItem(caller.companyId(), itemId)
-        .switchIfEmpty(Mono.error(() -> new ProblemConditionException(ProblemCondition.ITEM_NOT_FOUND)));
+        .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND));
   }
 
   private Mono<Page<VersionEntry>> versionsOfAReadableFile(
@@ -46,14 +47,14 @@ class ItemService {
     Node item = visibleItem.node();
 
     if (item.isFolder()) {
-      return Mono.error(() -> new ProblemConditionException(ProblemCondition.ITEM_NOT_FOUND));
+      return refused(ProblemCondition.ITEM_NOT_FOUND);
     }
 
     if (!Boolean.TRUE.equals(visibleItem.capabilities().canRead())) {
-      return Mono.error(() -> new ProblemConditionException(ProblemCondition.PERMISSION_DENIED));
+      return refused(ProblemCondition.PERMISSION_DENIED);
     }
 
-    return versions.newestFirst(companyId, Objects.requireNonNull(item.id()), pageRequest);
+    return versions.newestFirst(companyId, idOf(item), pageRequest);
   }
 
   private Mono<ReadItem> describedFor(long companyId, VisibleNode visibleItem) {
@@ -96,7 +97,7 @@ class ItemService {
       return Mono.just(Optional.empty());
     }
 
-    return versions.currentVersionOf(companyId, Objects.requireNonNull(item.id()))
+    return versions.currentVersionOf(companyId, idOf(item))
         .map(Optional::of)
         .defaultIfEmpty(Optional.empty());
   }

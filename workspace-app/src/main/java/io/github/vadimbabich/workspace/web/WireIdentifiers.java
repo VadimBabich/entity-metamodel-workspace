@@ -4,10 +4,7 @@ import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.util.regex.Pattern;
 
-/**
- * The one place a stored key becomes the opaque id the contract carries, and back. Today the id is the key's canonical
- * decimal text; clients may not rely on that.
- */
+/** Turns stored keys into the contract's opaque ids and back. Clients may not rely on the decimal form. */
 public final class WireIdentifiers {
 
   // Not redundant: Long.parseLong alone accepts a leading '+', leading zeros and non-ASCII digits, which would give one
@@ -21,7 +18,7 @@ public final class WireIdentifiers {
     return Long.toString(storedId);
   }
 
-  /** An id that names no stored key is refused as a missing item. */
+  /** Refuses an id that names no stored key as a missing item. */
   public static long storedIdOf(String wireId) {
     if (!CANONICAL_DECIMAL.matcher(wireId).matches()) {
       throw new ProblemConditionException(ProblemCondition.ITEM_NOT_FOUND);

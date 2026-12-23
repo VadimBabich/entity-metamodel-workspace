@@ -3,12 +3,18 @@ package io.github.vadimbabich.workspace.folders;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_NONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_READ;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswer;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.rowHeldAsAnUpdateHoldsIt;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.trashing;
+import static io.github.vadimbabich.workspace.support.ListingRequests.A_TAG_OF_NO_ITEM;
 import static io.github.vadimbabich.workspace.support.ListingRequests.MERGE_PATCH;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.currentTagOf;
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectProblem;
 import static io.github.vadimbabich.workspace.support.ListingRequests.itemPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.namesWalking;
 import static io.github.vadimbabich.workspace.support.ListingRequests.statusOf;
+import static io.github.vadimbabich.workspace.support.ListingRequests.tagAt;
 import static io.github.vadimbabich.workspace.support.ListingRequests.wireIdOf;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_NAME;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_REQUEST;
@@ -24,7 +30,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.vadimbabich.workspace.contract.model.Item;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,13 +45,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
-import reactor.test.StepVerifier;
 
 @WorkspaceIntegrationTest
 @DisplayName("Renaming an item")
 class ItemRenameIT {
-
-  private static final String A_TAG_OF_NO_ITEM = "\"0000000000000000000000\"";
 
   @Autowired
   WebTestClient client;
@@ -92,7 +94,7 @@ class ItemRenameIT {
   @Test
   @DisplayName("the answer carries the tag a read of the renamed item answers, which is not the one before")
   void theAnswerCarriesTheRenamedItemsTag() {
-    String tagBefore = currentTagOf(report);
+    String tagBefore = currentTagOf(client, report, alice());
 
     EntityExchangeResult<Item> rename = renameOf(report, "summary.pdf")
         .expectStatus().isOk()
@@ -101,7 +103,7 @@ class ItemRenameIT {
         .returnResult();
     String renamedTag = rename.getResponseHeaders().getETag();
 
-    assertThat(renamedTag).isNotNull().isNotEqualTo(tagBefore).isEqualTo(currentTagOf(report));
+    assertThat(renamedTag).isNotNull().isNotEqualTo(tagBefore).isEqualTo(currentTagOf(client, report, alice()));
   }
 
   @Test
@@ -231,9 +233,12 @@ class ItemRenameIT {
   @Test
   @DisplayName("If-Match naming the item's current tag, of either view, among others or as an asterisk, renames")
   void ifMatchNamingTheCurrentTagRenames() {
-    conditionalRenameOf(report, "one.pdf", currentTagOf(report)).expectStatus().isOk();
+    conditionalRenameOf(report, "one.pdf", currentTagOf(client, report, alice())).expectStatus().isOk();
     conditionalRenameOf(report, "two.pdf", basicTagOf(report)).expectStatus().isOk();
-    conditionalRenameOf(report, "three.pdf", A_TAG_OF_NO_ITEM + ", " + currentTagOf(report)).expectStatus().isOk();
+
+    String amongOthers = A_TAG_OF_NO_ITEM + ", " + currentTagOf(client, report, alice());
+
+    conditionalRenameOf(report, "three.pdf", amongOthers).expectStatus().isOk();
     conditionalRenameOf(report, "four.pdf", "*").expectStatus().isOk();
 
     assertThat(nameOf(report)).isEqualTo("four.pdf");
@@ -242,7 +247,7 @@ class ItemRenameIT {
   @Test
   @DisplayName("If-Match naming a tag the item no longer has changes nothing: a rename the caller has not seen came first")
   void ifMatchNamingAStaleTagChangesNothing() {
-    String tagTheCallerRead = currentTagOf(report);
+    String tagTheCallerRead = currentTagOf(client, report, alice());
     renamedTo(report, "renamed-by-another.pdf");
 
     conditionalRenameOf(report, "summary.pdf", tagTheCallerRead)
@@ -259,7 +264,7 @@ class ItemRenameIT {
   @ValueSource(strings = {"W/%s", "not-a-tag", "\"\""})
   @DisplayName("If-Match compares strongly: the current tag as a weak one, and a value that is no tag, match nothing")
   void ifMatchThatNamesNoStrongCurrentTagChangesNothing(String ifMatchPattern) {
-    String ifMatch = ifMatchPattern.formatted(currentTagOf(report));
+    String ifMatch = ifMatchPattern.formatted(currentTagOf(client, report, alice()));
 
     expectProblem(conditionalRenameOf(report, "summary.pdf", ifMatch),
         HttpStatus.PRECONDITION_FAILED, PRECONDITION_FAILED);
@@ -279,17 +284,12 @@ class ItemRenameIT {
   @Test
   @DisplayName("a policy lowered while the rename waits for the row leaves the name unchanged")
   void aPolicyLoweredWhileTheRenameWaitsLeavesTheNameUnchanged() {
-    // The lock an update of the row takes. A stronger one would also hold back the policy's foreign-key check.
-    String rowHeldAsAnUpdateHoldsIt = "select 1 from node where node_id = %d for no key update".formatted(report);
     Mono<HttpStatus> renameStatus = fixtures.answeredOnceTheOtherRolledBack(
-        rowHeldAsAnUpdateHoldsIt,
+        rowHeldAsAnUpdateHoldsIt(report),
         fixtures.policyWritten(report, EVERYONE, LEVEL_READ),
         () -> statusOf(renameOf(report, "summary.pdf")));
 
-    StepVerifier.create(renameStatus)
-        .expectNext(HttpStatus.FORBIDDEN)
-        .expectComplete()
-        .verify(Duration.ofSeconds(30));
+    expectAnswer(renameStatus, HttpStatus.FORBIDDEN);
 
     assertThat(nameOf(report)).isEqualTo("report.pdf");
   }
@@ -297,15 +297,12 @@ class ItemRenameIT {
   @Test
   @DisplayName("an item trashed while its rename waits for the row is no longer found, and keeps its name")
   void anItemTrashedWhileItsRenameWaitsIsNoLongerFound() {
-    String trashed = "update node set deleted_at = now() where node_id = " + report;
+    String trashed = trashing(report);
     WebTestClient.RequestHeadersSpec<?> rename = renameRequest(report, "summary.pdf");
     Mono<HttpStatus> renameStatus = fixtures.answeredOnceTheOtherCommitted(
         trashed, () -> statusOf(rename.exchange()));
 
-    StepVerifier.create(renameStatus)
-        .expectNext(HttpStatus.NOT_FOUND)
-        .expectComplete()
-        .verify(Duration.ofSeconds(30));
+    expectAnswer(renameStatus, HttpStatus.NOT_FOUND);
 
     assertThat(nameOf(report)).isEqualTo("report.pdf");
   }
@@ -315,14 +312,11 @@ class ItemRenameIT {
   void anItemChangedWhileItsConditionalRenameWaitsFailsThePrecondition() {
     String renamedByAnother = "update node set name = 'theirs.pdf' where node_id = " + report;
     WebTestClient.RequestHeadersSpec<?> conditionalRename = renameRequest(report, "mine.pdf")
-        .header(HttpHeaders.IF_MATCH, currentTagOf(report));
+        .header(HttpHeaders.IF_MATCH, currentTagOf(client, report, alice()));
     Mono<HttpStatus> renameStatus = fixtures.answeredOnceTheOtherCommitted(
         renamedByAnother, () -> statusOf(conditionalRename.exchange()));
 
-    StepVerifier.create(renameStatus)
-        .expectNext(HttpStatus.PRECONDITION_FAILED)
-        .expectComplete()
-        .verify(Duration.ofSeconds(30));
+    expectAnswer(renameStatus, HttpStatus.PRECONDITION_FAILED);
 
     assertThat(nameOf(report)).isEqualTo("theirs.pdf");
   }
@@ -336,10 +330,7 @@ class ItemRenameIT {
     Mono<HttpStatus> renameStatus = fixtures.answeredOnceTheOtherCommitted(
         renamedByAnother, () -> statusOf(renameOfAnyState.exchange()));
 
-    StepVerifier.create(renameStatus)
-        .expectNext(HttpStatus.OK)
-        .expectComplete()
-        .verify(Duration.ofSeconds(30));
+    expectAnswer(renameStatus, HttpStatus.OK);
 
     assertThat(nameOf(report)).isEqualTo("mine.pdf");
   }
@@ -379,21 +370,8 @@ class ItemRenameIT {
         .exchange();
   }
 
-  private String currentTagOf(long itemId) {
-    return tagAt(itemPath(itemId));
-  }
-
   private String basicTagOf(long itemId) {
-    return tagAt(itemPath(itemId) + "?view=BASIC");
-  }
-
-  private String tagAt(String itemPathAndQuery) {
-    String tag = client.mutateWith(alice()).get().uri(itemPathAndQuery).exchange()
-        .expectStatus().isOk()
-        .returnResult(Void.class)
-        .getResponseHeaders().getETag();
-
-    return Objects.requireNonNull(tag);
+    return tagAt(client, itemPath(itemId) + "?view=BASIC", alice());
   }
 
   private String nameOf(long itemId) {

@@ -26,7 +26,8 @@ class ItemWriteServiceTest {
 
   private final NodeRepository nodes = mock(NodeRepository.class);
   private final ItemService items = mock(ItemService.class);
-  private final ItemWriteService writes = new ItemWriteService(nodes, items, new FolderProperties(100));
+  private final ItemWriteService writes = new ItemWriteService(
+      nodes, items, new WritableFolders(nodes), new FolderProperties(100));
 
   @Test
   @DisplayName("a folder gone after it was found writable is not found: the creation never completes empty")
@@ -35,11 +36,19 @@ class ItemWriteServiceTest {
     when(nodes.visibleItem(COMPANY, FOLDER)).thenReturn(Mono.just(writableFolder));
     when(nodes.depthOf(COMPANY, FOLDER)).thenReturn(Mono.empty());
 
-    StepVerifier.create(writes.createFolderIn(ALICE, FOLDER, new ItemName("Drafts")))
-        .expectErrorSatisfies(refusal -> assertThat(refusal)
-            .isInstanceOfSatisfying(ProblemConditionException.class, notFound -> assertThat(notFound.getBody().getType())
-                .isEqualTo(URI.create(ProblemTypes.ITEM_NOT_FOUND))))
+    Mono<ReadItem> creation = writes.createFolderIn(ALICE, FOLDER, new ItemName("Drafts"));
+
+    StepVerifier.create(creation)
+        .expectErrorSatisfies(ItemWriteServiceTest::saysItemNotFound)
         .verify();
+  }
+
+  private static void saysItemNotFound(Throwable refusal) {
+    assertThat(refusal).isInstanceOf(ProblemConditionException.class);
+
+    ProblemConditionException problem = (ProblemConditionException) refusal;
+    URI problemType = problem.getBody().getType();
+    assertThat(problemType).isEqualTo(URI.create(ProblemTypes.ITEM_NOT_FOUND));
   }
 
   private static VisibleNode aWritableFolder() {

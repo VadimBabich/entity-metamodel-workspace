@@ -3,9 +3,9 @@ package io.github.vadimbabich.workspace.folders;
 final class NameTakenException extends RuntimeException {
 
   private final long folderId;
-  private final transient ItemName name;
+  private final String name;
 
-  NameTakenException(long folderId, ItemName name, Throwable uniqueViolation) {
+  NameTakenException(long folderId, String name, Throwable uniqueViolation) {
     super("a live item of the folder already has the name", uniqueViolation);
     this.folderId = folderId;
     this.name = name;
@@ -15,7 +15,7 @@ final class NameTakenException extends RuntimeException {
     return folderId;
   }
 
-  ItemName name() {
+  String name() {
     return name;
   }
 }

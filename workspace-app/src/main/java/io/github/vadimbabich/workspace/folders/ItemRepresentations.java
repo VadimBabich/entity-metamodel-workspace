@@ -6,6 +6,7 @@ import io.github.vadimbabich.workspace.contract.model.ItemView;
 import io.github.vadimbabich.workspace.web.RepresentationTags;
 import java.net.URI;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
@@ -52,20 +53,20 @@ class ItemRepresentations {
     return Mono.just(item);
   }
 
-  // An asterisk asks only that the item exists, which every write checks anyway.
-  boolean namesAnExpectedStateIn(HttpHeaders requestHeaders) {
+  // Empty for an asterisk too: it asks only that the item exists, which every write checks anyway. Either view's tag
+  // satisfies the precondition. The comparison is strong, so a weak tag matches nothing.
+  Optional<ItemPrecondition> statedByIfMatchIn(HttpHeaders requestHeaders) {
     if (requestHeaders.getFirst(HttpHeaders.IF_MATCH) == null) {
-      return false;
+      return Optional.empty();
     }
 
-    return !tagsNamedByIfMatchIn(requestHeaders).contains(ANY_CURRENT_ITEM);
-  }
-
-  // Either view's tag satisfies it. The comparison is strong, so a weak tag matches nothing.
-  ItemPrecondition statedByIfMatchIn(HttpHeaders requestHeaders) {
     List<String> expectedTags = tagsNamedByIfMatchIn(requestHeaders);
 
-    return currentItem -> isNamedBy(expectedTags, currentItem);
+    if (expectedTags.contains(ANY_CURRENT_ITEM)) {
+      return Optional.empty();
+    }
+
+    return Optional.of(currentItem -> isNamedBy(expectedTags, currentItem));
   }
 
   // Spring throws on a value that is no list of entity tags; such a value names no tag, so the precondition fails.

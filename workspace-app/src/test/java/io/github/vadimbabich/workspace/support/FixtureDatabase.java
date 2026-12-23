@@ -14,6 +14,7 @@ import org.springframework.r2dbc.core.DatabaseClient.GenericExecuteSpec;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.test.StepVerifier;
 import reactor.util.function.Tuple2;
 
 public final class FixtureDatabase {
@@ -21,7 +22,9 @@ public final class FixtureDatabase {
   public static final String EVERYONE = "{}";
   public static final int LEVEL_NONE = 0;
   public static final int LEVEL_READ = 2;
+  public static final int LEVEL_WRITE = 3;
 
+  private static final Duration LONGEST_WAIT_FOR_AN_ANSWER = Duration.ofSeconds(30);
   private static final String RECORDED_CHANGES_FORGOTTEN = "delete from audit.record";
 
   private final ConnectionFactory migrationRoleConnections;
@@ -41,7 +44,7 @@ public final class FixtureDatabase {
     return migrationRoleClient.sql(statement);
   }
 
-  /** A connection of its own, for a test that holds a transaction open beside another. */
+  /** For a test that holds one transaction open beside another. */
   public Mono<Connection> openConnection() {
     return Mono.from(migrationRoleConnections.create());
   }
@@ -57,8 +60,8 @@ public final class FixtureDatabase {
   }
 
   /**
-   * Runs a blocking request behind another transaction that holds the statement open, takes the given step once the
-   * request waits for a lock, then rolls back.
+   * Runs the request against a transaction that holds the statement open, takes the step once the request waits for a
+   * lock, then rolls back.
    */
   public <T> Mono<T> answeredOnceTheOtherRolledBack(
       String heldStatement, Mono<Void> stepWhileTheRequestWaits, Callable<T> blockingRequest) {
@@ -94,7 +97,23 @@ public final class FixtureDatabase {
         .map(Tuple2::getT1);
   }
 
-  /** Completes once a session waits for a lock. Reads pg_locks: this role sees no other session's wait elsewhere. */
+  public static <T> void expectAnswer(Mono<T> answer, T expected) {
+    StepVerifier.create(answer)
+        .expectNext(expected)
+        .expectComplete()
+        .verify(LONGEST_WAIT_FOR_AN_ANSWER);
+  }
+
+  /** The lock an update of the row takes. A stronger one would also hold back a policy's foreign-key check. */
+  public static String rowHeldAsAnUpdateHoldsIt(long itemId) {
+    return "select 1 from node where node_id = %d for no key update".formatted(itemId);
+  }
+
+  public static String trashing(long itemId) {
+    return "update node set deleted_at = now() where node_id = " + itemId;
+  }
+
+  /** Reads pg_locks, because this role sees no other session's wait elsewhere. */
   public Mono<Void> aLockWaitedFor() {
     // A poll slower than the interval would leave a tick unrequested, which interval answers with an error.
     return Flux.interval(Duration.ofMillis(20))
@@ -127,11 +146,23 @@ public final class FixtureDatabase {
     run(RECORDED_CHANGES_FORGOTTEN);
   }
 
+  public void trash(long itemId) {
+    run(trashing(itemId));
+  }
+
+  public boolean isTrashed(long itemId) {
+    return rowsOf("node where deleted_at is not null and node_id = " + itemId) > 0;
+  }
+
+  public long rowsOf(String tableAndCondition) {
+    return longSelectedBy("select count(*) from " + tableAndCondition, Map.of());
+  }
+
   public long companyIdOf(String companyAlias) {
     return longSelectedBy("select company_id from company where alias = :alias", Map.of("alias", companyAlias));
   }
 
-  /** The id of a company's item, by name; the root, which has no name, is {@link #rootOf(String)}. */
+  /** The root has no name: use {@link #rootOf(String)}. */
   public long idOf(String companyAlias, String itemName) {
     return longSelectedBy("""
         select node.node_id from node join company using (company_id)
@@ -156,7 +187,12 @@ public final class FixtureDatabase {
     writeDefaultPolicy(TestCallers.ACME);
   }
 
-  /** Deletes every row first, so Acme and its one folder are all the database holds. */
+  /** Without the default policy, which only some tests want. */
+  public void insertGlobex() {
+    run("insert into company (alias, name) values ('globex', 'Globex')");
+  }
+
+  /** Deletes every row first. */
   public long seedAcmeWithFolder(String folderName) {
     seedAcme();
     insertChildren(rootOf(TestCallers.ACME), "kind_rank, name", "(0, '%s')".formatted(folderName));
@@ -164,7 +200,7 @@ public final class FixtureDatabase {
     return idOf(TestCallers.ACME, folderName);
   }
 
-  /** Children of a folder of the first company; each row is written from its kind on, as the columns name it. */
+  /** The folder must belong to the first company. Columns and rows start at the kind. */
   public void insertChildren(long parentId, String columnsFromKindRank, String rowsFromKindRank) {
     String rows = rowsFromKindRank.strip()
         .replaceAll("\\((?=[01],)", "(1, %d, 'seed', 'seed', ".formatted(parentId));
@@ -210,7 +246,11 @@ public final class FixtureDatabase {
       selection = selection.bind(parameter.getKey(), parameter.getValue());
     }
 
-    Long id = selection.map(row -> Objects.requireNonNull(row.get(0, Long.class))).one().block();
-    return Objects.requireNonNull(id, () -> "no row for " + parameters);
+    Long selected = selection
+        .map(row -> Objects.requireNonNull(row.get(0, Long.class)))
+        .one()
+        .block();
+
+    return Objects.requireNonNull(selected, () -> "no row for " + parameters);
   }
 }

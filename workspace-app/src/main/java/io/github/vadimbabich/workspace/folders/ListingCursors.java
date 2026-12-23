@@ -4,6 +4,7 @@ import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.SharedWithTheCaller;
 import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
+import io.github.vadimbabich.workspace.folders.ListingScope.TrashOfTheCaller;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.nio.ByteBuffer;
@@ -115,9 +116,10 @@ class ListingCursors {
   }
 
   private byte[] bindingOf(ListingQuery query) {
-    String queryDescription = "listing-query|" + query.companyId() + "|" + query.appUserId()
-        + "|" + scopeOf(query.scope()) + "|" + query.order().identifier()
-        + filtersOf(query);
+    String callerDescription = query.companyId() + "|" + query.appUserId();
+    String listingDescription = scopeOf(query.scope()) + "|" + query.order().identifier() + filtersOf(query);
+    String queryDescription = "listing-query|" + callerDescription + "|" + listingDescription;
+
     byte[] fullBinding = macOf(queryDescription.getBytes(StandardCharsets.UTF_8));
 
     return Arrays.copyOf(fullBinding, BINDING_BYTES);
@@ -150,6 +152,7 @@ class ListingCursors {
       case ChildrenOf(long folderId) -> "children-of-" + folderId;
       case SubtreeOf(long folderId) -> "subtree-of-" + folderId;
       case SharedWithTheCaller _ -> "shared-with-the-caller";
+      case TrashOfTheCaller _ -> "trash-of-the-caller";
     };
   }
 }

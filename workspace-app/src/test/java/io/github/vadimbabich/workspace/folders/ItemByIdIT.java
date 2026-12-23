@@ -46,7 +46,6 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 @DisplayName("An item read by its id")
 class ItemByIdIT {
 
-
   @Autowired
   WebTestClient client;
 
@@ -67,7 +66,7 @@ class ItemByIdIT {
     long binned = fixtures.idOf(ACME, "Binned");
     fixtures.insertChildren(closed, "kind_rank, name", "(1, 'for-alice.txt'), (1, 'alices.txt'), (1, 'beside.txt')");
     fixtures.insertChildren(binned, "kind_rank, name", "(1, 'binned-note.txt')");
-    fixtures.run("update node set deleted_at = now() where node_id = " + binned);
+    fixtures.trash(binned);
     fixtures.run("update node set owner = '%s' where name = 'alices.txt'".formatted(ALICE));
     fixtures.writePolicy(closed, EVERYONE, 0);
     fixtures.writePolicy(fixtures.idOf(ACME, "for-alice.txt"), attributesOf(ALICE), 2);
@@ -194,10 +193,13 @@ class ItemByIdIT {
         .jsonPath("$.id").isEqualTo(wireIdOf(report))
         .jsonPath("$.parentId").isEqualTo(wireIdOf(projects))
         .jsonPath("$.version").isEqualTo(wireIdOf(newestVersionOfTheReport));
+
     client.mutateWith(alice()).get().uri(childrenPath(projects)).exchange()
         .expectStatus().isOk()
         .expectBody()
-        .jsonPath("$.items[*].id").value(ids -> assertThat((List<?>) ids).isNotEmpty().allMatch(String.class::isInstance));
+        .jsonPath("$.items[*].id").value(ids -> assertThat((List<?>) ids)
+            .isNotEmpty()
+            .allMatch(String.class::isInstance));
   }
 
   @Test

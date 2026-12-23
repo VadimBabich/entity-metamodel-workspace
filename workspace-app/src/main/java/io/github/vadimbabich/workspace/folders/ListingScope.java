@@ -13,4 +13,7 @@ sealed interface ListingScope {
 
   record SharedWithTheCaller() implements ListingScope {
   }
+
+  record TrashOfTheCaller() implements ListingScope {
+  }
 }

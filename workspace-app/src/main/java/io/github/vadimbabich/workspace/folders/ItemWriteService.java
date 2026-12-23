@@ -1,16 +1,15 @@
 package io.github.vadimbabich.workspace.folders;
 
+import static io.github.vadimbabich.workspace.folders.Nodes.idOf;
+import static io.github.vadimbabich.workspace.folders.Refusals.confirmedOr;
+import static io.github.vadimbabich.workspace.folders.Refusals.grantedOrRefused;
+import static io.github.vadimbabich.workspace.folders.Refusals.refused;
+
 import io.github.vadimbabich.workspace.domain.Node;
-import io.github.vadimbabich.workspace.domain.RootPermission;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
-import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
-import io.r2dbc.postgresql.api.PostgresqlException;
 import java.util.Objects;
 import java.util.Optional;
-import org.springframework.core.NestedExceptionUtils;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
@@ -18,15 +17,16 @@ import reactor.core.publisher.Mono;
 @Service
 class ItemWriteService {
 
-  private static final String ASSIGNED_CHARACTERS_RULE = "node_name_assigned_check";
-
   private final NodeRepository nodes;
   private final ItemService items;
+  private final WritableFolders writableFolders;
   private final FolderProperties folders;
 
-  ItemWriteService(NodeRepository nodes, ItemService items, FolderProperties folders) {
+  ItemWriteService(
+      NodeRepository nodes, ItemService items, WritableFolders writableFolders, FolderProperties folders) {
     this.nodes = nodes;
     this.items = items;
+    this.writableFolders = writableFolders;
     this.folders = folders;
   }
 
@@ -35,7 +35,8 @@ class ItemWriteService {
     return writableFolder(caller, folderId)
         .flatMap(_ -> nodes.depthOf(caller.companyId(), folderId))
         .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND))
-        .flatMap(this::aboveTheGreatestDepthOrRefused)
+        .delayUntil(this::aboveTheGreatestDepthOrRefused)
+        .delayUntil(_ -> heldLiveFolder(caller, folderId))
         .flatMap(_ -> insertedFolder(caller, folderId, name))
         .delayUntil(_ -> stillWritableFolder(caller, folderId))
         .flatMap(createdFolderId -> items.itemById(caller, createdFolderId));
@@ -43,7 +44,7 @@ class ItemWriteService {
 
   @Transactional
   Mono<ReadItem> createTopLevelFolder(Caller caller, ItemName name) {
-    return writableRoot(caller)
+    return writableFolders.root(caller)
         .flatMap(rootId -> insertedFolder(caller, rootId, name))
         .delayUntil(_ -> stillWritableRoot(caller))
         .flatMap(createdFolderId -> items.itemById(caller, createdFolderId));
@@ -66,37 +67,34 @@ class ItemWriteService {
   }
 
   @Transactional(readOnly = true)
-  Mono<Optional<Long>> visibleItemHolding(Caller caller, long folderId, ItemName name) {
-    return nodes.visibleChildNamed(caller.companyId(), folderId, name.text())
+  Mono<Optional<Long>> visibleItemHolding(Caller caller, long folderId, String name) {
+    return nodes.visibleChildNamed(caller.companyId(), folderId, name)
         .map(Optional::of)
         .defaultIfEmpty(Optional.empty());
   }
 
+  private Mono<Void> heldLiveFolder(Caller caller, long folderId) {
+    return confirmedOr(nodes.holdLiveFolder(caller.companyId(), folderId), ProblemCondition.ITEM_NOT_FOUND);
+  }
+
   private Mono<Long> insertedFolder(Caller caller, long folderId, ItemName name) {
-    return nodes.insertFolder(caller.companyId(), folderId, name, caller.sub())
-        .onErrorMap(DataIntegrityViolationException.class, violation -> refusalOf(violation, folderId, name));
+    Mono<Long> insertedFolderId = nodes.insertFolder(caller.companyId(), folderId, name, caller.sub());
+
+    return NameRefusals.translated(insertedFolderId, folderId, name.text());
   }
 
   private Mono<VisibleNode> writableFolder(Caller caller, long folderId) {
-    return nodes.visibleItem(caller.companyId(), folderId)
-        .filter(visibleItem -> visibleItem.node().isFolder())
-        .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND))
-        .flatMap(ItemWriteService::writableOrRefused);
-  }
-
-  private Mono<Long> writableRoot(Caller caller) {
-    return nodes.rootPermission(caller.companyId())
-        .switchIfEmpty(Mono.error(() -> new IllegalStateException("the caller's company has no root folder")))
-        .flatMap(ItemWriteService::rootIdOrRefused);
+    return writableFolders.folder(caller, folderId)
+        .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND));
   }
 
   private Mono<ReadItem> writableItem(Caller caller, long itemId) {
     return items.itemById(caller, itemId)
-        .flatMap(readItem -> writableOrRefused(readItem.visibleNode()).thenReturn(readItem));
+        .delayUntil(readItem -> writableOrRefused(readItem.visibleNode()));
   }
 
-  // Not redundant after the first check: a write may wait for another transaction's row or name, and only a statement
-  // started afterwards sees a policy lowered meanwhile. Refusing here rolls the write back.
+  // Not redundant: the write may wait for another transaction, and only a later statement sees a policy lowered
+  // meanwhile.
   private Mono<ReadItem> stillWritableItem(Caller caller, long itemId) {
     return writableItem(caller, itemId);
   }
@@ -106,7 +104,7 @@ class ItemWriteService {
   }
 
   private Mono<Long> stillWritableRoot(Caller caller) {
-    return writableRoot(caller);
+    return writableFolders.root(caller);
   }
 
   private Mono<Void> renamed(Caller caller, ReadItem currentItem, ItemName name) {
@@ -124,68 +122,24 @@ class ItemWriteService {
     return appliedOr(renamed, ProblemCondition.PRECONDITION_FAILED, item, name);
   }
 
-  // No row renamed: the item was trashed, or changed past the revision read, between the check and the update.
+  // No row matched: the item was trashed or changed between the check and the update.
   private static Mono<Void> appliedOr(Mono<Boolean> renamed, ProblemCondition refusal, Node item, ItemName name) {
     long folderId = Objects.requireNonNull(item.parentId());
 
-    return renamed
-        .onErrorMap(DataIntegrityViolationException.class, violation -> refusalOf(violation, folderId, name))
-        .filter(Boolean::booleanValue)
-        .switchIfEmpty(refused(refusal))
-        .then();
+    Mono<Boolean> renamedUnlessTheNameIsRefused = NameRefusals.translated(renamed, folderId, name.text());
+
+    return confirmedOr(renamedUnlessTheNameIsRefused, refusal);
   }
 
-  private static Throwable refusalOf(DataIntegrityViolationException violation, long folderId, ItemName name) {
-    if (violation instanceof DuplicateKeyException) {
-      return new NameTakenException(folderId, name, violation);
-    }
-
-    if (ASSIGNED_CHARACTERS_RULE.equals(constraintBrokenBy(violation))) {
-      return new ProblemConditionException(ProblemCondition.INVALID_NAME);
-    }
-
-    return violation;
-  }
-
-  private static String constraintBrokenBy(DataIntegrityViolationException violation) {
-    Throwable databaseError = NestedExceptionUtils.getMostSpecificCause(violation);
-
-    if (!(databaseError instanceof PostgresqlException refusal)) {
-      return "";
-    }
-
-    return refusal.getErrorDetails().getConstraintName().orElse("");
-  }
-
-  private static long idOf(Node item) {
-    return Objects.requireNonNull(item.id());
-  }
-
-  private Mono<Integer> aboveTheGreatestDepthOrRefused(int folderDepth) {
+  private Mono<Void> aboveTheGreatestDepthOrRefused(int folderDepth) {
     if (folderDepth >= folders.greatestDepth()) {
       return refused(ProblemCondition.FOLDER_TOO_DEEP);
     }
 
-    return Mono.just(folderDepth);
+    return Mono.empty();
   }
 
   private static Mono<VisibleNode> writableOrRefused(VisibleNode visibleItem) {
     return grantedOrRefused(visibleItem.capabilities().canWrite(), visibleItem);
-  }
-
-  private static Mono<Long> rootIdOrRefused(RootPermission permissionOnTheRoot) {
-    return grantedOrRefused(permissionOnTheRoot.canWrite(), permissionOnTheRoot.nodeId());
-  }
-
-  private static <T> Mono<T> grantedOrRefused(Boolean canWrite, T writable) {
-    if (!Boolean.TRUE.equals(canWrite)) {
-      return refused(ProblemCondition.PERMISSION_DENIED);
-    }
-
-    return Mono.just(writable);
-  }
-
-  private static <T> Mono<T> refused(ProblemCondition condition) {
-    return Mono.error(() -> new ProblemConditionException(condition));
   }
 }
