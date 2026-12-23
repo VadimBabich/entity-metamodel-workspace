@@ -1,0 +1,86 @@
+package io.github.vadimbabich.workspace.audit;
+
+import static io.github.vadimbabich.workspace.support.ListingRequests.MERGE_PATCH;
+import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.itemPath;
+import static io.github.vadimbabich.workspace.support.RecordedChange.json;
+import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
+import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
+import static io.github.vadimbabich.workspace.support.TestCallers.alice;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.vadimbabich.workspace.support.ClientTrace;
+import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.RecordedChange;
+import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.test.StepVerifier;
+import tools.jackson.databind.JsonNode;
+
+@WorkspaceIntegrationTest
+@DisplayName("Audit records of writes through the API")
+class WrittenThroughTheApiIT {
+
+  @Autowired
+  WebTestClient client;
+
+  @Autowired
+  FixtureDatabase fixtures;
+
+  private long projects;
+
+  @BeforeEach
+  void seedAFolderAndForgetHowItWasWritten() {
+    projects = fixtures.seedAcmeWithFolder("Projects");
+
+    fixtures.forgetRecordedChanges();
+  }
+
+  @Test
+  @DisplayName("a created folder is recorded once, under the caller and the trace of the request")
+  void aCreatedFolderIsRecordedUnderTheCallerAndTheRequestsTrace() {
+    client.mutateWith(alice()).post().uri(childrenPath(projects))
+        .header("traceparent", ClientTrace.TRACEPARENT)
+        .bodyValue(Map.of("name", "Drafts"))
+        .exchange()
+        .expectStatus().isCreated();
+
+    long drafts = fixtures.idOf(ACME, "Drafts");
+
+    StepVerifier.create(RecordedChange.allIn(fixtures))
+        .assertNext(recordedChanges -> {
+          assertThat(recordedChanges).hasSize(1);
+
+          RecordedChange creation = recordedChanges.getFirst();
+          assertThat(creation.actor()).isEqualTo(ALICE);
+          assertThat(creation.requestId()).isEqualTo(ClientTrace.TRACE_ID);
+          assertThat(creation.action()).isEqualTo("create");
+          assertThat(creation.itemId()).isEqualTo(drafts);
+        })
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a rename is recorded once, under the caller and the trace of the request, with both names")
+  void aRenameIsRecordedWithBothNames() {
+    client.mutateWith(alice()).patch().uri(itemPath(projects))
+        .header("traceparent", ClientTrace.TRACEPARENT)
+        .contentType(MERGE_PATCH)
+        .bodyValue(Map.of("name", "Programmes"))
+        .exchange()
+        .expectStatus().isOk();
+
+    JsonNode bothNames = json("{\"name\": {\"old\": \"Projects\", \"new\": \"Programmes\"}}");
+    RecordedChange renaming = new RecordedChange(
+        1L, ALICE, ClientTrace.TRACE_ID, "item", "update", projects, null, bothNames);
+
+    StepVerifier.create(RecordedChange.allIn(fixtures))
+        .assertNext(recordedChanges -> assertThat(recordedChanges).containsExactly(renaming))
+        .verifyComplete();
+  }
+}

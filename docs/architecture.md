@@ -36,6 +36,7 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed |
 | `version` | one immutable content state of a file; the newest sets the file's size and last change by trigger | the seed |
 | `blob` | one stored object's key, written once | the seed |
+| `audit.record` | one row per changed item or policy: who, in which request, which columns | triggers on `node` and `acl.access_policy` |
 
 Every table and foreign key carries `company_id`, so no row can point into another company. Trashing
 sets `deleted_at`; nothing is deleted, and items under a trashed folder get no access.
@@ -49,7 +50,7 @@ predicate every statement still carries; it cannot stop code that runs arbitrary
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
 `node` its grants are by column: insert of what a new folder is made of, update of `name` and
 `modified_by`. It cannot move, trash or hand over an item, nor create companies or versions, whose
-triggers write columns it may not.
+triggers write columns it may not. It holds nothing in the schema `audit`, not even usage.
 
 ## Who sees what
 
@@ -114,7 +115,20 @@ the permission view has no row for a root. A write answers what a read would, un
   form; its fragment form is not valid for `application/json`. The setting belongs to the
   application's one JSON mapper; a client for another service's JSON needs its own. A read-only
   member such as `id` is refused too.
-- **No audit record:** a successful write logs nothing and keeps no history.
+- **Every change is recorded** in `audit.record`, in the transaction that makes it, so a change
+  rolled back leaves no record and a record that cannot be written fails the change. Statement
+  triggers on `node` and `acl.access_policy` write one row per changed row: the company, the
+  actor, the request, the action and, for each recorded column that changed, its old and new
+  value. Columns the database derives (size, media kind, modifier, revision, name key) are not
+  recorded, and an update that changes only those writes no row.
+- **The actor and the request** are transaction settings: `workspace.caller`, the token's `sub`,
+  and `workspace.request_id`, the request's trace id, which its log lines carry too. The database
+  believes the application here; it cannot check the name. A change by any other role in a
+  transaction that names no caller is refused (SQLSTATE `AU001`). The owning role needs none:
+  migrations, seeds and repairs are recorded as `system:migration`, its truncations included.
+- **The trail is not tamper-proof.** The application role cannot read or change it; the owning
+  role can change rows and disable the triggers without a trace. Only shipping the records
+  elsewhere would close that, and nothing ships them.
 
 ## Listings
 
@@ -223,6 +237,12 @@ level at a time, about 150 ms at the limit. Each folder says whether it has list
 (`acl.folder_branch`), so a client shows an expander only where needed.
 
 ## Operating notes
+
+**Audit partitions.** `audit.record` is partitioned by month and has no default partition. The
+migration creates ten years of months from the month it runs in; no job adds or drops one yet, so
+past the last month every change of an item or a policy fails. A session of another role than
+`workspace_migrator` that changes those tables by hand first names itself:
+`select set_config('workspace.caller', 'operator:<name>', true)` in the same transaction.
 
 **Migrations.** The index migrations rewrite `node` in one transaction, fine for a small database;
 before upgrading a populated one, build indexes `concurrently` and run migrations outside start-up.

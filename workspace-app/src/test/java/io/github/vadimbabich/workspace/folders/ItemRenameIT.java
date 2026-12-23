@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.folders;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_NONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_READ;
+import static io.github.vadimbabich.workspace.support.ListingRequests.MERGE_PATCH;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectProblem;
 import static io.github.vadimbabich.workspace.support.ListingRequests.itemPath;
@@ -45,7 +46,6 @@ import reactor.test.StepVerifier;
 @DisplayName("Renaming an item")
 class ItemRenameIT {
 
-  private static final MediaType MERGE_PATCH = MediaType.valueOf("application/merge-patch+json");
   private static final String A_TAG_OF_NO_ITEM = "\"0000000000000000000000\"";
 
   @Autowired

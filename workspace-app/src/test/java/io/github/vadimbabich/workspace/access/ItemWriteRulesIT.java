@@ -57,8 +57,8 @@ class ItemWriteRulesIT {
     fixtures.writeDefaultPolicy("globex");
     fixtures.insertChildren(fixtures.rootOf("acme"), "kind_rank, name", "(0, 'reports')");
 
-    acme = companyIdOf("acme");
-    globex = companyIdOf("globex");
+    acme = fixtures.companyIdOf("acme");
+    globex = fixtures.companyIdOf("globex");
     reports = fixtures.idOf("acme", "reports");
   }
 
@@ -277,10 +277,6 @@ class ItemWriteRulesIT {
     return fixtures.sql("select revision from node where node_id = " + nodeId)
         .map(row -> Objects.requireNonNull(row.get(0, Long.class)))
         .one();
-  }
-
-  private long companyIdOf(String alias) {
-    return fixtures.longSelectedBy("select company_id from company where alias = :alias", Map.of("alias", alias));
   }
 
   private static Boolean flagIn(Readable row) {

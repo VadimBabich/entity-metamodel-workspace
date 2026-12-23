@@ -21,6 +21,7 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 - refusals and hiding work: 403 without a role, 404 for another company's or a hidden folder;
 - paging by cursor, the subtree and the folder tree;
 - a folder created, renamed under its ETag and refused under a stale one;
+- that rename recorded in the audit table under the caller and the request's trace id;
 - ECS log lines, including the refusal of a disabled user;
 - the management scrape, Prometheus evaluating the alert rules, and every dashboard query returning a series
   (`check-dashboard-targets.sh`, which also runs on its own against a started stack).
