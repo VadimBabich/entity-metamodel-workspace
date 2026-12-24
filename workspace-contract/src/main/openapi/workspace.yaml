@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.36.0
+  version: 0.37.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -65,6 +65,7 @@ paths:
         - $ref: '#/components/parameters/ContentTypeFilter'
         - $ref: '#/components/parameters/ContentTypePrefix'
         - $ref: '#/components/parameters/MetadataFilter'
+        - $ref: '#/components/parameters/HasThumbnail'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -158,6 +159,7 @@ paths:
         - $ref: '#/components/parameters/ContentTypeFilter'
         - $ref: '#/components/parameters/ContentTypePrefix'
         - $ref: '#/components/parameters/MetadataFilter'
+        - $ref: '#/components/parameters/HasThumbnail'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -348,6 +350,7 @@ paths:
         - $ref: '#/components/parameters/ContentTypeFilter'
         - $ref: '#/components/parameters/ContentTypePrefix'
         - $ref: '#/components/parameters/MetadataFilter'
+        - $ref: '#/components/parameters/HasThumbnail'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -927,6 +930,52 @@ paths:
           $ref: '#/components/responses/ContentChanged'
         '413':
           $ref: '#/components/responses/FileTooLarge'
+        '503':
+          $ref: '#/components/responses/ContentStoreUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/files/{fileId}/thumbnail:
+    get:
+      tags: [content]
+      operationId: getFileThumbnail
+      security:
+        - bearerAuth: [read]
+      x-spring-security-pre-authorize: "hasAuthority('read')"
+      summary: Read the thumbnail of a file's current content.
+      description: >
+        Returns a PNG that fits 256 by 256 pixels, drawn from the file's newest version when that is a PNG, a JPEG
+        or a GIF. It is made after the upload, so a new image has none for some seconds; an image of more than
+        50 million pixels, 65,535 pixels on a side or 25 MB, a progressive JPEG of more than 16 million pixels or 100
+        scans, and an image that cannot be decoded, never get one. It is revalidated as the content
+        is. A folder is not found; a file the caller may see but not read is refused.
+        Requires the `read` role.
+      parameters:
+        - name: fileId
+          in: path
+          required: true
+          description: The file whose thumbnail is read.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - $ref: '#/components/parameters/IfNoneMatchContent'
+      responses:
+        '200':
+          description: The thumbnail.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ContentETag'
+          content:
+            image/png: {}
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ThumbnailNotFound'
         '503':
           $ref: '#/components/responses/ContentStoreUnavailable'
         default:
@@ -1534,6 +1583,16 @@ components:
         maxItems: 6
         items:
           $ref: '#/components/schemas/MediaKind'
+    HasThumbnail:
+      name: hasThumbnail
+      in: query
+      required: false
+      description: >
+        With true, lists only files that have a thumbnail the caller may read; folders are left out. No other value
+        is taken.
+      schema:
+        type: boolean
+        enum: [true]
     ContentTypeFilter:
       name: contentType
       in: query
@@ -1625,6 +1684,10 @@ components:
       description: >
         item-not-found: as for the item itself; also a file without a version, and a version that is not this
         file's. content-missing: the version exists, but the store holds no bytes for it.
+    ThumbnailNotFound:
+      description: >
+        item-not-found: as for the item itself. thumbnail-not-found: the file's newest version has no thumbnail, or
+        none yet. content-missing: the thumbnail exists, but the store holds no bytes for it.
     RangeNotSatisfiable:
       description: >
         range-not-satisfiable: the range starts after the last byte. Content-Range names the size.
@@ -1983,6 +2046,11 @@ components:
             maxLength: 256
         capabilities:
           $ref: '#/components/schemas/Capabilities'
+        thumbnail:
+          $ref: '#/components/schemas/ThumbnailSize'
+          description: >
+            Present for a file that has a thumbnail the caller may read; its bytes are read from the file's thumbnail
+            path. Absent in the trash listing.
         trashedAt:
           type: string
           format: date-time
@@ -1993,6 +2061,21 @@ components:
           description: >
             From when the item is removed for good without a request, 30 days after it was trashed by default;
             present only in the trash listing.
+
+    ThumbnailSize:
+      type: object
+      required: [width, height]
+      properties:
+        width:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The thumbnail's width in pixels.
+        height:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The thumbnail's height in pixels.
 
     FolderTree:
       type: object

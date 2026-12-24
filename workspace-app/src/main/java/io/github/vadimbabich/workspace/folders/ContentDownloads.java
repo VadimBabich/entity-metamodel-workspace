@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferFactory;
 import org.springframework.http.ContentDisposition;
@@ -67,6 +68,38 @@ class ContentDownloads {
     }
 
     return store.inADownloadSlot(partSent(content, range.get(), response));
+  }
+
+  // A Range is ignored: a thumbnail is small.
+  Mono<Void> sent(ServedThumbnail thumbnail, ServerWebExchange exchange) {
+    ServerHttpResponse response = exchange.getResponse();
+    String tag = ContentTags.tagOf(thumbnail.versionId());
+
+    if (exchange.checkNotModified(tag)) {
+      response.getHeaders().setCacheControl(REVALIDATED_BY_THE_CALLER_ALONE);
+
+      return response.setComplete();
+    }
+
+    response.getHeaders().remove(HttpHeaders.ETAG);
+
+    if (HttpMethod.HEAD.equals(exchange.getRequest().getMethod())) {
+      describe(thumbnail, response);
+
+      return response.setComplete();
+    }
+
+    return store.wholeOf(thumbnail.blob().storageKey())
+        .flatMap(png -> sentFromMemory(thumbnail, png, response));
+  }
+
+  private static Mono<Void> sentFromMemory(ServedThumbnail thumbnail, byte[] png, ServerHttpResponse response) {
+    DataBuffer body = response.bufferFactory().wrap(png);
+
+    describe(thumbnail, response);
+    response.getHeaders().setContentLength(png.length);
+
+    return response.writeWith(Mono.just(body));
   }
 
   private Mono<Void> wholeSent(ServedContent content, ServerHttpResponse response) {
@@ -131,15 +164,27 @@ class ContentDownloads {
       contentType = MediaType.APPLICATION_OCTET_STREAM_VALUE;
     }
 
+    headers.set(HttpHeaders.CONTENT_TYPE, contentType);
+    headers.setContentLength(content.version().sizeBytes());
+    headers.setContentDisposition(dispositionOf(contentType, content.fileName()));
+    headers.set(HttpHeaders.ACCEPT_RANGES, "bytes");
+    describeStoredBytes(headers, sha256, ContentTags.tagOf(content.version()));
+  }
+
+  private static void describe(ServedThumbnail thumbnail, ServerHttpResponse response) {
+    HttpHeaders headers = response.getHeaders();
+
+    headers.setContentType(MediaType.IMAGE_PNG);
+    headers.setContentDisposition(ContentDisposition.inline().build());
+    describeStoredBytes(headers, thumbnail.blob().sha256(), ContentTags.tagOf(thumbnail.versionId()));
+  }
+
+  private static void describeStoredBytes(HttpHeaders headers, @Nullable String sha256, String tag) {
     if (sha256 != null) {
       headers.set("Repr-Digest", StatedDigests.headerValueOf(sha256));
     }
 
-    headers.set(HttpHeaders.CONTENT_TYPE, contentType);
-    headers.setContentLength(content.version().sizeBytes());
-    headers.setContentDisposition(dispositionOf(contentType, content.fileName()));
-    headers.setETag(ContentTags.tagOf(content.version()));
-    headers.set(HttpHeaders.ACCEPT_RANGES, "bytes");
+    headers.setETag(tag);
     headers.setCacheControl(REVALIDATED_BY_THE_CALLER_ALONE);
     headers.set("Content-Security-Policy", RUNS_NOTHING_AND_IS_NOT_FRAMED);
   }

@@ -18,6 +18,7 @@ public final class ProblemTypes {
   public static final String ANCESTOR_TRASHED = BASE + "ancestor-trashed";
   public static final String OPERATION_NOT_FOUND = BASE + "operation-not-found";
   public static final String CONTENT_MISSING = BASE + "content-missing";
+  public static final String THUMBNAIL_NOT_FOUND = BASE + "thumbnail-not-found";
   public static final String EMPTY_CONTENT = BASE + "empty-content";
   public static final String DIGEST_MISMATCH = BASE + "digest-mismatch";
   public static final String FILE_TOO_LARGE = BASE + "file-too-large";

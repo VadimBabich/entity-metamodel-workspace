@@ -41,12 +41,13 @@ class ContractTest {
   private static final String API_ID = "55c74d5c-1319-4efe-91fa-ecdd7d7159ba";
   private static final Set<String> SEARCH_PARAMETERS = Set.of(
       "sort", "q", "sizeGte", "sizeLte", "createdFrom", "createdBefore", "modifiedFrom", "modifiedBefore",
-      "mediaKind", "contentType", "contentTypePrefix", "metadata");
+      "mediaKind", "contentType", "contentTypePrefix", "metadata", "hasThumbnail");
 
   // A purge removes at once, or accepts the work for later. Content is served whole, or the range asked for.
   private static final Map<String, Integer> SUCCESSES_OF_AN_OPERATION = Map.of(
       "purgeItem", 2, "getFileContent", 2, "getVersionContent", 2);
   private static final Set<String> READS_OF_CONTENT = Set.of("getFileContent", "getVersionContent");
+  private static final String READ_OF_A_THUMBNAIL = "getFileThumbnail";
   private static final Set<String> WRITES_OF_CONTENT = Set.of("uploadFile", "replaceFileContent");
 
   private static final Map<?, ?> CONTRACT_DOCUMENT = ContractDocument.document();
@@ -77,6 +78,7 @@ class ContractTest {
         "post /api/v1/folders/{folderId}/files",
         "get /api/v1/files/{fileId}/content",
         "put /api/v1/files/{fileId}/content",
+        "get /api/v1/files/{fileId}/thumbnail",
         "get /api/v1/files/{fileId}/versions",
         "get /api/v1/files/{fileId}/versions/{versionId}/content",
         "get /api/v1/trash",
@@ -110,8 +112,14 @@ class ContractTest {
     for (Operation operation : ContractDocument.operations()) {
       Set<Object> expectedMediaTypes = Set.of("application/json");
 
-      if (READS_OF_CONTENT.contains(textOf(operation.definition().get("operationId")))) {
+      String operationId = textOf(operation.definition().get("operationId"));
+
+      if (READS_OF_CONTENT.contains(operationId)) {
         expectedMediaTypes = Set.of("*/*");
+      }
+
+      if (READ_OF_A_THUMBNAIL.equals(operationId)) {
+        expectedMediaTypes = Set.of("image/png");
       }
 
       Map<?, ?> responses = mapOf(operation.definition().get("responses"));
@@ -423,7 +431,7 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(22).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(23).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
 

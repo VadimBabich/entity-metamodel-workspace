@@ -60,6 +60,6 @@ class StoreLimitsTest {
   private static StoreProperties storeWith(int connections, int uploadsAtOnce, int downloadsAtOnce) {
     return new StoreProperties(
         URI.create("http://localhost:7070"), "us-east-1", "the-bucket", "the-key", "the-secret", true,
-        SOME_TIME, SOME_TIME, SOME_TIME, connections, uploadsAtOnce, downloadsAtOnce, SOME_TIME);
+        SOME_TIME, SOME_TIME, SOME_TIME, connections, uploadsAtOnce, downloadsAtOnce, SOME_TIME, 1000);
   }
 }

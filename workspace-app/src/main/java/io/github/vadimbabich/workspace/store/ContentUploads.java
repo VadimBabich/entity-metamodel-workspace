@@ -3,7 +3,6 @@ package io.github.vadimbabich.workspace.store;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.util.OptionalLong;
-import java.util.UUID;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -23,7 +22,7 @@ public class ContentUploads {
     return Mono.defer(() -> {
       refuseByDeclaredLength(upload.declaredLength());
 
-      return received(newKeyOf(companyId), fileName, upload);
+      return received(StorageKeys.newKeyOf(companyId), fileName, upload);
     });
   }
 
@@ -76,10 +75,5 @@ public class ContentUploads {
     DetectedType type = DetectedType.of(receivedBytes.firstBytes(), fileName);
 
     return new StoredContent(storageKey, storedEtag, receivedBytes.size(), receivedBytes.sha256(), type);
-  }
-
-  // The company comes first, so that a tenant's objects can be found and counted by prefix.
-  private static String newKeyOf(long companyId) {
-    return companyId + "/" + UUID.randomUUID();
   }
 }

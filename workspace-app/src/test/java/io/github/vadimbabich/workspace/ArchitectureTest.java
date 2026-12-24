@@ -150,6 +150,7 @@ class ArchitectureTest {
   @ArchTest
   static final ArchRule onlyBlockingAdaptersChooseAScheduler = noClasses()
       .that().doNotHaveFullyQualifiedName(WORKSPACE + ".identity.NimbusSigningKeys")
+      .and().doNotHaveFullyQualifiedName(WORKSPACE + ".thumbnails.JdkThumbnails")
       .should().dependOnClassesThat().areAssignableTo(Schedulers.class)
       .because("a scheduler is chosen once, where a blocking call leaves the event loop");
 

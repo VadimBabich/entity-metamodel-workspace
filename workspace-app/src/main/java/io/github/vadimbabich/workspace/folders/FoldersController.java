@@ -55,11 +55,11 @@ class FoldersController implements FoldersApi {
       @Nullable OffsetDateTime modifiedFrom, @Nullable OffsetDateTime modifiedBefore,
       @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
       @Nullable List<@Nullable String> contentTypePrefix, @Nullable List<@Nullable String> metadata,
-      Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+      @Nullable Boolean hasThumbnail, Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
     ListingOrder order = RequestedOrders.orderOf(sort, q);
     ListingFilters filters = new RequestedFilters(
         q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
-        contentTypePrefix, metadata)
+        contentTypePrefix, metadata, hasThumbnail)
         .toListingFilters();
 
     return Caller.current()
@@ -76,12 +76,12 @@ class FoldersController implements FoldersApi {
       @Nullable OffsetDateTime modifiedFrom, @Nullable OffsetDateTime modifiedBefore,
       @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
       @Nullable List<@Nullable String> contentTypePrefix, @Nullable List<@Nullable String> metadata,
-      Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+      @Nullable Boolean hasThumbnail, Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
     long storedFolderId = WireIdentifiers.storedIdOf(folderId);
     ListingOrder order = RequestedOrders.orderOf(sort, q);
     ListingFilters filters = new RequestedFilters(
         q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
-        contentTypePrefix, metadata)
+        contentTypePrefix, metadata, hasThumbnail)
         .toListingFilters();
 
     return Caller.current()
@@ -98,12 +98,12 @@ class FoldersController implements FoldersApi {
       @Nullable OffsetDateTime modifiedFrom, @Nullable OffsetDateTime modifiedBefore,
       @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
       @Nullable List<@Nullable String> contentTypePrefix, @Nullable List<@Nullable String> metadata,
-      Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+      @Nullable Boolean hasThumbnail, Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
     long storedFolderId = WireIdentifiers.storedIdOf(folderId);
     ListingOrder order = RequestedOrders.orderOf(sort, q);
     ListingFilters filters = new RequestedFilters(
         q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
-        contentTypePrefix, metadata)
+        contentTypePrefix, metadata, hasThumbnail)
         .toListingFilters();
 
     return Caller.current()
@@ -162,8 +162,7 @@ class FoldersController implements FoldersApi {
     return new FolderTree(folders, boundedTree.truncated());
   }
 
-  // Spring splits a lone query value on commas when it binds a list. A metadata value may hold commas, so each value
-  // stays whole; repeating the parameter is how a request names several pairs.
+  // Spring splits a lone query value on commas when it binds a list; a metadata value may hold one.
   private static final class WholeQueryValues extends PropertyEditorSupport {
 
     @Override

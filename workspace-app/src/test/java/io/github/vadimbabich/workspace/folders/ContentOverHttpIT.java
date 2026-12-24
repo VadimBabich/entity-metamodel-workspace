@@ -7,8 +7,10 @@ import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.ListingRequests;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
 import io.github.vadimbabich.workspace.support.StoredObjects;
+import io.github.vadimbabich.workspace.support.TestImages;
 import io.github.vadimbabich.workspace.support.TestTokens;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import io.netty.buffer.ByteBuf;
@@ -31,6 +33,7 @@ import reactor.core.publisher.Mono;
 import reactor.netty.Connection;
 import reactor.netty.DisposableServer;
 import reactor.netty.http.client.HttpClient;
+import reactor.netty.http.client.HttpClientResponse;
 import reactor.netty.http.server.HttpServer;
 import reactor.test.StepVerifier;
 
@@ -53,6 +56,9 @@ class ContentOverHttpIT {
 
   @Autowired
   StoredObjects storedObjects;
+
+  @Autowired
+  ThumbnailSchedule thumbnails;
 
   private DisposableServer server;
   private HttpClient client;
@@ -147,6 +153,40 @@ class ContentOverHttpIT {
     standingStill.forEach(Connection::dispose);
 
     expectDownloadedOnceASlotIsFree(downloadPath);
+  }
+
+  @Test
+  @DisplayName("a thumbnail is read, with its length stated, while downloads that stand still hold every slot")
+  void aThumbnailIsReadWhileEveryDownloadSlotIsTaken() {
+    Flux<ByteBuf> largeFile = Flux.range(0, MORE_THAN_CONNECTIONS_BUFFER).map(_ -> zeros(MEBIBYTE));
+    String pictureUploadPath = uploadPath.replace("large.bin", "picture.png");
+    ByteBuf picture = Unpooled.wrappedBuffer(TestImages.imageOf("png", 600, 300));
+
+    client.post().uri(uploadPath).send(largeFile).responseSingle(Answer::of).block(LONGEST_CALL);
+    client.post().uri(pictureUploadPath).send(Mono.just(picture)).responseSingle(Answer::of).block(LONGEST_CALL);
+    StepVerifier.create(thumbnails.makeThumbnails()).verifyComplete();
+
+    List<Connection> standingStill = downloadsStandingStillAt(contentPath(fixtures.idOf(ACME, "large.bin")));
+    String thumbnailPath = ListingRequests.thumbnailPath(fixtures.idOf(ACME, "picture.png"));
+    Mono<String> statusAndLengthAgreement = client.get().uri(thumbnailPath)
+        .responseSingle((response, body) -> body.asByteArray().map(png -> statusAndStatedLength(response, png)));
+
+    StepVerifier.create(statusAndLengthAgreement)
+        .expectNext("200, the stated length is the body's")
+        .expectComplete()
+        .verify(LONGEST_CALL);
+
+    standingStill.forEach(Connection::dispose);
+  }
+
+  private static String statusAndStatedLength(HttpClientResponse response, byte[] body) {
+    String statedLength = response.responseHeaders().get(HttpHeaderNames.CONTENT_LENGTH);
+
+    if (String.valueOf(body.length).equals(statedLength)) {
+      return response.status().code() + ", the stated length is the body's";
+    }
+
+    return response.status().code() + ", stated " + statedLength + " for " + body.length + " bytes";
   }
 
   @Test

@@ -16,6 +16,7 @@ import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -211,8 +212,36 @@ class ContentStoreIT {
       StepVerifier.create(unreachable.open(newKey()))
           .expectErrorSatisfies(ContentStoreIT::isRetryable)
           .verify(LONGEST_CALL);
+      StepVerifier.create(unreachable.objects())
+          .expectErrorSatisfies(ContentStoreIT::isRetryable)
+          .verify(LONGEST_CALL);
+      StepVerifier.create(unreachable.unfinishedUploads())
+          .expectErrorSatisfies(ContentStoreIT::isRetryable)
+          .verify(LONGEST_CALL);
       StepVerifier.create(unreachable.write(newKey(), OptionalLong.of(CHUNK), chunksOf(randomBytes(CHUNK))))
           .expectErrorSatisfies(ContentStoreIT::isRetryable)
+          .verify(LONGEST_CALL);
+    }
+  }
+
+  @Test
+  @DisplayName("a listing goes on past its first page, to the last object")
+  void aListingGoesOnPastItsFirstPage() {
+    List<String> writtenKeys = new ArrayList<>();
+
+    for (int written = 0; written < 5; written++) {
+      String key = newKey();
+
+      store.write(key, OptionalLong.of(1), chunksOf(randomBytes(1))).block(LONGEST_CALL);
+      writtenKeys.add(key);
+    }
+
+    try (S3AsyncClient client = StoreConfiguration.builderFor(properties).build()) {
+      ContentStore storeListingTwoAtOnce = new ContentStore(client, listingInPagesOf(2));
+
+      StepVerifier.create(storeListingTwoAtOnce.objects().map(StoredObject::storageKey).collectList())
+          .assertNext(listedKeys -> assertThat(listedKeys).containsAll(writtenKeys))
+          .expectComplete()
           .verify(LONGEST_CALL);
     }
   }
@@ -222,7 +251,7 @@ class ContentStoreIT {
         properties.endpoint(), properties.region(), properties.bucket(), properties.accessKey(),
         properties.secretKey(), properties.pathStyle(), properties.connectTimeout(), properties.callTimeout(),
         properties.idleTimeout(), properties.connections(), uploadsAtOnce, properties.downloadsAtOnce(),
-        properties.retryAfter());
+        properties.retryAfter(), properties.listingPageSize());
   }
 
   private StoreProperties waitingAtMost(Duration callTimeout) {
@@ -230,7 +259,15 @@ class ContentStoreIT {
         properties.endpoint(), properties.region(), properties.bucket(), properties.accessKey(),
         properties.secretKey(), properties.pathStyle(), properties.connectTimeout(), callTimeout,
         properties.idleTimeout(), properties.connections(), properties.uploadsAtOnce(),
-        properties.downloadsAtOnce(), properties.retryAfter());
+        properties.downloadsAtOnce(), properties.retryAfter(), properties.listingPageSize());
+  }
+
+  private StoreProperties listingInPagesOf(int listingPageSize) {
+    return new StoreProperties(
+        properties.endpoint(), properties.region(), properties.bucket(), properties.accessKey(),
+        properties.secretKey(), properties.pathStyle(), properties.connectTimeout(), properties.callTimeout(),
+        properties.idleTimeout(), properties.connections(), properties.uploadsAtOnce(),
+        properties.downloadsAtOnce(), properties.retryAfter(), listingPageSize);
   }
 
   private static void isRetryable(Throwable failure) {

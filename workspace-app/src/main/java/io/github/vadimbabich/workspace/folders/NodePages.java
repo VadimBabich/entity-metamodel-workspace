@@ -7,6 +7,7 @@ import io.github.vadimbabich.workspace.contract.model.ItemView;
 import io.github.vadimbabich.workspace.contract.model.Node;
 import io.github.vadimbabich.workspace.contract.model.NodeKind;
 import io.github.vadimbabich.workspace.contract.model.NodePage;
+import io.github.vadimbabich.workspace.contract.model.ThumbnailSize;
 import io.github.vadimbabich.workspace.domain.CallerCapabilities;
 import io.github.vadimbabich.workspace.folders.ListingScope.ChildrenOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.SharedWithTheCaller;
@@ -131,6 +132,22 @@ final class NodePages {
     if (storedNode.deletedAt() != null) {
       contractNode.setTrashedAt(utcOf(storedNode.deletedAt()));
     }
+
+    thumbnailShownTo(visibleNode).ifPresent(contractNode::setThumbnail);
+  }
+
+  // The thumbnail shows the content, so it needs the right to read.
+  private static Optional<ThumbnailSize> thumbnailShownTo(VisibleNode visibleNode) {
+    if (!Boolean.TRUE.equals(visibleNode.capabilities().canRead())) {
+      return Optional.empty();
+    }
+
+    if (visibleNode.node().deletedAt() != null) {
+      return Optional.empty();
+    }
+
+    return visibleNode.thumbnail()
+        .map(thumbnail -> new ThumbnailSize(thumbnail.width(), thumbnail.height()));
   }
 
   private static NodeKind kindOf(io.github.vadimbabich.workspace.domain.Node storedNode) {

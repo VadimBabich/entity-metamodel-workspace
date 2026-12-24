@@ -476,6 +476,7 @@ class SchemaIT {
             "public.blob true false",
             "public.node true false",
             "public.operation true false",
+            "public.rendition true false",
             "public.version true false",
             "public.company false false",
             "public.app_user false false",
@@ -505,6 +506,7 @@ class SchemaIT {
             "public.blob | " + limitedToTheCompany,
             "public.node | " + limitedToTheCompany,
             "public.operation | " + limitedToTheCompany,
+            "public.rendition | " + limitedToTheCompany,
             "public.version | " + limitedToTheCompany))
         .verifyComplete();
   }
@@ -600,7 +602,7 @@ class SchemaIT {
 
     StepVerifier.create(identityLimits)
         .assertNext(limits -> assertThat(limits)
-            .hasSize(8)
+            .hasSize(9)
             .allMatch(limit -> limit.endsWith(" " + LARGEST_EXACT_JSON_INTEGER)))
         .verifyComplete();
   }

@@ -15,6 +15,8 @@ import io.github.vadimbabich.workspace.domain.AppUser__;
 import io.github.vadimbabich.workspace.domain.CallerCapabilities;
 import io.github.vadimbabich.workspace.domain.CompanyTrashAge;
 import io.github.vadimbabich.workspace.domain.CompanyTrashAge__;
+import io.github.vadimbabich.workspace.domain.CurrentRendition;
+import io.github.vadimbabich.workspace.domain.CurrentRendition__;
 import io.github.vadimbabich.workspace.domain.FolderBranch;
 import io.github.vadimbabich.workspace.domain.FolderBranch__;
 import io.github.vadimbabich.workspace.domain.FolderHeight;
@@ -32,6 +34,7 @@ import io.github.vadimbabich.workspace.domain.PurgeableItem;
 import io.github.vadimbabich.workspace.domain.PurgeableItem__;
 import io.github.vadimbabich.workspace.domain.RemovalPermission;
 import io.github.vadimbabich.workspace.domain.RemovalPermission__;
+import io.github.vadimbabich.workspace.domain.Rendition;
 import io.github.vadimbabich.workspace.domain.RestorePermission;
 import io.github.vadimbabich.workspace.domain.RestorePermission__;
 import io.github.vadimbabich.workspace.domain.RootPermission;
@@ -123,6 +126,7 @@ class NodeQueriesImpl implements NodeQueries {
   private static final Logger LOG = LoggerFactory.getLogger(NodeQueriesImpl.class);
   private static final EntityRef<AppUser> CREATOR = AppUser__.ENTITY.as("creator");
   private static final EntityRef<AppUser> MODIFIER = AppUser__.ENTITY.as("modifier");
+  private static final EntityRef<CurrentRendition> THUMBNAIL = CurrentRendition__.ENTITY.as("thumbnail");
 
   private final MetamodelQueryExecutor executor;
   private final QueryRenderer renderer;
@@ -270,7 +274,7 @@ class NodeQueriesImpl implements NodeQueries {
 
   @Override
   public Mono<VisibleNode> visibleItem(long companyId, long nodeId) {
-    FluentSelect<Node> visibleItem = withActorNames(withPermissions())
+    FluentSelect<Node> visibleItem = withThumbnail(withActorNames(withPermissions()))
         .where(visibleLiveItem(companyId, nodeId));
 
     LOG.atDebug()
@@ -458,7 +462,8 @@ class NodeQueriesImpl implements NodeQueries {
   private Mono<Slice<VisibleNode>> pageOf(
       String queryName, ListedFolder folder, ListingOrder order, FluentSelect<Node> visibleNodes, int limit) {
     SortOrder[] listingOrder = order.sortOrders(folder.filters().searchText());
-    FluentSelect<Node> inListingOrder = withActorNames(visibleNodes).orderBy(listingOrder);
+    FluentSelect<Node> inListingOrder = withThumbnail(withActorNames(visibleNodes), folder.filters())
+        .orderBy(listingOrder);
 
     LOG.atDebug()
         .addKeyValue("queryName", queryName)
@@ -534,6 +539,10 @@ class NodeQueriesImpl implements NodeQueries {
       matchingItems = matchingItems.where(filterCondition);
     }
 
+    if (filters.withThumbnailOnly()) {
+      return matchingItems.where(readableByTheCaller);
+    }
+
     return matchingItems;
   }
 
@@ -557,6 +566,34 @@ class NodeQueriesImpl implements NodeQueries {
         .leftOuterJoin(MODIFIER).on(isTheUserIn(MODIFIER, Node__.MODIFIED_BY))
         .alsoSelect(CREATOR)
         .alsoSelect(MODIFIER);
+  }
+
+  // A file's newest version has one rendition of a kind, so neither join lists an item twice.
+  private static FluentSelect<Node> withThumbnail(FluentSelect<Node> nodes, ListingFilters filters) {
+    if (filters.withThumbnailOnly()) {
+      return nodes
+          .join(THUMBNAIL).on(isTheReadyThumbnailOfTheItem())
+          .alsoSelect(THUMBNAIL);
+    }
+
+    return withThumbnail(nodes);
+  }
+
+  private static FluentSelect<Node> withThumbnail(FluentSelect<Node> nodes) {
+    return nodes
+        .leftOuterJoin(THUMBNAIL).on(isTheReadyThumbnailOfTheItem())
+        .alsoSelect(THUMBNAIL);
+  }
+
+  // In the join, not in a filter after it: an item without a ready thumbnail stays listed.
+  private static Condition isTheReadyThumbnailOfTheItem() {
+    Condition sameItem = CurrentRendition__.NODE_ID.of(THUMBNAIL).eq(Node__.ID);
+    Condition sameCompany = CurrentRendition__.COMPANY_ID.of(THUMBNAIL).eq(Node__.COMPANY_ID);
+
+    return sameItem
+        .and(sameCompany)
+        .and(CurrentRendition__.KIND.of(THUMBNAIL).is(Rendition.THUMBNAIL))
+        .and(CurrentRendition__.STATUS.of(THUMBNAIL).is(Rendition.READY));
   }
 
   private static Condition liveIn(long companyId) {
@@ -600,8 +637,9 @@ class NodeQueriesImpl implements NodeQueries {
     Node node = row.read(Node__.ENTITY);
     Optional<ActorName> creator = row.readProjectionOptional(CREATOR, ActorName.class);
     Optional<ActorName> modifier = row.readProjectionOptional(MODIFIER, ActorName.class);
+    Optional<ThumbnailDimensions> thumbnail = row.readProjectionOptional(THUMBNAIL, ThumbnailDimensions.class);
 
-    return new VisibleNode(node, capabilities, creator, modifier);
+    return new VisibleNode(node, capabilities, creator, modifier, thumbnail);
   }
 
   private static CallerCapabilities capabilitiesReadIn(ProjectedRow row, ListingScope scope) {

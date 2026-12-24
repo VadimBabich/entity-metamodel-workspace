@@ -12,11 +12,14 @@ import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
@@ -24,11 +27,14 @@ import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.core.async.AsyncResponseTransformer;
 import software.amazon.awssdk.core.async.ResponsePublisher;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
+import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.NoSuchUploadException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
@@ -36,12 +42,13 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
 class ContentStoreTest {
 
   private static final String KEY = "1/some-key";
+  private static final UnfinishedUpload UPLOAD = new UnfinishedUpload(KEY, "upload-1", Instant.EPOCH);
   private static final Duration CALL_TIMEOUT = Duration.ofSeconds(10);
 
   private final S3AsyncClient client = mock(S3AsyncClient.class);
   private final ContentStore store = new ContentStore(client, new StoreProperties(
       URI.create("http://localhost:7070"), "us-east-1", "bucket", "key", "secret", true, Duration.ofSeconds(2),
-      CALL_TIMEOUT, Duration.ofSeconds(20), 50, 16, 32, Duration.ofSeconds(5)));
+      CALL_TIMEOUT, Duration.ofSeconds(20), 50, 16, 32, Duration.ofSeconds(5), 1000));
 
   @Test
   void aReadWhoseConnectionFailsIsRepeated() {
@@ -56,6 +63,56 @@ class ContentStoreTest {
         .thenReturn(answered);
 
     StepVerifier.create(store.open(KEY)).expectNextCount(1).verifyComplete();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {403, 416})
+  @DisplayName("bytes the store refuses for this object alone are a refusal, not a store that is away")
+  void bytesTheStoreRefusesForOneObjectAreARefusal(int status) {
+    when(client.getObject(any(GetObjectRequest.class), anyTransformer()))
+        .thenReturn(CompletableFuture.failedFuture(answerOf(status)));
+
+    StepVerifier.create(store.bytesOf(KEY, 10)).verifyError(ReadRefusedException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {429, 500, 503})
+  void bytesTheStoreCannotServeNowAreUnavailable(int status) {
+    when(client.getObject(any(GetObjectRequest.class), anyTransformer()))
+        .thenReturn(CompletableFuture.failedFuture(answerOf(status)));
+
+    StepVerifier.create(store.bytesOf(KEY, 10))
+        .expectErrorSatisfies(ContentStoreTest::isUnavailable)
+        .verify(Duration.ofSeconds(5));
+  }
+
+  @Test
+  @DisplayName("a tag the store refuses for this object alone is a refusal, not a store that is away")
+  void aTagTheStoreRefusesForOneObjectIsARefusal() {
+    when(client.headObject(any(HeadObjectRequest.class))).thenReturn(CompletableFuture.failedFuture(answerOf(403)));
+
+    StepVerifier.create(store.tagOf(KEY)).verifyError(ReadRefusedException.class);
+  }
+
+  @Test
+  void anUploadThatIsAlreadyGoneIsAborted() {
+    when(client.abortMultipartUpload(any(AbortMultipartUploadRequest.class)))
+        .thenReturn(CompletableFuture.failedFuture(NoSuchUploadException.builder().statusCode(404).build()));
+
+    StepVerifier.create(store.abort(UPLOAD)).verifyComplete();
+  }
+
+  @Test
+  @DisplayName("an abort the store refuses for this upload alone is a refusal, not a store that is away")
+  void anAbortTheStoreRefusesForOneUploadIsARefusal() {
+    when(client.abortMultipartUpload(any(AbortMultipartUploadRequest.class)))
+        .thenReturn(CompletableFuture.failedFuture(answerOf(403)));
+
+    StepVerifier.create(store.abort(UPLOAD)).verifyError(DeletionRefusedException.class);
+  }
+
+  private static S3Exception answerOf(int status) {
+    return (S3Exception) S3Exception.builder().statusCode(status).message("answered " + status).build();
   }
 
   @Test

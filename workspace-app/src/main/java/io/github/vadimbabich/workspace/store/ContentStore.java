@@ -5,6 +5,9 @@ import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Optional;
+import java.util.concurrent.CompletionException;
 import java.util.OptionalLong;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeoutException;
@@ -16,15 +19,21 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
+import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.core.async.AsyncResponseTransformer;
 import software.amazon.awssdk.core.async.ResponsePublisher;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
+import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.NoSuchUploadException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectResponse;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -80,11 +89,31 @@ public class ContentStore {
   }
 
   public Mono<Flux<ByteBuffer>> open(String storageKey, ByteSpan span) {
-    GetObjectRequest partOfTheObject = objectAt(storageKey)
-        .range("bytes=" + span.first() + "-" + span.last())
-        .build();
+    return opened(partOf(storageKey, span));
+  }
 
-    return opened(partOfTheObject);
+  /** Gathers the first bytes in memory, so the caller must bound the count. */
+  public Mono<byte[]> bytesOf(String storageKey, int count) {
+    GetObjectRequest firstBytes = partOf(storageKey, new ByteSpan(0, count - 1L));
+
+    return received(firstBytes)
+        .flatMap(bytes -> gathered(bytes, count))
+        .onErrorMap(NoSuchKeyException.class, absence -> missing(storageKey, absence))
+        .onErrorMap(ContentStore::isRefusalOfOneObject, ReadRefusedException::new)
+        .onErrorMap(TimeoutException.class, this::unavailable)
+        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
+  }
+
+  public Mono<byte[]> wholeOf(String storageKey) {
+    GetObjectRequest wholeObject = objectAt(storageKey).build();
+
+    return Mono.fromFuture(() -> client.getObject(wholeObject, AsyncResponseTransformer.toBytes()))
+        .retryWhen(CONNECTING_AGAIN)
+        .timeout(properties.callTimeout())
+        .map(ResponseBytes::asByteArray)
+        .onErrorMap(NoSuchKeyException.class, absence -> missing(storageKey, absence))
+        .onErrorMap(TimeoutException.class, this::unavailable)
+        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
   }
 
   /** Succeeds for a key that holds nothing. */
@@ -99,6 +128,63 @@ public class ContentStore {
         .onErrorMap(ContentStore::isRefusalOfOneObject, DeletionRefusedException::new)
         .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable)
         .then();
+  }
+
+  // Empty for a key that holds nothing.
+  Mono<Optional<String>> tagOf(String storageKey) {
+    HeadObjectRequest description = HeadObjectRequest.builder()
+        .bucket(properties.bucket())
+        .key(storageKey)
+        .overrideConfiguration(call -> call.apiCallTimeout(properties.callTimeout()))
+        .build();
+
+    return Mono.fromFuture(() -> client.headObject(description))
+        .map(object -> Optional.of(object.eTag()))
+        .onErrorReturn(NoSuchKeyException.class, Optional.empty())
+        .onErrorMap(ContentStore::isRefusalOfOneObject, ReadRefusedException::new)
+        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
+  }
+
+  Flux<StoredObject> objects() {
+    ListObjectsV2Request listing = ListObjectsV2Request.builder()
+        .bucket(properties.bucket())
+        .maxKeys(properties.listingPageSize())
+        .overrideConfiguration(call -> call.apiCallTimeout(properties.callTimeout()))
+        .build();
+
+    return Flux.from(client.listObjectsV2Paginator(listing).contents())
+        .map(object -> new StoredObject(object.key(), object.lastModified()))
+        .onErrorMap(CompletionException.class, ContentStore::causeOf)
+        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
+  }
+
+  // No listing of objects shows these.
+  Flux<UnfinishedUpload> unfinishedUploads() {
+    ListMultipartUploadsRequest listing = ListMultipartUploadsRequest.builder()
+        .bucket(properties.bucket())
+        .maxUploads(properties.listingPageSize())
+        .overrideConfiguration(call -> call.apiCallTimeout(properties.callTimeout()))
+        .build();
+
+    return Flux.from(client.listMultipartUploadsPaginator(listing).uploads())
+        .map(upload -> new UnfinishedUpload(upload.key(), upload.uploadId(), upload.initiated()))
+        .onErrorMap(CompletionException.class, ContentStore::causeOf)
+        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
+  }
+
+  Mono<Void> abort(UnfinishedUpload upload) {
+    AbortMultipartUploadRequest abortion = AbortMultipartUploadRequest.builder()
+        .bucket(properties.bucket())
+        .key(upload.storageKey())
+        .uploadId(upload.uploadId())
+        .overrideConfiguration(call -> call.apiCallTimeout(properties.callTimeout()))
+        .build();
+
+    return Mono.fromFuture(() -> client.abortMultipartUpload(abortion))
+        .then()
+        .onErrorComplete(NoSuchUploadException.class)
+        .onErrorMap(ContentStore::isRefusalOfOneObject, DeletionRefusedException::new)
+        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
   }
 
   /** Deletes bytes no row names. A failure is logged and swallowed: it leaves bytes nobody can reach. */
@@ -136,17 +222,33 @@ public class ContentStore {
         .key(storageKey);
   }
 
+  private GetObjectRequest partOf(String storageKey, ByteSpan span) {
+    return objectAt(storageKey)
+        .range("bytes=" + span.first() + "-" + span.last())
+        .build();
+  }
+
   private Mono<Flux<ByteBuffer>> opened(GetObjectRequest request) {
+    return received(request)
+        .onErrorMap(NoSuchKeyException.class, absence -> missing(request.key(), absence))
+        .onErrorMap(TimeoutException.class, this::unavailable)
+        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
+  }
+
+  private Mono<Flux<ByteBuffer>> received(GetObjectRequest request) {
     AsyncResponseTransformer<GetObjectResponse, ResponsePublisher<GetObjectResponse>> asPublisher =
         AsyncResponseTransformer.toPublisher();
 
     return Mono.fromFuture(() -> client.getObject(request, asPublisher))
         .retryWhen(CONNECTING_AGAIN)
         .timeout(properties.callTimeout())
-        .map(content -> Flux.from(content))
-        .onErrorMap(NoSuchKeyException.class, absence -> missing(request.key(), absence))
-        .onErrorMap(TimeoutException.class, this::unavailable)
-        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
+        .map(content -> Flux.from(content));
+  }
+
+  private static Mono<byte[]> gathered(Flux<ByteBuffer> bytes, int count) {
+    return bytes
+        .collect(() -> ByteBuffer.allocate(count), ByteBuffer::put)
+        .map(gatheredBytes -> Arrays.copyOf(gatheredBytes.array(), gatheredBytes.position()));
   }
 
   private static ProblemConditionException missing(String storageKey, NoSuchKeyException absence) {
@@ -155,6 +257,16 @@ public class ContentStore {
         .log("The store holds no bytes for a version");
 
     return new ProblemConditionException(ProblemCondition.CONTENT_MISSING, absence);
+  }
+
+  private static Throwable causeOf(CompletionException wrappedByAPaginator) {
+    Throwable cause = wrappedByAPaginator.getCause();
+
+    if (cause == null) {
+      return wrappedByAPaginator;
+    }
+
+    return cause;
   }
 
   // A connection that cannot be opened reaches a read as the bare IOException.
