@@ -41,6 +41,12 @@ workspace:
       role: stand-in
   listing:
     cursor-key: ${CURSOR_KEY:}
+  store:
+    endpoint: ${STORE_ENDPOINT:http://localhost:7070}
+    region: ${STORE_REGION:us-east-1}
+    bucket: ${STORE_BUCKET:workspace-content}
+    access-key: ${STORE_ACCESS_KEY:workspace}
+    secret-key: ${STORE_SECRET_KEY:workspace-secret-key}
 
 management:
   server:

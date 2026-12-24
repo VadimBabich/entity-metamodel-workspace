@@ -13,7 +13,7 @@ begin
     (company, folder_id, 1, 'brief.txt', 2048, 5, 'text/plain', owner_sub, owner_sub),
     (company, folder_id, 1, 'budget.txt', 4096, 5, 'text/plain', owner_sub, owner_sub);
 
-  -- One version per file. Nothing writes bytes yet, so these keys name no object in the store.
+  -- One version per file. These keys name no object in the store, so a download answers that the content is missing.
   with seeded_file as (
     select node_id, size_bytes, 'demonstration/' || node_id || '/1' as storage_key
     from node

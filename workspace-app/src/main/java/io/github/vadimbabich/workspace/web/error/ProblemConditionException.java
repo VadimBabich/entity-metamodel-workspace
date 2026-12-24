@@ -2,6 +2,7 @@ package io.github.vadimbabich.workspace.web.error;
 
 import java.time.Duration;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.ErrorResponseException;
 
@@ -14,11 +15,15 @@ public class ProblemConditionException extends ErrorResponseException {
   static final String ERRORS = "errors";
 
   public ProblemConditionException(ProblemCondition condition) {
-    super(condition.status());
+    this(condition, null);
+  }
+
+  /** The cause is logged with a server error and never sent. */
+  public ProblemConditionException(ProblemCondition condition, @Nullable Throwable cause) {
+    super(condition.status(), cause);
     getBody().setType(condition.type());
   }
 
-  /** A refusal naming what in the request was invalid, in the problem's {@code errors} member. */
   public static ProblemConditionException invalidAt(ProblemCondition condition, InvalidInput invalidPart) {
     ProblemConditionException refusal = new ProblemConditionException(condition);
 
@@ -29,7 +34,12 @@ public class ProblemConditionException extends ErrorResponseException {
 
   /** A refusal that tells the client, in a {@code Retry-After} header of whole seconds, when to try again. */
   public static ProblemConditionException retryableAfter(ProblemCondition condition, Duration wait) {
-    ProblemConditionException refusal = new ProblemConditionException(condition);
+    return retryableAfter(condition, wait, null);
+  }
+
+  public static ProblemConditionException retryableAfter(
+      ProblemCondition condition, Duration wait, @Nullable Throwable cause) {
+    ProblemConditionException refusal = new ProblemConditionException(condition, cause);
     String waitInSeconds = String.valueOf(wait.toSeconds());
 
     refusal.getHeaders().set(HttpHeaders.RETRY_AFTER, waitInSeconds);

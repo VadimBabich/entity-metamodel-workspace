@@ -2,10 +2,12 @@ package io.github.vadimbabich.workspace.folders;
 
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_DELETE;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_LIST;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_NONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_READ;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_WRITE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswer;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.fileByAnother;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.trashing;
 import static io.github.vadimbabich.workspace.support.ListingRequests.bodyAt;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
@@ -60,7 +62,6 @@ import reactor.core.publisher.Mono;
 class ItemCopyIT {
 
   private static final long SIZE_OF_THE_CURRENT_VERSION = 2_048;
-  private static final int LEVEL_LIST = 1;
   private static final String OF_THE_LIVE_ITEMS_NAMED = " from node where name = :name and deleted_at is null";
 
   @Autowired
@@ -293,10 +294,7 @@ class ItemCopyIT {
   @Test
   @DisplayName("a policy lowered on the folder while the copy waits for another's uncommitted file of that name copies nothing")
   void aPolicyLoweredWhileTheCopyWaitsCopiesNothing() {
-    String sameNameByAnother = """
-        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
-        values (1, %d, 1, 'report.pdf', 'seed', 'seed')
-        """.formatted(archive);
+    String sameNameByAnother = fileByAnother(archive, "report.pdf");
 
     Mono<HttpStatus> copyStatus = fixtures.answeredOnceTheOtherRolledBack(
         sameNameByAnother,
@@ -310,10 +308,7 @@ class ItemCopyIT {
   @Test
   @DisplayName("a policy lowered on the file while its copy waits copies nothing: the caller may no longer read it")
   void aPolicyLoweredOnTheFileWhileItsCopyWaitsCopiesNothing() {
-    String sameNameByAnother = """
-        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
-        values (1, %d, 1, 'report.pdf', 'seed', 'seed')
-        """.formatted(archive);
+    String sameNameByAnother = fileByAnother(archive, "report.pdf");
 
     Mono<HttpStatus> copyStatus = fixtures.answeredOnceTheOtherRolledBack(
         sameNameByAnother,
@@ -329,6 +324,19 @@ class ItemCopyIT {
   void aCopyIntoAFolderBeingTrashedCopiesNothing() {
     Mono<HttpStatus> copyStatus = fixtures.answeredOnceTheOtherCommitted(
         trashing(archive), () -> statusOf(copyOf(report, alice(), Map.of("parentId", wireIdOf(archive)))));
+
+    expectAnswer(copyStatus, HttpStatus.NOT_FOUND);
+    assertThat(fixtures.rowsOf("node where parent_id = " + archive)).isZero();
+  }
+
+  @Test
+  @DisplayName("a source purged for good, with its bytes, while its copy is made is not found")
+  void aSourcePurgedWithItsBytesMeanwhileIsNotFound() {
+    String purgedWithItsBytes = "delete from version where node_id = %d; delete from blob".formatted(report);
+
+    Mono<HttpStatus> copyStatus = fixtures.answeredOnceTheOtherCommitted(
+        purgedWithItsBytes,
+        () -> statusOf(copyOf(report, alice(), Map.of("parentId", wireIdOf(archive)))));
 
     expectAnswer(copyStatus, HttpStatus.NOT_FOUND);
     assertThat(fixtures.rowsOf("node where parent_id = " + archive)).isZero();

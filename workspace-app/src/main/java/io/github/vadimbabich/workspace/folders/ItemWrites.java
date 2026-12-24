@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.folders;
 
 import io.github.vadimbabich.workspace.identity.Caller;
+import io.github.vadimbabich.workspace.store.Upload;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
@@ -18,12 +19,16 @@ class ItemWrites {
   private final ItemMoveService moves;
   private final ItemCopyService copies;
   private final TrashService trash;
+  private final FileUploads uploads;
 
-  ItemWrites(ItemWriteService writes, ItemMoveService moves, ItemCopyService copies, TrashService trash) {
+  ItemWrites(
+      ItemWriteService writes, ItemMoveService moves, ItemCopyService copies, TrashService trash,
+      FileUploads uploads) {
     this.writes = writes;
     this.moves = moves;
     this.copies = copies;
     this.trash = trash;
+    this.uploads = uploads;
   }
 
   Mono<ReadItem> createFolderIn(Caller caller, long folderId, ItemName name) {
@@ -48,6 +53,17 @@ class ItemWrites {
 
   Mono<ReadItem> copy(Caller caller, long fileId, RequestedCopy requested) {
     return namingTheHolderOnAClash(caller, copies.copy(caller, fileId, requested));
+  }
+
+  Mono<ReadItem> upload(Caller caller, long folderId, ItemName name, Upload upload) {
+    return namingTheHolderOnAClash(caller, uploads.newFile(caller, folderId, name, upload));
+  }
+
+  // The caller asked for the name to be free, so a taken one is a failed precondition and no conflict.
+  Mono<ReadItem> uploadIfTheNameIsFree(Caller caller, long folderId, ItemName name, Upload upload) {
+    return uploads.newFile(caller, folderId, name, upload)
+        .onErrorMap(
+            NameTakenException.class, _ -> new ProblemConditionException(ProblemCondition.PRECONDITION_FAILED));
   }
 
   Mono<ReadItem> restore(Caller caller, long itemId) {

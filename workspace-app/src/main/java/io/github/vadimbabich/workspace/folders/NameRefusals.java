@@ -33,7 +33,7 @@ final class NameRefusals {
     return violation;
   }
 
-  private static String constraintBrokenBy(DataIntegrityViolationException violation) {
+  static String constraintBrokenBy(DataIntegrityViolationException violation) {
     Throwable databaseError = NestedExceptionUtils.getMostSpecificCause(violation);
 
     if (!(databaseError instanceof PostgresqlException refusal)) {

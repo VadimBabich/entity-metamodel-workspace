@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 #
-# End-to-end check of the local stack: seeds the demonstration data, then checks the identities, every user's
-# listings and refusals, a folder created, renamed, trashed and restored, a user marked inactive and stood in for,
-# the log lines, Prometheus's scrape and
-# rules, and the dashboards' queries. Run after
-# `./mvnw -B package -DskipTests`, from any directory:
+# End-to-end check of the local stack on the demonstration data it seeds: identities, access, writes, file contents,
+# logs, metrics, alert rules and dashboards. Run after `./mvnw -B package -DskipTests`, from any directory:
 #
 #   deploy/compose/smoke-test.sh
 #
@@ -153,21 +150,27 @@ import json, sys
 print(json.load(sys.stdin)["id"])
 '
 
+# stdin: an item. Prints its id, unless it is no plain text file.
+readonly UPLOADED_TEXT_FILE_ID='
+import json, sys
+
+item = json.load(sys.stdin)
+
+if item.get("contentType") != "text/plain" or item.get("mediaKind") != "TEXT":
+    sys.exit("the uploaded file is described as %s" % json.dumps(item))
+
+print(item["id"])
+'
+
 readonly OPERATION_STATE='
 import json, sys
 print(json.load(sys.stdin)["state"])
 '
 
-readonly ITEM_MAY_BE_WRITTEN='
+readonly ITEM_CAPABILITY='
 import json, sys
-may_be_written = json.load(sys.stdin)["capabilities"]["write"]
-print(str(may_be_written).lower())
-'
-
-readonly ITEM_POLICIES_MAY_BE_SET='
-import json, sys
-policies_may_be_set = json.load(sys.stdin)["capabilities"]["assign"]
-print(str(policies_may_be_set).lower())
+capability = json.load(sys.stdin)["capabilities"][sys.argv[1]]
+print(str(capability).lower())
 '
 
 readonly ITEM_IDS='
@@ -362,7 +365,6 @@ query_value() {
   "${COMPOSE[@]}" exec -T postgres psql -U workspace -d workspace -tAc "$1"
 }
 
-
 # Carol sees every top-level folder of acme, hidden ones included. The id is opaque, so it is taken as the API wrote it.
 acme_folder_id() {
   local folder_name="$1"
@@ -425,7 +427,7 @@ read_page() {
   local page_body="$3"
   local page_content
 
-  if ! page_content="$(printf '%s' "${page_body}" | python3 -c "${page_program}" 2> /dev/null)"; then
+  if ! page_content="$(printf '%s' "${page_body}" | python3 -c "${page_program}" "${@:4}" 2> /dev/null)"; then
     fail "${page_description} is not the page the contract describes: [${page_body:0:200}]"
   fi
 
@@ -1017,18 +1019,20 @@ policies_status() {
   status_of "${api_response}"
 }
 
-expect_erin_may_write() {
-  local erin_token="$1"
-  local folder_id="$2"
-  local expected="$3"
+expect_capability() {
+  local username="$1"
+  local access_token="$2"
+  local folder_id="$3"
+  local capability="$4"
+  local expected="$5"
   local item
-  local may_be_written
+  local granted
 
-  item="$(page_at erin "${erin_token}" "/api/v1/items/${folder_id}")"
-  may_be_written="$(read_page "the folder as erin reads it" "${ITEM_MAY_BE_WRITTEN}" "${item}")"
+  item="$(page_at "${username}" "${access_token}" "/api/v1/items/${folder_id}")"
+  granted="$(read_page "the folder as ${username} reads it" "${ITEM_CAPABILITY}" "${item}" "${capability}")"
 
-  if [ "${may_be_written}" != "${expected}" ]; then
-    fail "erin's capability to write the folder ${folder_id} is ${may_be_written}, expected ${expected}"
+  if [ "${granted}" != "${expected}" ]; then
+    fail "${username}'s capability to ${capability} the folder ${folder_id} is ${granted}, expected ${expected}"
   fi
 }
 
@@ -1054,40 +1058,23 @@ user_status_status() {
 }
 
 # ivan is the company's administrator, and holds only the list role of the API.
-mark_inactive() {
+set_user_status() {
   local username="$1"
+  local user_state="$2"
   local ivan_token
   local response_status
 
   ivan_token="$(token_for ivan)"
-  response_status="$(user_status_status "${ivan_token}" "${username}" INACTIVE)"
-  expect_status "ivan's request that marks ${username} inactive" "${response_status}" 200
+  response_status="$(user_status_status "${ivan_token}" "${username}" "${user_state}")"
+  expect_status "ivan's request that sets ${username}'s status to ${user_state}" "${response_status}" 200
+}
+
+mark_inactive() {
+  set_user_status "$1" INACTIVE
 }
 
 mark_active() {
-  local username="$1"
-  local ivan_token
-  local response_status
-
-  ivan_token="$(token_for ivan)"
-  response_status="$(user_status_status "${ivan_token}" "${username}" ACTIVE)"
-  expect_status "ivan's request that marks ${username} active" "${response_status}" 200
-}
-
-expect_alice_may_set_policies() {
-  local alice_token="$1"
-  local folder_id="$2"
-  local expected="$3"
-  local item
-  local policies_may_be_set
-
-  item="$(page_at alice "${alice_token}" "/api/v1/items/${folder_id}")"
-  policies_may_be_set="$(read_page "the folder as alice reads it" "${ITEM_POLICIES_MAY_BE_SET}" "${item}")"
-
-  if [ "${policies_may_be_set}" != "${expected}" ]; then
-    fail "alice's capability to set the policies of folder ${folder_id} is ${policies_may_be_set}, \
-expected ${expected}"
-  fi
+  set_user_status "$1" ACTIVE
 }
 
 # Leaves frank active, as it found him. alice holds the stand-in role; frank owns the handbook.
@@ -1105,19 +1092,19 @@ check_user_status_and_stand_in() {
   response_status="$(user_status_status "${alice_token}" frank INACTIVE)"
   expect_status "alice's change of frank's status, holding every role of the API but not the administrator's," \
     "${response_status}" 403
-  expect_alice_may_set_policies "${alice_token}" "${handbook_id}" false
+  expect_capability alice "${alice_token}" "${handbook_id}" assign false
 
   mark_inactive frank
 
   status_while_inactive="$(status_for "${TOP_LEVEL_PATH}" "${frank_token}")"
-  expect_alice_may_set_policies "${alice_token}" "${handbook_id}" true
+  expect_capability alice "${alice_token}" "${handbook_id}" assign true
 
   mark_active frank
 
   expect_status "frank's request while he was marked inactive" "${status_while_inactive}" 401
   response_status="$(status_for "${TOP_LEVEL_PATH}" "${frank_token}")"
   expect_status "frank's request once he is active again" "${response_status}" 200
-  expect_alice_may_set_policies "${alice_token}" "${handbook_id}" false
+  expect_capability alice "${alice_token}" "${handbook_id}" assign false
 
   log_info "alice, without the administrator's role, changes no user's status (403); ivan, the administrator, \
 marks frank inactive: frank's valid token is refused (401) and alice, the stand-in, may set the policies of \
@@ -1142,11 +1129,11 @@ check_policies() {
 
   response_status="$(policies_status "${alice_token}" "${folder_id}" "${READ_FOR_EVERYONE}")"
   expect_status "alice's PUT of a policy on a folder in her projects" "${response_status}" 200
-  expect_erin_may_write "${erin_token}" "${folder_id}" false
+  expect_capability erin "${erin_token}" "${folder_id}" write false
 
   response_status="$(policies_status "${alice_token}" "${folder_id}" "${NO_POLICIES}")"
   expect_status "alice's PUT of no policies" "${response_status}" 200
-  expect_erin_may_write "${erin_token}" "${folder_id}" true
+  expect_capability erin "${erin_token}" "${folder_id}" write true
 
   log_info "frank, the folder's owner without the assign role, sets no policy (403); alice, who owns the folder \
 above and holds the role, lets everyone only read it, which erin's capabilities show, and removes the policy again"
@@ -1202,6 +1189,83 @@ check_copy() {
 
   log_info "dave, holding the read role, copies nothing (403); erin copies a file into a folder, is refused a \
 second copy of that name there (409), and is refused the copy of a folder (422)"
+}
+
+# Prints the answer with the status on its last line.
+content_of() {
+  local access_token="$1"
+  local file_id="$2"
+  shift 2
+
+  http_call -H "Authorization: Bearer ${access_token}" "$@" "${API_URL}/api/v1/files/${file_id}/content"
+}
+
+# check_purge removes the file with its folder. The name is this run's own, so a run stopped before the purge blocks no
+# later one.
+check_content() {
+  local projects_id="$1"
+  local erin_token="$2"
+  local dave_token
+  local frank_token
+  local folder_id
+  local file_name="notes-$$.txt"
+  local content='Meeting at noon'
+  local new_content='Meeting at one'
+  local api_response
+  local response_status
+  local file_id
+
+  frank_token="$(token_for frank)"
+  dave_token="$(token_for dave)"
+  folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
+
+  if ! api_response="$(api_write POST "${dave_token}" "/api/v1/folders/${folder_id}/files?name=${file_name}" \
+    'application/octet-stream' "${content}")"; then
+    fail "dave's upload did not complete"
+  fi
+  expect_status "dave's upload, holding only the read role," "$(status_of "${api_response}")" 403
+
+  if ! api_response="$(api_write POST "${erin_token}" "/api/v1/folders/${folder_id}/files?name=${file_name}" \
+    'application/octet-stream' "${content}")"; then
+    fail "erin's upload did not complete"
+  fi
+  expect_status "erin's upload of a file" "$(status_of "${api_response}")" 201
+
+  if ! file_id="$(body_of "${api_response}" | python3 -c "${UPLOADED_TEXT_FILE_ID}")"; then
+    fail "erin's upload answered no text file; the reason is above"
+  fi
+
+  if ! api_response="$(content_of "${dave_token}" "${file_id}")"; then
+    fail "dave's download did not complete"
+  fi
+  expect_status "dave's download of erin's file" "$(status_of "${api_response}")" 200
+  if [ "$(body_of "${api_response}")" != "${content}" ]; then
+    fail "dave's download differs from what erin uploaded: $(body_of "${api_response}")"
+  fi
+
+  if ! api_response="$(content_of "${dave_token}" "${file_id}" -H 'Range: bytes=11-14')"; then
+    fail "dave's download of a range did not complete"
+  fi
+  expect_status "dave's download of a range" "$(status_of "${api_response}")" 206
+  if [ "$(body_of "${api_response}")" != "noon" ]; then
+    fail "the range holds $(body_of "${api_response}"), expected noon"
+  fi
+
+  if ! api_response="$(api_write PUT "${erin_token}" "/api/v1/files/${file_id}/content" \
+    'application/octet-stream' "${new_content}")"; then
+    fail "erin's upload of a new version did not complete"
+  fi
+  expect_status "erin's upload of a new version" "$(status_of "${api_response}")" 200
+
+  if ! api_response="$(content_of "${dave_token}" "${file_id}")"; then
+    fail "dave's download of the new version did not complete"
+  fi
+  if [ "$(body_of "${api_response}")" != "${new_content}" ]; then
+    fail "after a new version the download still holds $(body_of "${api_response}")"
+  fi
+
+  log_info "erin uploads a file and a new version of it; dave, holding the read role, downloads both and a range \
+(206), and uploads nothing (403)"
 }
 
 # A run stopped half-way leaves a folder of this name: live, the next run finds and removes it; in the trash, it is in
@@ -1308,6 +1372,7 @@ check_folder_writes() {
   check_move "${projects_id}" "${erin_token}"
   check_policies "${projects_id}" "${erin_token}"
   check_copy "${projects_id}" "${erin_token}"
+  check_content "${projects_id}" "${erin_token}"
   check_purge "${projects_id}"
 
   dave_token="$(token_for dave)"

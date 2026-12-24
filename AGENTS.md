@@ -78,7 +78,7 @@ Optimise for scanning, not compactness.
 - Constructor injection, never field injection. **Java 25**, explicit types, no `var` in main code.
 - **Tests** are JUnit 6 (Jupiter) + AssertJ. Unit tests end in `Test` and load no Spring context.
   Integration tests end in `IT`, carry `@WorkspaceIntegrationTest` and run in three forked JVMs
-  (`-Dit.forks=1` for one), each sharing one context and one PostgreSQL container: no `@Container`,
+  (`-Dit.forks=1` for one), each sharing one context, one PostgreSQL and one S3 container: no `@Container`,
   `@Testcontainers`, `Thread.sleep`, `@DirtiesContext`, or `@MockitoBean` in an `IT` (ArchUnit enforces it).
   A test that needs another configuration raises `it.context-budget` in `workspace-app/pom.xml` in the same
   commit, or `ContextBudgetCheck`, run after every fork, fails.

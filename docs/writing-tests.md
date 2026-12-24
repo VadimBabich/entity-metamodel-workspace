@@ -119,7 +119,7 @@ Docker must run for anything that reaches the integration tests.
   ```
 
   The unit tests run first, all of them, and `ContextBudgetCheck` last. One fork starts one
-  container instead of three. Add `-Dtest='ItemNameTest'` to run only that unit class first:
+  PostgreSQL and one store instead of three of each. Add `-Dtest='ItemNameTest'` to run only that unit class first:
   the way to reach an integration test while a break makes another unit test fail.
 - A failure's values are in the console and in `workspace-app/target/surefire-reports`
   (unit) or `workspace-app/target/failsafe-reports` (integration). A class with a
@@ -146,7 +146,7 @@ Before:
 
 - adding a dependency, a second configuration of the integration tests (it raises
   `it.context-budget`: one more context and container in every fork), or a container other
-  than the shared PostgreSQL;
+  than the shared PostgreSQL and the shared store;
 - deleting or weakening an existing test or ArchUnit rule, other than a duplicate this change
   added;
 - changing code only to make it testable, beyond what the task asked for;

@@ -4,7 +4,6 @@ import io.github.vadimbabich.workspace.contract.api.UsersApi;
 import io.github.vadimbabich.workspace.contract.model.UserState;
 import io.github.vadimbabich.workspace.contract.model.UserStatusChange;
 import io.github.vadimbabich.workspace.identity.Caller;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -12,10 +11,10 @@ import reactor.core.publisher.Mono;
 @RestController
 class UserStatusController implements UsersApi {
 
-  private final UserStatusService statuses;
+  private final UserStatusChanges changes;
 
-  UserStatusController(UserStatusService statuses) {
-    this.statuses = statuses;
+  UserStatusController(UserStatusChanges changes) {
+    this.changes = changes;
   }
 
   @Override
@@ -27,16 +26,11 @@ class UserStatusController implements UsersApi {
 
   private Mono<UserStatusChange> changed(Caller administrator, UserStatusChange requested) {
     if (requested.getStatus() == UserState.ACTIVE) {
-      return statuses.markActive(administrator, requested.getSubject())
+      return changes.markActive(administrator, requested.getSubject())
           .thenReturn(requested);
     }
 
-    return markedInactive(administrator, requested.getSubject())
+    return changes.markInactive(administrator, requested.getSubject())
         .thenReturn(requested);
-  }
-
-  private Mono<Void> markedInactive(Caller administrator, String subject) {
-    return statuses.markInactive(administrator, subject)
-        .onErrorResume(DuplicateKeyException.class, _ -> Mono.empty());
   }
 }

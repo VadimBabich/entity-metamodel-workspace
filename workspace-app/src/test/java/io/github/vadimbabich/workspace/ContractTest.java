@@ -43,8 +43,11 @@ class ContractTest {
       "sort", "q", "sizeGte", "sizeLte", "createdFrom", "createdBefore", "modifiedFrom", "modifiedBefore",
       "mediaKind", "contentType", "contentTypePrefix", "metadata");
 
-  // A purge removes at once, or accepts the work for later.
-  private static final Map<String, Integer> SUCCESSES_OF_AN_OPERATION = Map.of("purgeItem", 2);
+  // A purge removes at once, or accepts the work for later. Content is served whole, or the range asked for.
+  private static final Map<String, Integer> SUCCESSES_OF_AN_OPERATION = Map.of(
+      "purgeItem", 2, "getFileContent", 2, "getVersionContent", 2);
+  private static final Set<String> READS_OF_CONTENT = Set.of("getFileContent", "getVersionContent");
+  private static final Set<String> WRITES_OF_CONTENT = Set.of("uploadFile", "replaceFileContent");
 
   private static final Map<?, ?> CONTRACT_DOCUMENT = ContractDocument.document();
 
@@ -71,7 +74,11 @@ class ContractTest {
         "put /api/v1/items/{itemId}/policies",
         "put /api/v1/items/{itemId}/owner",
         "post /api/v1/items/{itemId}/copies",
+        "post /api/v1/folders/{folderId}/files",
+        "get /api/v1/files/{fileId}/content",
+        "put /api/v1/files/{fileId}/content",
         "get /api/v1/files/{fileId}/versions",
+        "get /api/v1/files/{fileId}/versions/{versionId}/content",
         "get /api/v1/trash",
         "delete /api/v1/trash/{itemId}",
         "post /api/v1/trash/{itemId}/restoration",
@@ -99,8 +106,14 @@ class ContractTest {
   }
 
   @Test
-  void everySuccessfulResponseIsJsonOrHasNoBody() {
+  void everySuccessfulResponseIsJsonOrHasNoBodyButAFilesContent() {
     for (Operation operation : ContractDocument.operations()) {
+      Set<Object> expectedMediaTypes = Set.of("application/json");
+
+      if (READS_OF_CONTENT.contains(textOf(operation.definition().get("operationId")))) {
+        expectedMediaTypes = Set.of("*/*");
+      }
+
       Map<?, ?> responses = mapOf(operation.definition().get("responses"));
 
       for (Map.Entry<?, ?> response : responses.entrySet()) {
@@ -112,10 +125,28 @@ class ContractTest {
 
           assertThat(mediaTypes)
               .as("%s %s %s", operation.method(), operation.path(), response.getKey())
-              .isEqualTo(Set.of("application/json"));
+              .isEqualTo(expectedMediaTypes);
         }
       }
     }
+  }
+
+  @Test
+  void anUploadsBodyIsTheFilesBytesAloneInAnyMediaType() {
+    Set<String> uploads = new HashSet<>();
+
+    for (Operation operation : ContractDocument.operations()) {
+      String operationId = textOf(operation.definition().get("operationId"));
+
+      if (WRITES_OF_CONTENT.contains(operationId)) {
+        Map<?, ?> requestBody = mapOf(operation.definition().get("requestBody"));
+
+        uploads.add(operationId);
+        assertThat(Set.copyOf(mapOf(requestBody.get("content")).keySet())).as(operationId).isEqualTo(Set.of("*/*"));
+      }
+    }
+
+    assertThat(uploads).isEqualTo(WRITES_OF_CONTENT);
   }
 
   @Test
@@ -392,7 +423,7 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(17).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(22).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
 

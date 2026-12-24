@@ -7,12 +7,16 @@ import static io.github.vadimbabich.workspace.folders.Refusals.refused;
 import io.github.vadimbabich.workspace.domain.Node;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
+import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
 
 @Service
 class ItemCopyService {
+
+  private static final String BYTES_OF_A_VERSION = "version_company_id_blob_id_fkey";
 
   private final NodeRepository nodes;
   private final VersionRepository versions;
@@ -35,7 +39,7 @@ class ItemCopyService {
 
     return readableFile(caller, fileId)
         .delayUntil(_ -> writableFolder(caller, folderId))
-        .delayUntil(_ -> heldLiveFolder(caller, folderId))
+        .delayUntil(_ -> writableFolders.heldFolderNamedInTheBody(caller, folderId))
         .flatMap(sourceFile -> copied(caller, sourceFile, requested))
         .delayUntil(_ -> stillReadableFile(caller, fileId))
         .delayUntil(_ -> stillWritableFolder(caller, folderId))
@@ -59,7 +63,7 @@ class ItemCopyService {
 
   private Mono<VisibleNode> writableFolder(Caller caller, long folderId) {
     return writableFolders.folder(caller, folderId)
-        .switchIfEmpty(refusedFolder());
+        .switchIfEmpty(NewFolderReference.refused());
   }
 
   // Not redundant: the insert may wait for another transaction, and only a later statement sees a policy lowered
@@ -70,12 +74,6 @@ class ItemCopyService {
 
   private Mono<VisibleNode> stillWritableFolder(Caller caller, long folderId) {
     return writableFolder(caller, folderId);
-  }
-
-  private Mono<Boolean> heldLiveFolder(Caller caller, long folderId) {
-    return nodes.holdLiveFolder(caller.companyId(), folderId)
-        .filter(Boolean::booleanValue)
-        .switchIfEmpty(refusedFolder());
   }
 
   private Mono<Long> copied(Caller caller, Node sourceFile, RequestedCopy requested) {
@@ -89,10 +87,17 @@ class ItemCopyService {
   // Nothing for a file without a version, which only a writer in SQL leaves behind.
   private Mono<Void> givenTheCurrentContentOf(Node sourceFile, long copyId, Caller caller) {
     return versions.currentOf(sourceFile.companyId(), idOf(sourceFile))
-        .flatMap(currentVersion -> versions.add(currentVersion.sharedWith(copyId, caller.sub())));
+        .flatMap(currentVersion -> versions.add(currentVersion.sharedWith(copyId, caller.sub())))
+        .onErrorMap(ItemCopyService::isDeletionOfTheBytes, ItemCopyService::missingSource);
   }
 
-  private static <T> Mono<T> refusedFolder() {
-    return Mono.error(NewFolderReference::missing);
+  // The source was purged for good, and its bytes with it, while the copy was made.
+  private static boolean isDeletionOfTheBytes(Throwable failure) {
+    return failure instanceof DataIntegrityViolationException violation
+        && BYTES_OF_A_VERSION.equals(NameRefusals.constraintBrokenBy(violation));
+  }
+
+  private static ProblemConditionException missingSource(Throwable violation) {
+    return new ProblemConditionException(ProblemCondition.ITEM_NOT_FOUND, violation);
   }
 }

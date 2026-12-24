@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.folders;
 
 import static io.github.vadimbabich.workspace.folders.Nodes.idOf;
+import static io.github.vadimbabich.workspace.folders.Refusals.grantedOrRefused;
 import static io.github.vadimbabich.workspace.folders.Refusals.refused;
 
 import io.github.vadimbabich.workspace.domain.Node;
@@ -19,42 +20,55 @@ class ItemService {
 
   private final NodeRepository nodes;
   private final VersionRepository versions;
+  private final LiveItems liveItems;
 
-  ItemService(NodeRepository nodes, VersionRepository versions) {
+  ItemService(NodeRepository nodes, VersionRepository versions, LiveItems liveItems) {
     this.nodes = nodes;
     this.versions = versions;
+    this.liveItems = liveItems;
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   Mono<ReadItem> itemById(Caller caller, long itemId) {
-    return visibleItemOrNotFound(caller, itemId)
+    return liveItems.visibleItemOrNotFound(caller, itemId)
         .flatMap(visibleItem -> describedFor(caller.companyId(), visibleItem));
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   Mono<Page<VersionEntry>> versionsOf(Caller caller, long fileId, Pageable pageRequest) {
-    return visibleItemOrNotFound(caller, fileId)
-        .flatMap(visibleItem -> versionsOfAReadableFile(caller.companyId(), visibleItem, pageRequest));
+    return liveItems.visibleItemOrNotFound(caller, fileId)
+        .flatMap(ItemService::readableFileOrRefused)
+        .flatMap(_ -> versions.newestFirst(caller.companyId(), fileId, pageRequest));
   }
 
-  private Mono<VisibleNode> visibleItemOrNotFound(Caller caller, long itemId) {
-    return nodes.visibleItem(caller.companyId(), itemId)
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  Mono<ServedContent> currentContentOf(Caller caller, long fileId) {
+    return liveItems.visibleItemOrNotFound(caller, fileId)
+        .flatMap(ItemService::readableFileOrRefused)
+        .flatMap(file -> served(file, versions.currentContentOf(caller.companyId(), fileId)));
+  }
+
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  Mono<ServedContent> contentOf(Caller caller, long fileId, long versionId) {
+    return liveItems.visibleItemOrNotFound(caller, fileId)
+        .flatMap(ItemService::readableFileOrRefused)
+        .flatMap(file -> served(file, versions.contentOf(caller.companyId(), fileId, versionId)));
+  }
+
+  private static Mono<ServedContent> served(Node file, Mono<VersionContent> versionContent) {
+    return versionContent
+        .map(content -> new ServedContent(file.name(), content.version(), content.blob()))
         .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND));
   }
 
-  private Mono<Page<VersionEntry>> versionsOfAReadableFile(
-      long companyId, VisibleNode visibleItem, Pageable pageRequest) {
+  private static Mono<Node> readableFileOrRefused(VisibleNode visibleItem) {
     Node item = visibleItem.node();
 
     if (item.isFolder()) {
       return refused(ProblemCondition.ITEM_NOT_FOUND);
     }
 
-    if (!Boolean.TRUE.equals(visibleItem.capabilities().canRead())) {
-      return refused(ProblemCondition.PERMISSION_DENIED);
-    }
-
-    return versions.newestFirst(companyId, idOf(item), pageRequest);
+    return grantedOrRefused(visibleItem.capabilities().canRead(), item);
   }
 
   private Mono<ReadItem> describedFor(long companyId, VisibleNode visibleItem) {

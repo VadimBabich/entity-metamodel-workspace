@@ -32,12 +32,12 @@ class ItemWriteService {
 
   @Transactional
   Mono<ReadItem> createFolderIn(Caller caller, long folderId, ItemName name) {
-    return writableFolder(caller, folderId)
+    return writableFolders.folderOrNotFound(caller, folderId)
         .delayUntil(_ -> nodes.holdTreeShapeOf(caller.companyId()))
         .flatMap(_ -> nodes.depthOf(caller.companyId(), folderId))
         .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND))
         .delayUntil(this::aboveTheGreatestDepthOrRefused)
-        .delayUntil(_ -> heldLiveFolder(caller, folderId))
+        .delayUntil(_ -> writableFolders.heldLiveFolder(caller, folderId))
         .flatMap(_ -> insertedFolder(caller, folderId, name))
         .delayUntil(_ -> stillWritableFolder(caller, folderId))
         .flatMap(createdFolderId -> items.itemById(caller, createdFolderId));
@@ -74,19 +74,10 @@ class ItemWriteService {
         .defaultIfEmpty(Optional.empty());
   }
 
-  private Mono<Void> heldLiveFolder(Caller caller, long folderId) {
-    return confirmedOr(nodes.holdLiveFolder(caller.companyId(), folderId), ProblemCondition.ITEM_NOT_FOUND);
-  }
-
   private Mono<Long> insertedFolder(Caller caller, long folderId, ItemName name) {
     Mono<Long> insertedFolderId = nodes.insertFolder(caller.companyId(), folderId, name, caller.sub());
 
     return NameRefusals.translated(insertedFolderId, folderId, name.text());
-  }
-
-  private Mono<VisibleNode> writableFolder(Caller caller, long folderId) {
-    return writableFolders.folder(caller, folderId)
-        .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND));
   }
 
   private Mono<ReadItem> writableItem(Caller caller, long itemId) {
@@ -101,7 +92,7 @@ class ItemWriteService {
   }
 
   private Mono<VisibleNode> stillWritableFolder(Caller caller, long folderId) {
-    return writableFolder(caller, folderId);
+    return writableFolders.folderOrNotFound(caller, folderId);
   }
 
   private Mono<Long> stillWritableRoot(Caller caller) {

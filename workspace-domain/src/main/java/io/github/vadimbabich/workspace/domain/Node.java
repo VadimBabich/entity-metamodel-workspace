@@ -44,20 +44,33 @@ public record Node(
   public static Node newFolder(long companyId, long parentId, String name, String creator) {
     UserMetadata noMetadata = new UserMetadata(Map.of());
 
-    return new Node(
-        null, companyId, parentId, FOLDER, name, NO_SIZE, NO_MEDIA_KIND, null, noMetadata, creator, creator,
-        null, null, null, null, null, null, null, null, null, null);
+    return unsaved(companyId, parentId, FOLDER, name, NO_SIZE, NO_MEDIA_KIND, null, noMetadata, creator);
+  }
+
+  public static Node newFile(
+      long companyId, long parentId, String name, long sizeBytes, short mediaKind, String contentType,
+      String creator) {
+    UserMetadata noMetadata = new UserMetadata(Map.of());
+
+    return unsaved(companyId, parentId, FILE, name, sizeBytes, mediaKind, contentType, noMetadata, creator);
   }
 
   /** The copier becomes creator and owner; the source's times and last modifier are not taken over. */
   public static Node newCopyOf(Node sourceFile, long folderId, String name, String copier) {
-    return new Node(
-        null, sourceFile.companyId(), folderId, FILE, name, sourceFile.sizeBytes(), sourceFile.mediaKind(),
-        sourceFile.contentType(), sourceFile.userMetadata(), copier, copier,
-        null, null, null, null, null, null, null, null, null, null);
+    return unsaved(
+        sourceFile.companyId(), folderId, FILE, name, sourceFile.sizeBytes(), sourceFile.mediaKind(),
+        sourceFile.contentType(), sourceFile.userMetadata(), copier);
   }
 
   public boolean isFolder() {
     return kindRank == FOLDER;
+  }
+
+  private static Node unsaved(
+      long companyId, long parentId, short kindRank, String name, long sizeBytes, short mediaKind,
+      @Nullable String contentType, UserMetadata userMetadata, String creator) {
+    return new Node(
+        null, companyId, parentId, kindRank, name, sizeBytes, mediaKind, contentType, userMetadata, creator, creator,
+        null, null, null, null, null, null, null, null, null, null);
   }
 }

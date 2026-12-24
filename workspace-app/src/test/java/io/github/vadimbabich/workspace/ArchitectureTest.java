@@ -137,6 +137,12 @@ class ArchitectureTest {
       .because("the application is reactive end to end; Flyway's JDBC connection is configuration, not code");
 
   @ArchTest
+  static final ArchRule onlyTheStoreKnowsItsClient = noClasses()
+      .that().resideOutsideOfPackage(WORKSPACE + ".store")
+      .should().dependOnClassesThat().resideInAPackage("software.amazon.awssdk..")
+      .because("timeouts, limits and the translation of the store's failures are decided in one place");
+
+  @ArchTest
   static final ArchRule theFrameworkSubscribes = noClasses()
       .should().callMethodWhere(callTo(Publisher.class, "subscribe|subscribeWith"))
       .because("a pipeline is composed and returned to WebFlux; a detached subscription cannot be cancelled");

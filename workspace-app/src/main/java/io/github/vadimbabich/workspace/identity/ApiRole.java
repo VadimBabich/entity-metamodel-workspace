@@ -1,16 +1,17 @@
 package io.github.vadimbabich.workspace.identity;
 
+import io.github.vadimbabich.workspace.config.RoleNames;
 import java.util.Collection;
 import org.springframework.security.core.GrantedAuthority;
 
 // Each role includes the ones before it. A caller's level is the highest role held, 0 for none.
 enum ApiRole {
 
-  LIST("list", 1),
-  READ("read", 2),
-  WRITE("write", 3),
-  DELETE("delete", 4),
-  ASSIGN("assign", 5);
+  LIST(RoleNames.LIST, 1),
+  READ(RoleNames.READ, 2),
+  WRITE(RoleNames.WRITE, 3),
+  DELETE(RoleNames.DELETE, 4),
+  ASSIGN(RoleNames.ASSIGN, 5);
 
   static final int NO_ROLE = 0;
 

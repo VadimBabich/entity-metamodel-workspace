@@ -15,10 +15,19 @@ public record Version(
     @Column("kind_rank") int kindRank,
     @Column("blob_id") Long blobId,
     @Column("size_bytes") long sizeBytes,
+    @Column("content_type") @Nullable String contentType,
+    @Column("media_kind") @Nullable Short mediaKind,
     @Column("author") String author,
     @Column("created_at") @Nullable Instant createdAt) {
+
+  public static Version newVersion(
+      long companyId, long fileId, long blobId, long sizeBytes, String contentType, short mediaKind, String author) {
+    return new Version(null, companyId, fileId, Node.FILE, blobId, sizeBytes, contentType, mediaKind, author, null);
+  }
+
   /** A version of another file over the same blob, so a copy stores no bytes again. */
   public Version sharedWith(long fileId, String author) {
-    return new Version(null, companyId, fileId, kindRank, blobId, sizeBytes, author, null);
+    return new Version(
+        null, companyId, fileId, kindRank, blobId, sizeBytes, contentType, mediaKind, author, null);
   }
 }

@@ -35,8 +35,8 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | `app_user` | one row per token `sub`, created on a caller's first request with an API role | the application |
 | `inactive_user` | a company's mark that a user is gone from it, by subject, with who set it | the application |
 | `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed; the application replaces an item's policies |
-| `version` | one immutable content state of a file; the newest sets the file's size and last change by trigger | the seed |
-| `blob` | one stored object's key, written once | the seed |
+| `version` | one immutable content state of a file, with the type detected in it; the newest sets the file's size, type and last change by trigger | the seed; the application adds one per upload and per copy |
+| `blob` | one stored object's key, SHA-256 and store tag, written once; several versions may share it | the seed; the application adds and deletes them |
 | `audit.record` | one row per changed item or policy: who, in which request, which columns | triggers on `node` and `acl.access_policy` |
 | `operation` | a purge accepted with 202: who asked, for which item, and how it ended | the application |
 
@@ -54,8 +54,9 @@ the company predicate every statement still carries; it cannot stop code that ru
 `node` its grants are by column: insert of what a new folder or a copied file is made of, update of
 `name`, `parent_id`, `owner`, `modified_by` and `deleted_at`. It cannot delete an item, nor create
 companies. It adds a version without id or time and changes none; the trigger that gives the file
-the version's size runs as its owner, because the application may not write that column. It writes
-no blob. On `acl.access_policy` it inserts a policy without
+the version's size and type runs as its owner, because the application may not update those columns. It
+adds a blob, never changes one, and may delete one that no version points at; the foreign key refuses the
+rest. On `acl.access_policy` it inserts a policy without
 id or time, updates `level` and `set_by`, and deletes; a trigger refuses it any policy on a root,
 which is the company's default. It holds nothing in the schema `audit`, not even usage.
 
@@ -151,6 +152,45 @@ folder to the top level.
   file's own policy does not pass that on.
 - **A folder is refused**, 422 `copy-of-a-folder`.
 
+`POST /folders/{id}/files?name=` uploads a new file, `PUT /files/{id}/content` a new version, and
+`GET /files/{id}/content` or `GET /files/{id}/versions/{versionId}/content` downloads one.
+
+- **The body is the file, in one request.** It passes to the store as it arrives and is never held
+  whole: the store's client keeps at most 15 MiB of an upload, and an instance admits 16 uploads at once
+  (`workspace.store.uploads-at-once`); the next gets 503 with `Retry-After`. The contract gives raw bytes
+  no schema, because the generator would otherwise gather the file in memory.
+- **No transaction is open while bytes travel.** The caller and the name are checked first, so most
+  refusals come before the first byte. After the last one everything is checked again, with the
+  folder's or the file's row held, and the rows are written.
+- **Bytes first, rows second.** A refusal after the bytes arrived deletes them. A database failure
+  or a client that goes away meanwhile does not, since the rows may have been committed all the same: that
+  can leave bytes no row names, never a row without bytes. Nothing looks for such bytes yet; a warning names their key.
+- **A file holds 1 byte to 100 MB** (`workspace.uploads.max-size`). A declared length over it is refused at
+  once, an undeclared one where it passes the limit. A sender silent for 30 s
+  (`workspace.uploads.idle-timeout`) is given up; the store's own idle timeout, 20 s, must stay shorter.
+  So is an upload that takes longer than 15 minutes (`workspace.uploads.time-limit`), or a sender of a few
+  bytes at a time would hold its slot for ever. 100 MB in that time is about 120 KB/s.
+- **SHA-256** is computed on the way and kept. A `Content-Digest` or `Repr-Digest` of the request is
+  compared with it once the store has answered, and every download carries it as `Repr-Digest`.
+- **The type is detected** from the first 8 KiB, the name only telling apart formats that begin alike.
+  The type the client declares is ignored. Each version keeps its own.
+- **The version recorded last is the newest**, also when its transaction began before another's: a
+  trigger moves its time forward. `If-Match` on an upload names the current version, whose id is the
+  content's ETag, and is judged with the file's row held.
+- **PNG, JPEG, GIF, PDF and plain text are offered inline**, everything else as an attachment. Content is
+  served from the API's own origin, so every answer is sandboxed, not framed and not sniffed.
+- **One range is served**; several, or one that cannot be read, get the whole. `If-None-Match` and
+  `HEAD` are answered without asking the store. A version whose bytes the store does not hold is 404
+  `content-missing` and logged as an error.
+- **A download holds a store connection until its client has read it**, so an instance serves 32 at once
+  (`workspace.store.downloads-at-once`); the next gets 503 with `Retry-After`. With the uploads they must stay
+  fewer than `workspace.store.connections`, 50, which leaves some for deletions.
+- **A client too slow for the store's idle timeout is cut off.** The store is read in steps of about 500 KB, and
+  20 s without one end the download: measured, 25 KB/s was cut and 30 KB/s was not. The limit frees
+  the slot of a client that stands still; the rest can be fetched with a range.
+- **The store** is reached only by the package `store`. A failure is 503 `content-store-unavailable`; the
+  keys are the company's id and a random part, written only if new.
+
 `GET /items/{id}/policies` reads the policies set on the item itself, and `PUT` replaces them. Both
 need the role `assign` and the right to set the item's policies (`capabilities.assign`): who may
 set them may read them.
@@ -220,6 +260,12 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   caller's for a purge they asked for and `system:trash-purge` for one by age. Row security hides
   every company until a transaction names one, so the jobs first read which companies have work
   from two views that run as their owner and give away company ids only.
+- **Bytes go after the rows.** A purge marks the blobs of the versions it deletes, and a job
+  (`ContentPurgeSchedule`, every `workspace.trash.content-interval`, 1 min) looks at the marked ones. It
+  deletes the row, then the object, in one transaction: the foreign key keeps bytes a copy still uses and
+  holds back a copy being made, which then answers 404, and a store that fails keeps the row for the
+  next run. A store that is away ends the run; one that refuses a single object does not, and a warning
+  names the key.
 - **No check follows a purge**, as one follows a trash or a restore: nothing is left to judge, and
   while an item is in the trash nothing it is judged by can change but a policy.
 

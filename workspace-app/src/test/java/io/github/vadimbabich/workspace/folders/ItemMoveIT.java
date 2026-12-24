@@ -7,6 +7,7 @@ import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_READ
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_WRITE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswer;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswerThat;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.fileByAnother;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.rowHeldAsAnUpdateHoldsIt;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.trashing;
 import static io.github.vadimbabich.workspace.support.ListingRequests.A_TAG_OF_NO_ITEM;
@@ -78,7 +79,6 @@ class ItemMoveIT {
   private long archive;
   private long old;
 
-  // Projects holds report.pdf and Drafts, which holds Notes, which holds note.txt; Archive holds Old.
   @BeforeEach
   void seedTwoTopLevelFoldersOneHoldingAFileAndANestedFolder() {
     projects = fixtures.seedAcmeWithFolder("Projects");
@@ -256,7 +256,7 @@ class ItemMoveIT {
   @Test
   @DisplayName("an item hidden from the caller refuses the move from the trash too, so its restore stays out of reach")
   void aHiddenItemInTheTrashRefusesTheMoveIntoTheCallersOwnFolder() {
-    fixtures.run("update node set owner = '%s' where node_id = %d".formatted(ALICE, archive));
+    fixtures.ownedBy(archive, ALICE);
     fixtures.writePolicy(notes, EVERYONE, LEVEL_NONE);
     fixtures.trash(notes);
 
@@ -362,7 +362,7 @@ class ItemMoveIT {
   @Test
   @DisplayName("a move that would hide the item from the caller, who reached it as its folder's owner, is refused")
   void aMoveThatWouldHideTheItemFromTheCallerIsRefused() {
-    fixtures.run("update node set owner = '%s' where node_id = %d".formatted(ALICE, projects));
+    fixtures.ownedBy(projects, ALICE);
     fixtures.writePolicy(report, EVERYONE, LEVEL_NONE);
 
     expectProblem(moveOf(report, archive), HttpStatus.FORBIDDEN, PERMISSION_DENIED);
@@ -424,10 +424,7 @@ class ItemMoveIT {
   @Test
   @DisplayName("a policy lowered on the new folder while the move waits for another's uncommitted item of that name")
   void aPolicyLoweredOnTheNewFolderWhileTheMoveWaitsForTheNameLeavesTheItemWhereItIs() {
-    String sameNameByAnother = """
-        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
-        values (1, %d, 1, 'report.pdf', 'seed', 'seed')
-        """.formatted(archive);
+    String sameNameByAnother = fileByAnother(archive, "report.pdf");
 
     expectOnceTheOtherRolledBack(
         sameNameByAnother, fixtures.policyWritten(archive, EVERYONE, LEVEL_READ), () -> moveOf(report, archive));

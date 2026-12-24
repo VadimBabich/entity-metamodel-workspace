@@ -16,20 +16,8 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 ```
 
 `smoke-test.sh` starts everything, seeds the demonstration data and checks the stack end to end:
-
-- each user sees exactly the folders and capabilities their policies and role allow;
-- refusals and hiding work: 403 without a role, 404 for another company's or a hidden folder;
-- paging by cursor, the subtree and the folder tree;
-- a folder created, renamed under its ETag and refused under a stale one;
-- that rename recorded in the audit table under the caller and the request's trace id;
-- the folder refused to erin's `write` role, trashed by frank, listed in erin's trash and restored by her;
-- a folder refused to erin's `write` role, moved and renamed by frank, and refused a place below itself;
-- a folder's policies refused to frank, its owner without the `assign` role, set by alice, and removed again;
-- a file copied by erin into a folder, refused a second time under the same name, and a folder refused a copy;
-- a trashed folder with content purged by frank through the purge job, and an empty one purged at once;
-- ECS log lines, including the refusal of a disabled user;
-- the management scrape, Prometheus evaluating the alert rules, and every dashboard query returning a series
-  (`check-dashboard-targets.sh`, which also runs on its own against a started stack).
+identities, access, writes, file contents, purging, logs, metrics, alert rules and dashboards.
+`check-dashboard-targets.sh` also runs on its own against a started stack.
 
 `perf-smoke.sh` then runs k6 against the stack, with load and failure threshold in `perf/smoke.js`;
 it prints the 95th percentile but never fails on it. CI runs both on every push.
@@ -42,24 +30,20 @@ The realm `workspace` is imported from `keycloak/import/workspace-realm.json`. I
 - `workspace-ui`: public, authorization code with PKCE, for the future UI;
 - `workspace-dev-cli`: password grant, for `curl` against the local stack only.
 
-No client has a secret or a service account: the application never calls the Admin API, and Guards
-refuses a realm file that adds either.
+No client has a secret or a service account: the application never calls the Admin API.
 
 A token carries `sub`, `preferred_username`, `email`, the audience `workspace-api`, `azp`, exactly
-one `organization` alias, and the API's roles under `resource_access.workspace-api.roles`. The
-only realm role a token may carry is `company-admin`, under `realm_access.roles`: the realm maps
-no other to the two clients. The roles `list`, `read`, `write`, `delete` and `assign` each include the ones before.
-Keycloak expands them into the token and the application reads only what the token lists, so a user
-given `assign` holds all five (`check-identity.sh` asserts this).
+one `organization` alias, the API's roles under `resource_access.workspace-api.roles`, and at most
+one realm role, `company-admin`, under `realm_access.roles`. The roles `list`, `read`, `write`,
+`delete` and `assign` each include the ones before. Keycloak expands them; the application reads only
+what the token lists.
 
 The application accepts tokens issued to `workspace-ui` and `workspace-dev-cli` only
-(`workspace.identity.tokens.authorized-parties`); both map exactly the five roles, `stand-in` and
-`company-admin`. That keeps out
-other clients of the realm, but not a program holding a user's password, which is why
-`workspace-dev-cli` exists only here.
+(`workspace.identity.tokens.authorized-parties`). That keeps out other clients of the realm, but not
+a program holding a user's password, which is why `workspace-dev-cli` exists only here.
 
-Guards refuses a realm file whose default role gives every user `company-admin`, `assign` or
-`stand-in`.
+Guards refuses a realm file that adds a client secret or a service account, or whose default role
+gives every user `company-admin`, `assign` or `stand-in`.
 
 | User | Organization | Roles |
 |---|---|---|
@@ -75,13 +59,12 @@ Guards refuses a realm file whose default role gives every user `company-admin`,
 Every password equals the user name; every address is `<user>@example.org`. `check-identity.sh`
 asserts all of this against a running Keycloak.
 
-The realm file defines every client scope it uses, built-ins included, because an export that
-defines any scope gets none of the built-ins. They are copied from Keycloak 26.8.2, so compare them
-on a Keycloak upgrade. Never commit an export made by the server: it carries the realm's private
-keys, which the secret scan misses; Guards refuses it.
+The realm file copies Keycloak 26.8.2's built-in client scopes, because an import that defines any
+scope gets none of them; compare them on a Keycloak upgrade. Never commit an export made by the
+server: it carries the realm's private keys, which the secret scan misses; Guards refuses it.
 
-`KC_HOSTNAME` is `http://localhost:8180`, so every token carries that issuer, whether requested from
-a browser or a container.
+`KC_HOSTNAME` is `http://localhost:8180`, so a token requested from a container carries the same
+issuer as one from a browser.
 
 ### Applying an edit to the realm file
 
@@ -108,9 +91,8 @@ integration tests run the same file.
 | `workspace_app` | the application | `USAGE` on `public` and what each migration grants; owns nothing |
 
 Neither is a superuser; the image's `workspace` superuser only runs the script. `application.yaml`
-defaults to both roles and their passwords, so `java -jar` against this stack needs no database
-settings. It does need a cursor signing key of at least 32 bytes, which has no default, for example
-`CURSOR_KEY=workspace-cursor-key-local-development-only`.
+defaults to both roles and their passwords, so `java -jar` needs only `CURSOR_KEY` set
+([how](../../README.md#run-it)).
 
 ## Demonstration data
 
@@ -132,37 +114,33 @@ folders:
 - `unshared`, owned by carol and hidden from everyone else.
 
 globex gets `globex-projects`, owned by bob. Each folder holds a subfolder and two files with one
-version each; nothing writes bytes yet, so storage keys name no object. `smoke-test.sh` runs both
-seeds. It also has erin create a folder `smoke-test` in `projects`, rename it and rename it back,
-frank trash it and erin restore it, so that folder stays after a run. The folder `smoke-purge` it
-creates, in which frank moves a folder, erin copies a file and whose policies alice sets and removes,
-is purged before the run ends.
+version each; their storage keys name no object, so downloading them answers 404 `content-missing`.
+
+`smoke-test.sh` runs both seeds and leaves a folder `smoke-test` in `projects`.
 
 ## Alert rules
 
-`prometheus/rules/workspace.yml` is the one rule source: `WorkspaceScrapeDown` (no scrape of the
-`workspace` job for a minute) and `WorkspaceDatabasePoolExhausted` (requests waiting for a database
-connection for two minutes). A firing alert shows under Prometheus → Alerts only; nothing is sent.
-The dashboard's coloured tiles name their rule and link to it. `workspace.test.yml` beside it holds
-the rules' unit tests, run with the configuration check by `.github/scripts/check-prometheus-rules.sh`.
+`prometheus/rules/workspace.yml` holds `WorkspaceScrapeDown` (no scrape for a minute) and
+`WorkspaceDatabasePoolExhausted` (requests waiting for a connection for two minutes). A firing alert
+shows under Prometheus → Alerts only; nothing is sent. `.github/scripts/check-prometheus-rules.sh`
+runs the unit tests in `workspace.test.yml`.
 
 ## Ports
 
 PostgreSQL is published on 15432 so it does not collide with a local one (`WORKSPACE_DB_PORT`).
 
 The application serves the API on 8080 and management (health, info, the scrape) on 9091. Compose
-publishes 8080 only, so `localhost:8080/actuator/*` answers 404; Prometheus scrapes `app:9091`
-inside the network. Started on the host with `java -jar`, the application serves management on
-`localhost:9091`, which the `workspace-host` scrape job reads (`MANAGEMENT_PORT`).
+publishes 8080 only; Prometheus scrapes `app:9091` inside the network. Started with `java -jar`, the
+application serves management on `localhost:9091` (`MANAGEMENT_PORT`), which the `workspace-host`
+scrape job reads.
 
 ## Volumes from an older version
 
 `down -v` resets everything, but removes the application's database too. The cases below need less.
 
-**No database roles.** The roles script runs only on an empty data directory, so an older volume has
-neither role and the application fails at start-up. Remove that volume together with the `app`
-container, whose image holds the old jar, and `prometheus`, which keeps the scrape configuration it
-started with:
+**No database roles.** The roles script runs only on an empty data directory, so with an older volume
+the application fails at start-up. Remove the volume, the `app` container, whose image holds the old
+jar, and `prometheus`, which keeps its old scrape configuration:
 
 ```bash
 docker compose -f deploy/compose/compose.yaml --profile app --profile observability rm -sf postgres app prometheus

@@ -130,8 +130,7 @@ class UserStatusIT {
   @Test
   @DisplayName("two administrators marking one user at once are both answered, and one mark is kept")
   void twoMarksOfOneUserAtOnceLeaveOne() {
-    String markOfTheOther =
-        "insert into inactive_user (company_id, sub, marked_by) values (1, '%s', 'another')".formatted(ALICE);
+    String markOfTheOther = FixtureDatabase.markingInactive(ALICE, "another");
 
     Mono<HttpStatus> answer = fixtures.answeredOnceTheOtherCommitted(
         markOfTheOther, () -> statusOf(statusChangeBy(acmeAdministrator(), userStatusChange(ALICE, "INACTIVE"))));

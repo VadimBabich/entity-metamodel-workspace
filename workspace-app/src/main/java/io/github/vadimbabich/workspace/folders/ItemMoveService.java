@@ -20,13 +20,16 @@ class ItemMoveService {
   private final NodeRepository nodes;
   private final ItemService items;
   private final WritableFolders writableFolders;
+  private final LiveItems liveItems;
   private final FolderProperties folders;
 
   ItemMoveService(
-      NodeRepository nodes, ItemService items, WritableFolders writableFolders, FolderProperties folders) {
+      NodeRepository nodes, ItemService items, WritableFolders writableFolders, LiveItems liveItems,
+      FolderProperties folders) {
     this.nodes = nodes;
     this.items = items;
     this.writableFolders = writableFolders;
+    this.liveItems = liveItems;
     this.folders = folders;
   }
 
@@ -51,8 +54,8 @@ class ItemMoveService {
   private Mono<Long> destinationHeldWithTheItem(Caller caller, Node item, Destination destination) {
     return writableDestination(caller, destination)
         .delayUntil(_ -> heldAgainstOtherFolderMoves(item))
-        .delayUntil(folderId -> heldLiveFolder(caller, folderId))
-        .delayUntil(_ -> heldLiveItem(caller, idOf(item)));
+        .delayUntil(folderId -> writableFolders.heldFolderNamedInTheBody(caller, folderId))
+        .delayUntil(_ -> liveItems.heldLiveItem(caller, idOf(item)));
   }
 
   private Mono<Long> writableDestination(Caller caller, Destination destination) {
@@ -60,7 +63,7 @@ class ItemMoveService {
       case AtTopLevel _ -> writableFolders.root(caller);
       case InFolder(long folderId) -> writableFolders.folder(caller, folderId)
           .map(writableFolder -> idOf(writableFolder.node()))
-          .switchIfEmpty(refusedDestination());
+          .switchIfEmpty(NewFolderReference.refused());
     };
   }
 
@@ -77,16 +80,6 @@ class ItemMoveService {
     }
 
     return nodes.holdFolderMovesOf(item.companyId());
-  }
-
-  private Mono<Boolean> heldLiveFolder(Caller caller, long folderId) {
-    return nodes.holdLiveFolder(caller.companyId(), folderId)
-        .filter(Boolean::booleanValue)
-        .switchIfEmpty(refusedDestination());
-  }
-
-  private Mono<Void> heldLiveItem(Caller caller, long itemId) {
-    return confirmedOr(nodes.holdLiveItem(caller.companyId(), itemId), ProblemCondition.ITEM_NOT_FOUND);
   }
 
   private Mono<Void> judgedAndMoved(Caller caller, long itemId, long folderId, ItemMove move) {
@@ -145,9 +138,5 @@ class ItemMoveService {
   private Mono<ReadItem> stillVisibleItem(Caller caller, long itemId) {
     return confirmedOr(nodes.isVisibleItem(caller.companyId(), itemId), ProblemCondition.PERMISSION_DENIED)
         .then(Mono.defer(() -> items.itemById(caller, itemId)));
-  }
-
-  private static <T> Mono<T> refusedDestination() {
-    return Mono.error(NewFolderReference::missing);
   }
 }

@@ -37,10 +37,10 @@
   <properties>
     <java.version>25</java.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <!-- Reproducible builds; the release workflow does not exist, so this stays fixed. -->
+    <!-- Fixed, for reproducible builds: no release workflow sets it. -->
     <project.build.outputTimestamp>2026-11-13T00:00:00Z</project.build.outputTimestamp>
 
-    <!-- The library under demonstration, consumed from Maven Central exactly as an adopter would. -->
+    <!-- From Maven Central, as an adopter would consume it; never a local build. -->
     <entity-metamodel.version>2.0.0-RC1</entity-metamodel.version>
 
     <openapi-generator.version>7.28.0</openapi-generator.version>
@@ -48,6 +48,8 @@
     <swagger-ui.version>5.36.0</swagger-ui.version>
     <jackson-databind-nullable.version>0.2.13</jackson-databind-nullable.version>
     <scram.version>3.4</scram.version>
+    <aws-sdk.version>2.61.2</aws-sdk.version>
+    <tika.version>4.3.0</tika.version>
     <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
     <jacoco.version>0.8.16</jacoco.version>
     <pitest.version>1.30.2</pitest.version>
@@ -64,6 +66,18 @@
         <version>${entity-metamodel.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>software.amazon.awssdk</groupId>
+        <artifactId>bom</artifactId>
+        <version>${aws-sdk.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tika</groupId>
+        <artifactId>tika-core</artifactId>
+        <version>${tika.version}</version>
       </dependency>
       <dependency>
         <groupId>io.github.vadimbabich.workspace</groupId>
@@ -140,9 +154,8 @@
             </compilerArgs>
           </configuration>
         </plugin>
-        <!-- The analysis runs in contract and domain. The application declares the plugin only to resolve
-             Mockito's jar and switches the analysis off, because its starters are declared on purpose and used
-             only transitively. -->
+        <!-- The application switches the analysis off: its starters are used only transitively. It declares the
+             plugin to resolve Mockito's jar. -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-dependency-plugin</artifactId>
@@ -158,9 +171,8 @@
             </execution>
           </executions>
         </plugin>
-        <!-- Mockito attaches itself at run time otherwise, which the JDK will refuse in a future release. The jar's
-             path is defined by the dependency plugin's properties goal in each module that has tests; @{argLine} is
-             JaCoCo's agent, which JaCoCo sets to empty when it is skipped. -->
+        <!-- Without the agent Mockito attaches itself at run time, which a future JDK will refuse. Its path comes from
+             the dependency plugin's properties goal in each module with tests; @{argLine} is JaCoCo's agent. -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
@@ -173,8 +185,8 @@
           <artifactId>maven-failsafe-plugin</artifactId>
           <configuration>
             <argLine>@{argLine} ${mockito.agent}</argLine>
-            <!-- Bounds the whole integration-test JVM, every IT together, not one test: raise it before the suite
-                 nears it. It kills a hung JVM with its report written, well before the 30-minute CI job timeout. -->
+            <!-- Bounds a whole test JVM, not one test: raise it before the suite nears it. A hung JVM is killed with
+                 its report written, before the 30-minute CI job timeout. -->
             <forkedProcessTimeoutInSeconds>600</forkedProcessTimeoutInSeconds>
           </configuration>
         </plugin>

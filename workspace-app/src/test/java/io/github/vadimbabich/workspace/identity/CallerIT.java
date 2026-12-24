@@ -184,8 +184,7 @@ class CallerIT {
   @Test
   void aUserMarkedInactiveInTheTokensCompanyIsRefused() {
     currentCallerAs(TestCallers.memberOf(ACME, ALICE)).expectStatus().isOk();
-    fixtures.run("insert into inactive_user (company_id, sub, marked_by) values (1, '%s', 'administrator')"
-        .formatted(ALICE));
+    fixtures.markInactive(ALICE);
 
     currentCallerAs(TestCallers.memberOf(ACME, ALICE))
         .expectStatus().isEqualTo(HttpStatus.UNAUTHORIZED)
