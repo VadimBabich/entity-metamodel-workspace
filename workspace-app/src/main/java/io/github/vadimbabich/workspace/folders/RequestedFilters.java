@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.folders;
 import io.github.vadimbabich.workspace.contract.model.MediaKind;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.MetadataPair;
+import io.github.vadimbabich.workspace.query.TagFilter;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.time.Instant;
@@ -25,7 +26,12 @@ record RequestedFilters(
     @Nullable List<@Nullable String> contentTypes,
     @Nullable List<@Nullable String> contentTypePrefixes,
     @Nullable List<@Nullable String> metadata,
-    @Nullable Boolean hasThumbnail) {
+    @Nullable Boolean hasThumbnail,
+    @Nullable List<@Nullable String> tagsAllOf,
+    @Nullable List<@Nullable String> tagsAnyOf,
+    @Nullable Boolean untagged) {
+
+  private static final int ANY_LENGTH = Integer.MAX_VALUE;
 
   ListingFilters toListingFilters() {
     return new ListingFilters(
@@ -40,7 +46,32 @@ record RequestedFilters(
         lowerCased(contentTypePrefixes),
         searchText,
         metadataPairs(),
-        withThumbnailOnly());
+        withThumbnailOnly(),
+        tagFilter());
+  }
+
+  // Untagged beside a tag would match nothing, so it is refused.
+  private TagFilter tagFilter() {
+    List<String> allOf = tagNames(tagsAllOf);
+    List<String> anyOf = tagNames(tagsAnyOf);
+    boolean withoutTags = isAskedFor(untagged);
+
+    if (withoutTags && !(allOf.isEmpty() && anyOf.isEmpty())) {
+      throw new ProblemConditionException(ProblemCondition.INVALID_REQUEST);
+    }
+
+    return new TagFilter(allOf, anyOf, withoutTags);
+  }
+
+  // A name longer than a tag's may be is no mistake here: it matches nothing.
+  private static List<String> tagNames(@Nullable List<@Nullable String> requestedNames) {
+    List<String> names = new ArrayList<>();
+
+    for (String requestedName : givenElementsOf(requestedNames)) {
+      names.add(TagName.typed(requestedName, ANY_LENGTH).text());
+    }
+
+    return List.copyOf(names);
   }
 
   private boolean withThumbnailOnly() {

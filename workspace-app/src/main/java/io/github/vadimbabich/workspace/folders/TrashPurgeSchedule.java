@@ -27,7 +27,8 @@ class TrashPurgeSchedule {
 
   private static final String DEADLOCK_DETECTED = "40P01";
   private static final String CONNECTION_FAILURE = "08006";
-  private static final Set<String> INTERRUPTIONS = Set.of(DEADLOCK_DETECTED, CONNECTION_FAILURE);
+  private static final Set<String> INTERRUPTIONS = Set.of(
+      DEADLOCK_DETECTED, CONNECTION_FAILURE, BusyTags.LOCK_NOT_AVAILABLE);
 
   private static final Logger LOG = LoggerFactory.getLogger(TrashPurgeSchedule.class);
 
@@ -122,7 +123,7 @@ class TrashPurgeSchedule {
         .addKeyValue("nodeId", pendingPurge.itemId())
         .addKeyValue("error.type", () -> interruption.getClass().getName())
         .addKeyValue("error.message", interruption::toString)
-        .log("An accepted purge met a deadlock or lost its connection; it stays pending until the next run");
+        .log("An accepted purge was interrupted; it stays pending until the next run");
 
     return Mono.empty();
   }
@@ -151,7 +152,19 @@ class TrashPurgeSchedule {
 
   private Mono<Boolean> purgedOrLeft(PurgeableItem expiredItem, Instant trashedBefore) {
     return sweep.purgeExpired(expiredItem, trashedBefore)
+        .onErrorResume(TrashPurgeSchedule::isInterruption, failure -> leftForTheNextRun(expiredItem, failure))
         .onErrorResume(failure -> leftInTheTrash(expiredItem, failure));
+  }
+
+  private static Mono<Boolean> leftForTheNextRun(PurgeableItem expiredItem, Throwable interruption) {
+    LOG.atWarn()
+        .addKeyValue("companyId", expiredItem.companyId())
+        .addKeyValue("nodeId", expiredItem.nodeId())
+        .addKeyValue("error.type", () -> interruption.getClass().getName())
+        .addKeyValue("error.message", interruption::toString)
+        .log("The purge of an expired item was interrupted; it stays in the trash until the next run");
+
+    return Mono.just(false);
   }
 
   private static Mono<Boolean> leftInTheTrash(PurgeableItem expiredItem, Throwable failure) {

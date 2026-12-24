@@ -205,6 +205,31 @@ if thumbnail is None:
 print("%dx%d" % (thumbnail["width"], thumbnail["height"]))
 '
 
+# stdin: an item's tags. Prints the id of the tag of the given name, which must be the only tag.
+readonly ID_OF_THE_ONLY_TAG='
+import json, sys
+
+wanted_name = sys.argv[1]
+tags = json.load(sys.stdin)["tags"]
+
+if len(tags) != 1 or tags[0]["name"] != wanted_name:
+    sys.exit("expected the one tag %s, found %s" % (wanted_name, json.dumps(tags)))
+
+print(tags[0]["id"])
+'
+
+# stdin: a page. Prints the names of its items on one line, separated by commas.
+readonly NAMES_ON_THE_PAGE='
+import json, sys
+
+names = []
+
+for item in json.load(sys.stdin)["items"]:
+    names.append(item["name"])
+
+print(",".join(names))
+'
+
 readonly OPERATION_STATE='
 import json, sys
 print(json.load(sys.stdin)["state"])
@@ -1387,6 +1412,90 @@ check_thumbnail() {
   log_info "erin uploads an image; the job makes its thumbnail, a PNG the item states as 256 by 128"
 }
 
+tag_setting_response() {
+  local access_token="$1"
+  local item_id="$2"
+  local tag_name="$3"
+
+  api_write POST "${access_token}" "/api/v1/items/${item_id}/tags" 'application/json' "{\"name\": \"${tag_name}\"}"
+}
+
+names_listed_at() {
+  local username="$1"
+  local access_token="$2"
+  local path="$3"
+  local page
+  local names
+
+  page="$(page_at "${username}" "${access_token}" "${path}")"
+
+  if ! names="$(printf '%s' "${page}" | python3 -c "${NAMES_ON_THE_PAGE}")"; then
+    fail "${username}'s page at ${path} holds no list of named items; the reason is above"
+  fi
+
+  printf '%s' "${names}"
+}
+
+# check_purge removes the tagged folder. The tag's name is this run's own, so a tag left behind breaks no later run.
+check_tags() {
+  local projects_id="$1"
+  local erin_token="$2"
+  local frank_token
+  local dave_token
+  local folder_id
+  local tag_name="Smoke-$$"
+  local same_tag_in_capitals="SMOKE-$$"
+  local api_response
+  local tag_id
+  local listed_names
+  local response_status
+
+  frank_token="$(token_for frank)"
+  dave_token="$(token_for dave)"
+  folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
+
+  if ! api_response="$(tag_setting_response "${dave_token}" "${folder_id}" "${tag_name}")"; then
+    fail "dave's POST of a tag did not complete"
+  fi
+  expect_status "dave's tag, holding only the read role," "$(status_of "${api_response}")" 403
+
+  if ! api_response="$(tag_setting_response "${erin_token}" "${folder_id}" "${tag_name}")"; then
+    fail "erin's POST of a tag did not complete"
+  fi
+  expect_status "erin's tag on a folder" "$(status_of "${api_response}")" 200
+
+  if ! api_response="$(tag_setting_response "${erin_token}" "${folder_id}" "${same_tag_in_capitals}")"; then
+    fail "erin's POST of the same tag in capitals did not complete"
+  fi
+  expect_status "erin's same tag in capitals" "$(status_of "${api_response}")" 200
+
+  if ! tag_id="$(body_of "${api_response}" | python3 -c "${ID_OF_THE_ONLY_TAG}" "${tag_name}")"; then
+    fail "the folder tagged twice, in two cases, does not carry the one tag as first typed; the reason is above"
+  fi
+
+  listed_names="$(names_listed_at erin "${erin_token}" \
+    "/api/v1/folders/${projects_id}/children?tag=${same_tag_in_capitals}")"
+  if [ "${listed_names}" != "${PURGED_FOLDER_NAME}" ]; then
+    fail "the children of projects carrying the tag are '${listed_names}', expected ${PURGED_FOLDER_NAME}"
+  fi
+
+  listed_names="$(names_listed_at erin "${erin_token}" "/api/v1/tags?prefix=${same_tag_in_capitals}")"
+  if [ "${listed_names}" != "${tag_name}" ]; then
+    fail "the company's tags beginning with ${same_tag_in_capitals} are '${listed_names}', expected ${tag_name}"
+  fi
+
+  response_status="$(bodiless_status DELETE "${erin_token}" "/api/v1/items/${folder_id}/tags/${tag_id}")"
+  expect_status "erin's removal of the tag" "${response_status}" 204
+
+  listed_names="$(names_listed_at erin "${erin_token}" "/api/v1/tags?prefix=${tag_name}")"
+  if [ -n "${listed_names}" ]; then
+    fail "the tag removed from its only item is still among the company's: '${listed_names}'"
+  fi
+
+  log_info "dave, holding the read role, tags nothing (403); erin tags a folder, twice in two cases for one tag, \
+finds the folder by the tag and the tag by its prefix, and removes it, which ends the tag"
+}
+
 # A run stopped half-way leaves a folder of this name: live, the next run finds and removes it; in the trash, it is in
 # nobody's way.
 check_purge() {
@@ -1493,6 +1602,7 @@ check_folder_writes() {
   check_copy "${projects_id}" "${erin_token}"
   check_content "${projects_id}" "${erin_token}"
   check_thumbnail "${projects_id}" "${erin_token}"
+  check_tags "${projects_id}" "${erin_token}"
   check_purge "${projects_id}"
 
   dave_token="$(token_for dave)"

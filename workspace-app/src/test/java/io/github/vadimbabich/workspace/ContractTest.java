@@ -41,7 +41,7 @@ class ContractTest {
   private static final String API_ID = "55c74d5c-1319-4efe-91fa-ecdd7d7159ba";
   private static final Set<String> SEARCH_PARAMETERS = Set.of(
       "sort", "q", "sizeGte", "sizeLte", "createdFrom", "createdBefore", "modifiedFrom", "modifiedBefore",
-      "mediaKind", "contentType", "contentTypePrefix", "metadata", "hasThumbnail");
+      "mediaKind", "contentType", "contentTypePrefix", "metadata", "hasThumbnail", "tag", "tagAny", "untagged");
 
   // A purge removes at once, or accepts the work for later. Content is served whole, or the range asked for.
   private static final Map<String, Integer> SUCCESSES_OF_AN_OPERATION = Map.of(
@@ -75,6 +75,11 @@ class ContractTest {
         "put /api/v1/items/{itemId}/policies",
         "put /api/v1/items/{itemId}/owner",
         "post /api/v1/items/{itemId}/copies",
+        "get /api/v1/items/{itemId}/tags",
+        "post /api/v1/items/{itemId}/tags",
+        "put /api/v1/items/{itemId}/tags",
+        "delete /api/v1/items/{itemId}/tags/{tagId}",
+        "get /api/v1/tags",
         "post /api/v1/folders/{folderId}/files",
         "get /api/v1/files/{fileId}/content",
         "put /api/v1/files/{fileId}/content",
@@ -431,7 +436,7 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(23).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(28).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
 

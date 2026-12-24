@@ -38,14 +38,17 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | `version` | one immutable content state of a file, with the type detected in it; the newest sets the file's size, type and last change by trigger | the seed; the application adds one per upload and per copy |
 | `blob` | one stored object's key, SHA-256 and store tag, written once; several versions may share it | the seed; the application adds and deletes them |
 | `rendition` | a thumbnail of one version: pending, ready with a blob of its own, or failed for good | a trigger on `version` adds it; the application reports how it came out |
-| `audit.record` | one row per changed item or policy: who, in which request, which columns | triggers on `node` and `acl.access_policy` |
+| `tag` | a label of one company: the name as first typed and its folded key, unique in the company | the application adds one with its first use; a trigger or the purge deletes it with its last link |
+| `item_tag` | one tag on one item | the application; the purge deletes an item's |
+| `audit.record` | one row per changed item, policy or tag link: who, in which request, which columns | triggers on `node`, `acl.access_policy` and `item_tag` |
 | `operation` | a purge accepted with 202: who asked, for which item, and how it ended | the application |
 
 Every table and foreign key carries `company_id`, so no row can point into another company. Trashing
 sets `deleted_at` and deletes nothing; items under a trashed folder get no access. Only a purge
 deletes rows.
 
-**Row security** on `node`, `acl.access_policy`, `version`, `blob`, `rendition` and `operation` shows the application role only the company its transaction sets, and nothing when
+**Row security** on `node`, `acl.access_policy`, `version`, `blob`, `rendition`, `tag`, `item_tag`
+and `operation` shows the application role only the company its transaction sets, and nothing when
 none is set. It backs up the company predicate every statement still carries; it cannot stop code
 that runs arbitrary SQL. `company` and `app_user` are read before the company is known, so they have
 none.
@@ -59,7 +62,8 @@ the version's size and type runs as its owner, because the application may not u
 adds a blob, never changes one, and may delete one that no version points at; the foreign key refuses the
 rest. On `acl.access_policy` it inserts a policy without
 id or time, updates `level` and `set_by`, and deletes; a trigger refuses it any policy on a root,
-which is the company's default. It holds nothing in the schema `audit`, not even usage.
+which is the company's default. It adds a tag and a link without id or time and deletes
+links; it changes neither and deletes no tag. It holds nothing in the schema `audit`, not even usage.
 
 ## Who sees what
 
@@ -145,9 +149,9 @@ folder to the top level.
 - **A copy** needs the level read on the file and write on the folder, checked before the insert
   and again after it, as for a creation. The folder's row is held; the file's is not, since
   nothing of it changes.
-- **What comes along:** the size, the content type, the media kind and the metadata, and
+- **What comes along:** the size, the content type, the media kind, the metadata and the tags, and
   one version row for the blob row of the file's current version. No bytes are stored again. The
-  copying user is its creator, its owner and the author of that version.
+  copying user is its creator, its owner, the author of that version and the setter of its tags.
 - **What stays behind:** the earlier versions, the times, and the policies. The copy has no policy
   of its own, so its folder decides who sees it; a caller who could read the file only by the
   file's own policy does not pass that on.
@@ -255,6 +259,40 @@ set them may read them.
 - **At most 100 policies on an item** through the API; SQL writers are not held to it.
 - **The company default** cannot be addressed: the root has no row in the permission view, so
   its id is 404.
+
+`GET /items/{id}/tags` reads an item's tags, `POST` sets one by name, `PUT` replaces them all and
+`DELETE /items/{id}/tags/{tagId}` removes one. `GET /tags` lists the company's, all or by a prefix.
+
+- **A tag is a row of the company**, created by its first use and deleted with its last link, by a
+  trigger. No operation creates, renames or deletes one by itself: each acts on one item and needs
+  the level write on it; reading an item's tags needs read. The names are the company's: every
+  user sees them all.
+- **`Invoice` and `invoice` are one tag**, shown as first typed: `tag.name_key` folds the name as
+  `node.name_key` does. A name is trimmed, then held to the rules of an item's name, so it holds
+  no slash, control or direction-changing character.
+- **Three limits, each a property under `workspace.tags`:** `name-length` 64 characters, `per-item`
+  20, `per-company` 10,000. Over one is 422. Both counts are exact under concurrency.
+- **Every change holds the item's row, then the company's tags** (`CompanyLocks`, a transaction
+  advisory lock of its own, `company_tags_lock`). The row makes a change wait for a trash or a
+  purge of the item. The lock makes the counts exact and keeps a tag that was found from being
+  removed, with its last link elsewhere, before it is linked. So the tag changes of one company
+  run one after the other. The trigger that removes an unused tag takes the same lock, then the
+  tag's row, and looks for links only then: a link written by SQL at the same moment is seen.
+- **The lock is waited for at most 2 s** (`lock_timeout` on `company_tags_lock`). A request that
+  does not get it answers 503 `tags-busy` with `Retry-After: 1`, and a purge by the job stays
+  pending. A request queued for longer would keep its database connection from every company.
+- **A purge removes its items' unused tags last**, after the items, so it holds the lock for its
+  commit only. The removal of 20,000 items takes seconds, and held through it the lock delayed
+  the tag changes of the company for as long: measured, 2.5 s before and 40 ms after.
+- **The tag list has its own ETag**, the hash of its ids and names. The item's representation and
+  ETag do not hold tags, so a tag change is no change of the item. `If-Match` on a replacement is
+  optional; without it the last one wins whole.
+- **Tags stay with the item** through a rename, a move, the trash and a restore. A copy gets its
+  source's, and takes the company's tag lock only when the source has tags; a purge deletes the
+  links. Each link set or removed is one audit record of subject `tag` for its item, with the tag's
+  name.
+- **The foreign keys restrict**, as everywhere: the purge function deletes an item's links before
+  the item.
 
 `DELETE /items/{id}` moves an item to the trash, `GET /trash` lists what the caller may restore, and
 `POST /trash/{id}/restoration` returns an item to its folder under its name.
@@ -377,7 +415,7 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   member such as `id` is refused too.
 - **Every change is recorded** in `audit.record`, in the transaction that makes it, so a change
   rolled back leaves no record and a record that cannot be written fails the change. Statement
-  triggers on `node` and `acl.access_policy` write one row per changed row: the company, the
+  triggers on `node`, `acl.access_policy` and `item_tag` write one row per changed row: the company, the
   actor, the request, the action and, for each recorded column that changed, its old and new
   value. Columns the database derives (size, media kind, modifier, revision, name key) are not
   recorded, and an update that changes only those writes no row.
@@ -447,6 +485,18 @@ Up to 20 string pairs per item, keys of 1–128 characters without a colon, valu
 by the database. `metadata=key:value`, up to five times, lists items holding every pair, matched by
 jsonb containment without an index. Pairs travel in the URL, so metadata is not for confidential
 data. Metadata needs `read`; creator and modifier need only `list`.
+
+### Tags
+
+`tag=name`, up to ten times, lists the items carrying every one of the tags; `tagAny=name` those
+carrying at least one; `untagged=true` those carrying none. A name matches in any case, and one
+the company has no tag for matches nothing. Like a metadata pair, a tag filter lists only items the
+caller may read: an item's tags are not told to someone who may only list it.
+
+Each tag is an `exists` subquery on the item, not a join: an item carrying two of the tags asked
+for is listed once, and a join would need `distinct`, which PostgreSQL refuses beside the order of
+the closest name. The listing still walks its order's index and probes the links for each child,
+so a filter that matches few children of a large folder reads them all.
 
 ## The subtree and the tree
 

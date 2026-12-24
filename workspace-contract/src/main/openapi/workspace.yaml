@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.37.0
+  version: 0.38.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -31,6 +31,8 @@ tags:
     description: The bytes of files.
   - name: policies
     description: Who may do what with one item.
+  - name: tags
+    description: The labels of a company and of its items.
   - name: trash
     description: Trashed items, their return and their removal for good.
   - name: operations
@@ -66,6 +68,9 @@ paths:
         - $ref: '#/components/parameters/ContentTypePrefix'
         - $ref: '#/components/parameters/MetadataFilter'
         - $ref: '#/components/parameters/HasThumbnail'
+        - $ref: '#/components/parameters/TagFilter'
+        - $ref: '#/components/parameters/TagAnyFilter'
+        - $ref: '#/components/parameters/Untagged'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -160,6 +165,9 @@ paths:
         - $ref: '#/components/parameters/ContentTypePrefix'
         - $ref: '#/components/parameters/MetadataFilter'
         - $ref: '#/components/parameters/HasThumbnail'
+        - $ref: '#/components/parameters/TagFilter'
+        - $ref: '#/components/parameters/TagAnyFilter'
+        - $ref: '#/components/parameters/Untagged'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -351,6 +359,9 @@ paths:
         - $ref: '#/components/parameters/ContentTypePrefix'
         - $ref: '#/components/parameters/MetadataFilter'
         - $ref: '#/components/parameters/HasThumbnail'
+        - $ref: '#/components/parameters/TagFilter'
+        - $ref: '#/components/parameters/TagAnyFilter'
+        - $ref: '#/components/parameters/Untagged'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -808,6 +819,245 @@ paths:
         '422':
           $ref: '#/components/responses/CopyOfAFolder'
         '503':
+          $ref: '#/components/responses/TagsBusy'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/items/{itemId}/tags:
+    get:
+      tags: [tags]
+      operationId: getItemTags
+      security:
+        - bearerAuth: [read]
+      x-spring-security-pre-authorize: "hasAuthority('read')"
+      summary: Read the tags of an item, folder or file.
+      description: >
+        Returns the item's tags in the order of their names, to a caller who may read the item. A folder's tags say
+        nothing about its contents. An item's own representation and ETag do not hold its tags; this list has an
+        ETag of its own.
+        Requires the `read` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item whose tags to read.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      responses:
+        '200':
+          description: The item's tags; none when it has none.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemTags'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      tags: [tags]
+      operationId: setItemTag
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Set one tag on an item, folder or file.
+      description: >
+        Gives the item the tag of this name, for a caller who may write the item. A name the company does not have
+        yet becomes a tag of the company, spelled as sent here; a name it has, in any case, is that tag and keeps
+        its first spelling. Setting a tag the item already has changes nothing and succeeds. The response carries
+        the new ETag of the item's tags.
+        Requires the `write` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item to tag.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      requestBody:
+        required: true
+        description: The tag's name.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewItemTag'
+      responses:
+        '200':
+          description: The item's tags with the one set, as a read of them returns them.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemTags'
+        '400':
+          $ref: '#/components/responses/InvalidTags'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/TagLimitReached'
+        '503':
+          $ref: '#/components/responses/TagsBusy'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      tags: [tags]
+      operationId: replaceItemTags
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Replace the tags of an item, folder or file.
+      description: >
+        Sets the item's tags to exactly the ones sent, in one step, for a caller who may write the item. A name
+        the company does not have yet becomes a tag of the company; a tag no item carries any more is gone. A tag
+        sent as the item already has it keeps who set it. A name sent twice, or in two spellings of one tag, counts
+        once.
+        Without If-Match the last replacement wins whole. With If-Match the replacement happens only while the
+        tags are as the caller read them. The response carries the new ETag.
+        Requires the `write` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item whose tags to replace.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - $ref: '#/components/parameters/IfMatchTags'
+      requestBody:
+        required: true
+        description: All the tags the item is to have.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewItemTags'
+      responses:
+        '200':
+          description: The item's tags as replaced, as a read of them returns them.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemTags'
+        '400':
+          $ref: '#/components/responses/InvalidTags'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '412':
+          $ref: '#/components/responses/TagsChanged'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/TagLimitReached'
+        '503':
+          $ref: '#/components/responses/TagsBusy'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/items/{itemId}/tags/{tagId}:
+    delete:
+      tags: [tags]
+      operationId: removeItemTag
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Remove one tag from an item, folder or file.
+      description: >
+        Takes the tag from the item, for a caller who may write the item. Other items keep it; a tag no item
+        carries any more is gone, and its id with it. Removing a tag the item does not have changes nothing and
+        succeeds.
+        Requires the `write` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item to take the tag from.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - name: tagId
+          in: path
+          required: true
+          description: The tag to take from the item, as a read of the item's tags names it.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      responses:
+        '204':
+          description: The item does not have the tag.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '503':
+          $ref: '#/components/responses/TagsBusy'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/tags:
+    get:
+      tags: [tags]
+      operationId: listTags
+      security:
+        - bearerAuth: [read]
+      x-spring-security-pre-authorize: "hasAuthority('read')"
+      summary: List the tags of the caller's company.
+      description: >
+        Returns the company's tags in the order of their names, all or those that begin with a prefix, to complete
+        a name while it is typed. Every user of the company sees every name, also of tags on items they may not
+        see, so a tag's name is not for confidential data. How many items carry a tag is not told.
+        Requires the `read` role.
+      parameters:
+        - name: prefix
+          in: query
+          required: false
+          description: Lists only the tags whose name begins with this text, in any case.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+            pattern: '^[^\u0000]+$'
+        - $ref: '#/components/parameters/PageNumber'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: A page of tags.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TagPage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
@@ -1214,7 +1464,7 @@ paths:
         '404':
           $ref: '#/components/responses/TrashedItemNotFound'
         '503':
-          $ref: '#/components/responses/IdentityProviderUnavailable'
+          $ref: '#/components/responses/TagsBusy'
         default:
           $ref: '#/components/responses/UnexpectedError'
 
@@ -1456,6 +1706,48 @@ components:
       schema:
         type: string
         maxLength: 1024
+    IfMatchTags:
+      name: If-Match
+      in: header
+      required: false
+      description: >
+        ETags of this item's tags the caller holds; when none is current, the answer is 412 and nothing changes.
+        An asterisk asks only that the item exists.
+      schema:
+        type: string
+        maxLength: 1024
+    TagFilter:
+      name: tag
+      in: query
+      required: false
+      description: >
+        Lists only items the caller may read that carry every one of these tags, named in any case. A name the
+        company has no tag for matches nothing. A comma is part of a name: repeat the parameter to name several.
+      schema:
+        type: array
+        maxItems: 10
+        items:
+          $ref: '#/components/schemas/TagName'
+    TagAnyFilter:
+      name: tagAny
+      in: query
+      required: false
+      description: Lists only items the caller may read that carry at least one of these tags, named in any case.
+      schema:
+        type: array
+        maxItems: 10
+        items:
+          $ref: '#/components/schemas/TagName'
+    Untagged:
+      name: untagged
+      in: query
+      required: false
+      description: >
+        With true, lists only items the caller may read that carry no tag. No other value is taken, and it is not
+        combined with tag or tagAny.
+      schema:
+        type: boolean
+        enum: [true]
     Limit:
       name: limit
       in: query
@@ -1702,6 +1994,19 @@ components:
         unknown member, such as an attribute policies cannot name, is refused, and so is a second policy for the
         same attributes. An entry of the body's errors list points at either, as a JSON pointer, in its pointer
         member. Nothing was changed.
+    InvalidTags:
+      description: >
+        invalid-request: the body is missing, not JSON or off its schema, an unknown member included, or the path's
+        id is not an identifier. invalid-name: a tag's name breaks a rule of names. Nothing was changed.
+    TagsChanged:
+      description: >
+        precondition-failed: no ETag in If-Match is current, because the item's tags changed since they were read.
+        Nothing was changed; read the tags again.
+    TagLimitReached:
+      description: >
+        tag-name-too-long: a name is longer than a tag's name may be. too-many-tags-on-item: the item would carry
+        more tags than an item may. too-many-tags-in-company: the name would be one tag more than the company may
+        have. Nothing was changed.
     InvalidNewOwner:
       description: >
         invalid-request: the body is missing, not JSON or off its schema, or the path's id is not an identifier; an
@@ -1770,7 +2075,7 @@ components:
         errors list names the first unknown one in its parameter member. invalid-cursor: the cursor was not issued
         here, or its item is gone or hidden. cursor-of-another-query: the cursor belongs to another caller, folder,
         order or filters. After either cursor problem, request the first page again. unsupported-sort: the detail
-        lists the sorts offered.
+        lists the sorts offered. invalid-name: a tag filter names what no tag can be called.
     Unauthenticated:
       description: >
         unauthenticated: no bearer token, or one that is expired, not signed by the identity provider, for another
@@ -1796,6 +2101,10 @@ components:
       description: >
         identity-provider-unavailable: the keys that verify the token cannot be fetched now. Retry after the
         Retry-After header's delay.
+    TagsBusy:
+      description: >
+        tags-busy: another change of the company's tags took too long, and nothing was changed; or
+        identity-provider-unavailable. Retry after the Retry-After header's delay.
     TooManySubtreeReads:
       description: >
         too-many-subtree-reads: the caller already runs as many subtree reads as one caller may. Retry after the
@@ -1960,6 +2269,75 @@ components:
           $ref: '#/components/schemas/PolicyAttributes'
         level:
           $ref: '#/components/schemas/AccessLevel'
+
+    TagName:
+      type: string
+      minLength: 1
+      maxLength: 255
+      description: >
+        Shown as first typed. Within a company, names that differ only in case or Unicode form are one tag. White
+        space at either end is dropped; what remains follows the rules of an item's name and is at most as long as
+        the deployment sets, 64 characters unless it says otherwise.
+
+    CompanyTag:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          $ref: '#/components/schemas/Identifier'
+        name:
+          $ref: '#/components/schemas/TagName'
+
+    NewItemTag:
+      type: object
+      required: [name]
+      properties:
+        name:
+          $ref: '#/components/schemas/TagName'
+
+    ItemTags:
+      type: object
+      required: [tags]
+      properties:
+        tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompanyTag'
+
+    NewItemTags:
+      type: object
+      required: [tags]
+      properties:
+        tags:
+          type: array
+          maxItems: 100
+          description: The deployment sets how many an item may carry, 20 unless it says otherwise.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonSetter(contentNulls = com.fasterxml.jackson.annotation.Nulls.FAIL)'
+          items:
+            $ref: '#/components/schemas/TagName'
+
+    TagPage:
+      type: object
+      required: [items, page, size, hasNext]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CompanyTag'
+        page:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The page returned, counted from 0.
+        size:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The largest number of tags a page holds.
+        hasNext:
+          type: boolean
+          description: Whether a further page holds tags.
 
     NewItemPolicies:
       type: object

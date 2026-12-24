@@ -9,9 +9,9 @@ PostgreSQL 19 and Keycloak, built contract first from an OpenAPI document. It is
 a product, and is not published to any package registry.
 
 **Status:** folders and files can be listed, searched, created, uploaded, downloaded, versioned,
-copied, moved, renamed, trashed, restored and purged, under access policies set per item. An
+tagged, copied, moved, renamed, trashed, restored and purged, under access policies set per item. An
 administrator can mark a user who left as inactive, and a stand-in can then hand that user's items to
-someone else. Tags are not there yet; see [What it does not do yet](#what-it-does-not-do-yet).
+someone else. See [What it does not do yet](#what-it-does-not-do-yet).
 
 ## Run it
 
@@ -174,7 +174,10 @@ Reasons and measurements not given here are in [docs/architecture.md](docs/archi
 
 **Other**
 
-- No tags, no copy of a folder, no export or import, and no browser UI beyond Swagger UI.
+- No copy of a folder, no export or import, and no browser UI beyond Swagger UI.
+- Every user of a company sees the names of all its tags, also of tags on items they may not see.
+  Nobody renames a tag: it is removed from each item and set anew.
+- A tag filter reads every child of its folder when few of them match.
 - Paging takes no snapshot: an item renamed or moved between pages may be skipped or listed twice.
 - Names that differ only in look-alike letters, such as a Latin and a Cyrillic `A`, are different.
 
