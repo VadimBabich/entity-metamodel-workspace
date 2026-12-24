@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.folders;
 import io.github.vadimbabich.workspace.contract.api.PoliciesApi;
 import io.github.vadimbabich.workspace.contract.model.ItemPolicies;
 import io.github.vadimbabich.workspace.contract.model.NewItemPolicies;
+import io.github.vadimbabich.workspace.contract.model.NewOwner;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
 import org.jspecify.annotations.Nullable;
@@ -15,10 +16,12 @@ import reactor.core.publisher.Mono;
 class ItemPoliciesController implements PoliciesApi {
 
   private final ItemPolicyService policies;
+  private final ItemHandOverService handOvers;
   private final PolicyTags policyTags;
 
-  ItemPoliciesController(ItemPolicyService policies, PolicyTags policyTags) {
+  ItemPoliciesController(ItemPolicyService policies, ItemHandOverService handOvers, PolicyTags policyTags) {
     this.policies = policies;
+    this.handOvers = handOvers;
     this.policyTags = policyTags;
   }
 
@@ -43,6 +46,15 @@ class ItemPoliciesController implements PoliciesApi {
             (caller, requested) -> policies.replacePolicies(caller, storedItemId, requested, expectation))
         .flatMap(replacedPolicies -> replacedPolicies)
         .map(setPolicies -> policyTags.withTheirTag(setPolicies, exchange));
+  }
+
+  @Override
+  public Mono<Void> handOverItem(String itemId, Mono<NewOwner> newOwner, ServerWebExchange exchange) {
+    long storedItemId = WireIdentifiers.storedIdOf(itemId);
+
+    return Caller.current()
+        .zipWith(newOwner, (caller, named) -> handOvers.handOver(caller, storedItemId, named.getSubject()))
+        .flatMap(handingOver -> handingOver);
   }
 
   private PolicyPrecondition expectationIn(ServerWebExchange exchange) {

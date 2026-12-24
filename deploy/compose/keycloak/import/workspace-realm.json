@@ -403,7 +403,12 @@
     }
   ],
   "roles": {
-    "realm": [],
+    "realm": [
+      {
+        "name": "company-admin",
+        "description": "Administrator of the user's company"
+      }
+    ],
     "client": {
       "workspace-api": [
         {
@@ -457,6 +462,10 @@
               ]
             }
           }
+        },
+        {
+          "name": "stand-in",
+          "description": "Stand in for the company's inactive owners"
         }
       ]
     }
@@ -544,7 +553,8 @@
       ],
       "clientRoles": {
         "workspace-api": [
-          "assign"
+          "assign",
+          "stand-in"
         ]
       }
     },
@@ -567,7 +577,10 @@
         "workspace-api": [
           "list"
         ]
-      }
+      },
+      "realmRoles": [
+        "company-admin"
+      ]
     },
     {
       "id": "00000000-0000-4000-8000-0000000c0001",
@@ -749,6 +762,20 @@
       ]
     }
   ],
+  "scopeMappings": [
+    {
+      "client": "workspace-ui",
+      "roles": [
+        "company-admin"
+      ]
+    },
+    {
+      "client": "workspace-dev-cli",
+      "roles": [
+        "company-admin"
+      ]
+    }
+  ],
   "clientScopeMappings": {
     "workspace-api": [
       {
@@ -758,7 +785,8 @@
           "read",
           "write",
           "delete",
-          "assign"
+          "assign",
+          "stand-in"
         ]
       },
       {
@@ -768,7 +796,8 @@
           "read",
           "write",
           "delete",
-          "assign"
+          "assign",
+          "stand-in"
         ]
       }
     ]

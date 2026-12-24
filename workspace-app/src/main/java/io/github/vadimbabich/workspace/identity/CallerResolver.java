@@ -2,6 +2,7 @@ package io.github.vadimbabich.workspace.identity;
 
 import io.github.vadimbabich.workspace.directory.AppUserRepository;
 import io.github.vadimbabich.workspace.directory.CompanyRepository;
+import io.github.vadimbabich.workspace.directory.InactiveUserRepository;
 import io.github.vadimbabich.workspace.directory.UserProfile;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.Company;
@@ -17,11 +18,14 @@ class CallerResolver {
 
   private final CompanyRepository companies;
   private final AppUserRepository users;
+  private final InactiveUserRepository inactiveUsers;
   private final Clock clock;
 
-  CallerResolver(CompanyRepository companies, AppUserRepository users, Clock clock) {
+  CallerResolver(
+      CompanyRepository companies, AppUserRepository users, InactiveUserRepository inactiveUsers, Clock clock) {
     this.companies = companies;
     this.users = users;
+    this.inactiveUsers = inactiveUsers;
     this.clock = clock;
   }
 
@@ -39,7 +43,8 @@ class CallerResolver {
   private Mono<Caller> callerInCompany(TokenIdentity identity, Company company) {
     long tokenCompanyId = Objects.requireNonNull(company.id());
 
-    return userRowOf(identity, tokenCompanyId)
+    return refusedIfInactiveIn(tokenCompanyId, identity)
+        .then(Mono.defer(() -> userRowOf(identity, tokenCompanyId)))
         .switchIfEmpty(Mono.error(() -> new CallerRefusedException("the caller's user row could not be read")))
         .map(user -> callerOf(user, tokenCompanyId));
   }
@@ -52,17 +57,14 @@ class CallerResolver {
 
   private Mono<AppUser> userRowOf(TokenIdentity identity, long tokenCompanyId) {
     return users.withSub(identity.sub())
-        .flatMap(CallerResolver::refusedIfDisabled)
         .flatMap(existingUser -> synchronised(existingUser, identity, tokenCompanyId))
         .switchIfEmpty(Mono.defer(() -> insertedUser(identity, tokenCompanyId)));
   }
 
-  private static Mono<AppUser> refusedIfDisabled(AppUser existingUser) {
-    if (!existingUser.enabled()) {
-      return Mono.error(new CallerRefusedException("the user is disabled"));
-    }
-
-    return Mono.just(existingUser);
+  private Mono<Void> refusedIfInactiveIn(long tokenCompanyId, TokenIdentity identity) {
+    return inactiveUsers.isMarked(tokenCompanyId, identity.sub())
+        .filter(marked -> marked)
+        .flatMap(_ -> Mono.error(new CallerRefusedException("the user is disabled")));
   }
 
   private Mono<AppUser> insertedUser(TokenIdentity identity, long tokenCompanyId) {
@@ -75,7 +77,6 @@ class CallerResolver {
         profile.email(),
         profile.emailVerified(),
         profile.displayName(),
-        true,
         null);
 
     return users.save(newUser)

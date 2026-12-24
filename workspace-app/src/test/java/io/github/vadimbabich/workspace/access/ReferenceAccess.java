@@ -8,7 +8,8 @@ import org.jspecify.annotations.Nullable;
 
 // The access rules item by item, folded from the top down: a policy never lowers the owner of its scope or of a
 // folder above it, and raises them only if it matches them; then the owner's floor and the role's ceiling. An item
-// under a trashed folder gets nothing; its own trash mark is the query's filter, not an access rule.
+// under a trashed folder gets nothing; its own trash mark is the query's filter, not an access rule. A caller who
+// stands in has the place of every inactive owner, and matches policies as themselves.
 final class ReferenceAccess {
 
   private static final int NONE = 0;
@@ -33,7 +34,7 @@ final class ReferenceAccess {
     boolean ownsOnPath = ownsAtOrAbove(path, 0, caller);
 
     int dataLevel = Math.min(foldedLevel, DELETE);
-    if (caller.sub().equals(item.owner())) {
+    if (hasThePlaceOf(item.owner(), caller)) {
       dataLevel = Math.max(dataLevel, LIST);
     }
     dataLevel = Math.min(dataLevel, Math.min(caller.roleLevel(), DELETE));
@@ -94,16 +95,28 @@ final class ReferenceAccess {
     return false;
   }
 
-  private static boolean ownsAtOrAbove(List<AccessTree.Item> path, int fromDepth, Caller caller) {
+  private boolean ownsAtOrAbove(List<AccessTree.Item> path, int fromDepth, Caller caller) {
     for (int depth = fromDepth; depth < path.size(); depth++) {
-      if (caller.sub().equals(path.get(depth).owner())) {
+      if (hasThePlaceOf(path.get(depth).owner(), caller)) {
         return true;
       }
     }
     return false;
   }
 
-  record Caller(String sub, Map<String, String> attributes, int roleLevel) {
+  private boolean hasThePlaceOf(@Nullable String owner, Caller caller) {
+    if (caller.sub().equals(owner)) {
+      return true;
+    }
+
+    return caller.standsIn() && tree.isInactive(owner);
+  }
+
+  record Caller(String sub, Map<String, String> attributes, int roleLevel, boolean standsIn) {
+
+    Caller(String sub, Map<String, String> attributes, int roleLevel) {
+      this(sub, attributes, roleLevel, false);
+    }
 
     boolean holdsEvery(Map<String, String> required) {
       for (Map.Entry<String, String> requirement : required.entrySet()) {

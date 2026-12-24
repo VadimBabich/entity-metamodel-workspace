@@ -245,6 +245,48 @@ class AccessDefinitionIT {
     assertThat(dataLevelOf(permissionsOf(company, caller("u3", ROLE_DELETE)).get(file.id()))).isZero();
   }
 
+  @ParameterizedTest(name = "the owner''s row: {0}")
+  @MethodSource("ownersRows")
+  @DisplayName("a stand-in has an owner's place while the owner is marked inactive or is a user of another company")
+  void aStandInHasThePlaceOfAnInactiveOwner(AccessTree.UserRow ownersRow, Permission expectedOfTheStandIn) {
+    AccessTree company = AccessTree.createdIn(fixtures, "acme");
+    company.addPolicy(company.root(), Map.of(), 4);
+    AccessTree.Item hidden = company.addFolder(company.root(), "h");
+    company.addPolicy(hidden, Map.of(), 0);
+    AccessTree.Item file = company.addFile(hidden, "u1");
+    company.recordUser("u1", ownersRow);
+
+    Map<Long, Permission> standIn = permissionsOf(company, new Caller("s", Map.of("sub", "s"), ROLE_ASSIGN, true));
+    Map<Long, Permission> anotherCaller = permissionsOf(company, caller("s", ROLE_ASSIGN));
+
+    assertThat(standIn).containsEntry(file.id(), expectedOfTheStandIn);
+    assertThat(anotherCaller).containsEntry(file.id(), HIDDEN);
+  }
+
+  static Stream<Arguments> ownersRows() {
+    Permission theOwnersPlace = Permission.of(1, false, true);
+
+    return Stream.of(
+        Arguments.of(AccessTree.UserRow.MARKED_INACTIVE, theOwnersPlace),
+        Arguments.of(AccessTree.UserRow.IN_ANOTHER_COMPANY, theOwnersPlace),
+        Arguments.of(AccessTree.UserRow.ACTIVE, HIDDEN),
+        Arguments.of(AccessTree.UserRow.NONE, HIDDEN));
+  }
+
+  @Test
+  @DisplayName("a stand-in's place is under their role: without the role assign they set no policy")
+  void aStandInsPlaceIsUnderTheirRole() {
+    AccessTree company = AccessTree.createdIn(fixtures, "acme");
+    AccessTree.Item folder = company.addFolder(company.root(), "u1");
+    company.addPolicy(company.root(), Map.of(), 4);
+    company.addPolicy(folder, Map.of(), 0);
+    company.recordUser("u1", AccessTree.UserRow.MARKED_INACTIVE);
+
+    Map<Long, Permission> standIn = permissionsOf(company, new Caller("s", Map.of("sub", "s"), ROLE_DELETE, true));
+
+    assertThat(standIn).containsEntry(folder.id(), Permission.of(4, true, false));
+  }
+
   @Test
   @Timeout(300)
   void generatedTreesAgreeWithTheReference() {
@@ -254,6 +296,7 @@ class AccessDefinitionIT {
         AccessTree company = AccessTree.createdIn(fixtures, shape.name().toLowerCase() + "-" + seed);
         shape.grow(company, random);
         RandomPolicies.placeOn(company, random);
+        RandomPolicies.recordOwners(company, random);
 
         agreeForEveryCaller(company);
       }
@@ -275,7 +318,7 @@ class AccessDefinitionIT {
 
   private Map<Long, Permission> permissionsOf(AccessTree company, Caller caller) {
     CallerSettings settings = new CallerSettings(caller.sub(), company.companyId(),
-        JSON.writeValueAsString(caller.attributes()), caller.roleLevel());
+        JSON.writeValueAsString(caller.attributes()), caller.roleLevel(), caller.standsIn());
     List<Map.Entry<Long, Permission>> rows = callers.readAs(settings, ALL_PERMISSIONS, AccessDefinitionIT::permissionRow)
         .collectList()
         .block();

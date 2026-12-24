@@ -137,13 +137,12 @@ class ItemWriteRulesIT {
 
   @ParameterizedTest
   @ValueSource(strings = {
-      "update node set owner = 'sub-alice' where node_id = %d",
       "update node set created_by = 'sub-alice' where node_id = %d",
       "update node set modified_at = now() where node_id = %d",
       "update node set revision = 0 where node_id = %d",
       "delete from node where node_id = %d"
   })
-  void theApplicationRoleChangesNothingOfAnItemButItsPlaceNameModifierAndTrashMark(String statement) {
+  void theApplicationRoleChangesNothingOfAnItemButItsPlaceNameModifierOwnerAndTrashMark(String statement) {
     String refusedWrite = statement.formatted(reports) + " returning true";
 
     StepVerifier.create(flagsAs(aliceAt(ROLE_WRITE), refusedWrite))

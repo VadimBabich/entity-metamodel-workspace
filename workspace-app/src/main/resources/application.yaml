@@ -37,6 +37,8 @@ workspace:
     tokens:
       api-client: workspace-api
       authorized-parties: workspace-ui, workspace-dev-cli
+    stand-in:
+      role: stand-in
   listing:
     cursor-key: ${CURSOR_KEY:}
 

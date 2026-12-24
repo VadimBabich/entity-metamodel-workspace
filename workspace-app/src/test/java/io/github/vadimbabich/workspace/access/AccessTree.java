@@ -24,6 +24,7 @@ final class AccessTree {
   private final Map<Long, Item> itemsById = new HashMap<>();
   private final Map<Long, List<Policy>> policiesByItem = new HashMap<>();
   private final Set<Long> trashedIds = new HashSet<>();
+  private final Set<String> inactiveOwners = new HashSet<>();
   private int namesGiven;
 
   private AccessTree(FixtureDatabase fixtures, long companyId, Item root) {
@@ -111,6 +112,70 @@ final class AccessTree {
     return trashedIds.contains(item.id());
   }
 
+  /** Deletes the user's row first, so a tree can follow another that recorded the same user. */
+  void recordUser(String sub, UserRow userRow) {
+    fixtures.sql("delete from app_user where sub = :sub")
+        .bind("sub", sub)
+        .then()
+        .block();
+    fixtures.sql("delete from inactive_user where sub = :sub")
+        .bind("sub", sub)
+        .then()
+        .block();
+    inactiveOwners.remove(sub);
+
+    if (userRow == UserRow.NONE) {
+      return;
+    }
+
+    long rowsCompany = companyId;
+
+    if (userRow == UserRow.IN_ANOTHER_COMPANY) {
+      rowsCompany = anotherCompany();
+    }
+
+    fixtures.sql("insert into app_user (company_id, sub, username) values (:company, :sub, :sub)")
+        .bind("company", rowsCompany)
+        .bind("sub", sub)
+        .then()
+        .block();
+
+    if (userRow == UserRow.MARKED_INACTIVE) {
+      mark(sub);
+    }
+
+    if (userRow != UserRow.ACTIVE) {
+      inactiveOwners.add(sub);
+    }
+  }
+
+  private void mark(String sub) {
+    fixtures.sql("insert into inactive_user (company_id, sub, marked_by) values (:company, :sub, 'administrator')")
+        .bind("company", companyId)
+        .bind("sub", sub)
+        .then()
+        .block();
+  }
+
+  boolean isInactive(@Nullable String owner) {
+    return inactiveOwners.contains(owner);
+  }
+
+  private long anotherCompany() {
+    Long otherCompanyId = fixtures.sql("""
+            insert into company (alias, name)
+            select 'beside-' || alias, 'beside-' || alias from company where company_id = :company
+            on conflict (alias) do update set name = excluded.name
+            returning company_id
+            """)
+        .bind("company", companyId)
+        .map(row -> Objects.requireNonNull(row.get(0, Long.class)))
+        .one()
+        .block();
+
+    return Objects.requireNonNull(otherCompanyId);
+  }
+
   private Item add(Item parent, short kindRank, String owner) {
     namesGiven++;
     Long itemId = fixtures.sql("""
@@ -136,5 +201,9 @@ final class AccessTree {
   }
 
   record Policy(Map<String, String> attributes, int level) {
+  }
+
+  enum UserRow {
+    NONE, ACTIVE, MARKED_INACTIVE, IN_ANOTHER_COMPANY
   }
 }

@@ -12,8 +12,14 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+// The administrator's role is a role of the realm and the API's own roles are roles of its client. Each is read
+// only from its own claim, so a role of the same name given in the other place opens nothing.
 @Component
 class TokenRolesConverter implements Converter<Jwt, Mono<AbstractAuthenticationToken>> {
+
+  static final String ADMINISTRATOR_ROLE = "company-admin";
+
+  private static final List<String> REALM_ROLES_CLAIM_PATH = List.of("realm_access", "roles");
 
   private final List<String> rolesClaimPath;
 
@@ -31,19 +37,23 @@ class TokenRolesConverter implements Converter<Jwt, Mono<AbstractAuthenticationT
   private List<GrantedAuthority> authoritiesOf(Jwt token) {
     List<GrantedAuthority> authorities = new ArrayList<>();
 
-    for (Object role : rolesOf(token)) {
-      if (role instanceof String roleName) {
+    for (Object role : rolesAt(rolesClaimPath, token)) {
+      if (role instanceof String roleName && !ADMINISTRATOR_ROLE.equals(roleName)) {
         authorities.add(new SimpleGrantedAuthority(roleName));
       }
+    }
+
+    if (rolesAt(REALM_ROLES_CLAIM_PATH, token).contains(ADMINISTRATOR_ROLE)) {
+      authorities.add(new SimpleGrantedAuthority(ADMINISTRATOR_ROLE));
     }
 
     return List.copyOf(authorities);
   }
 
-  private List<?> rolesOf(Jwt token) {
+  private static List<?> rolesAt(List<String> claimPath, Jwt token) {
     Object claimAtPath = token.getClaims();
 
-    for (String claimName : rolesClaimPath) {
+    for (String claimName : claimPath) {
       if (!(claimAtPath instanceof Map<?, ?> enclosingClaim)) {
         return List.of();
       }

@@ -16,7 +16,10 @@ public final class TestCallers {
   public static final String DEFAULT_SUBJECT = "sub-default-caller";
   public static final String ALICE = "sub-alice";
   public static final String HEIDI = "sub-heidi";
+  public static final String ADMINISTRATOR = "sub-administrator";
   public static final List<String> API_ROLES = List.of("list", "read", "write", "delete", "assign");
+  public static final String ADMINISTRATOR_ROLE = "company-admin";
+  public static final String STAND_IN_ROLE = "stand-in";
 
   private TestCallers() {
   }
@@ -31,6 +34,10 @@ public final class TestCallers {
 
   public static JwtMutator heidi() {
     return memberOf(ACME, HEIDI);
+  }
+
+  public static JwtMutator acmeAdministrator() {
+    return holdingOnly(memberOf(ACME, ADMINISTRATOR), ADMINISTRATOR_ROLE);
   }
 
   public static String attributesOf(String subject) {
@@ -61,9 +68,15 @@ public final class TestCallers {
         .authorities(authoritiesOf(API_ROLES));
   }
 
-  /** The caller as given, holding only the named roles of the API instead of all of them. */
   public static JwtMutator holdingOnly(JwtMutator caller, String... roles) {
     return caller.authorities(authoritiesOf(List.of(roles)));
+  }
+
+  public static JwtMutator standingIn(JwtMutator caller) {
+    List<String> rolesWithTheStandIns = new ArrayList<>(API_ROLES);
+    rolesWithTheStandIns.add(STAND_IN_ROLE);
+
+    return caller.authorities(authoritiesOf(rolesWithTheStandIns));
   }
 
   public static JwtMutator holdingNoRole(JwtMutator caller) {

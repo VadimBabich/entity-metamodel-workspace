@@ -6,8 +6,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-// Drawn so that every rule meets every other: owners at several depths, policies that match, miss or name one
-// user, and callers of every role that matters.
+// Drawn so that every rule meets every other: owners at several depths, active, inactive or unknown; policies that
+// match, miss or name one user; and callers of every role that matters, with and without the stand-in's.
 final class RandomPolicies {
 
   private static final List<String> OWNERS = List.of("ann", "ben", "cid", "dee");
@@ -38,6 +38,14 @@ final class RandomPolicies {
     }
   }
 
+  static void recordOwners(AccessTree company, Random random) {
+    AccessTree.UserRow[] userRows = AccessTree.UserRow.values();
+
+    for (String owner : OWNERS) {
+      company.recordUser(owner, userRows[random.nextInt(userRows.length)]);
+    }
+  }
+
   static List<Caller> callers() {
     List<Caller> callers = new ArrayList<>();
     List<String> subs = new ArrayList<>(OWNERS);
@@ -48,6 +56,12 @@ final class RandomPolicies {
         callers.add(new Caller(sub, Map.of("sub", sub), roleLevel));
         callers.add(new Caller(sub, Map.of("sub", sub, "department", "sales", "team", "north"), roleLevel));
         callers.add(new Caller(sub, Map.of("sub", sub, "department", "legal"), roleLevel));
+      }
+    }
+
+    for (String standIn : List.of("ben", "eve")) {
+      for (int roleLevel : ROLE_LEVELS) {
+        callers.add(new Caller(standIn, Map.of("sub", standIn), roleLevel, true));
       }
     }
     return List.copyOf(callers);

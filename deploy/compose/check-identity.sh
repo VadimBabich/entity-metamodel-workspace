@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Checks the local Keycloak's demonstration identities: every user's token carries the claims the application relies
-# on, the API's roles included, and no client of the realm signs in on its own. Needs only Keycloak:
+# Checks that every demonstration user's token carries the claims and roles the application relies on, and that no
+# client of the realm signs in on its own. Needs only Keycloak:
 #
 #   docker compose -f deploy/compose/compose.yaml up -d --wait keycloak
 #   deploy/compose/check-identity.sh
@@ -20,21 +20,23 @@ readonly REMOVED_CLIENT='workspace-sync'
 readonly START_KEYCLOAK_HINT='start it with: docker compose -f deploy/compose/compose.yaml up -d --wait keycloak'
 readonly STALE_REALM_HINT='the realm in Keycloak may predate the realm file: Keycloak imports it only when the realm does not exist yet; see "Applying an edit to the realm file" in deploy/compose/README.md'
 
-# username, organization alias, the API role given to the user (- for none).
+# username, organization alias, then the roles given to the user, each - for none: the API role, the
+# administrator's realm role, the stand-in's role.
 readonly IDENTITIES=(
-  'alice acme assign'
-  'ivan acme list'
-  'carol acme list'
-  'dave acme read'
-  'erin acme write'
-  'frank acme delete'
-  'heidi acme -'
-  'bob globex write'
+  'alice acme assign - stand-in'
+  'ivan acme list company-admin -'
+  'carol acme list - -'
+  'dave acme read - -'
+  'erin acme write - -'
+  'frank acme delete - -'
+  'heidi acme - - -'
+  'bob globex write - -'
 )
 
-# argv: username, organization alias, audience, API role (-|name), client. Prints one line per problem, nothing when the token is as expected.
+# argv: username, organization alias, audience, API role, administrator role, stand-in role (each -|name), client.
+# Prints one line per problem, nothing when the token is as expected.
 readonly CLAIM_PROBLEMS="${DECODE_TOKEN}"'
-username, organization, audience, api_role, client = sys.argv[1:6]
+username, organization, audience, api_role, administrator_role, stand_in_role, client = sys.argv[1:8]
 API_ROLES = ["list", "read", "write", "delete", "assign"]
 
 if not claims.get("sub"):
@@ -48,15 +50,21 @@ if claims.get("organization") != [organization]:
 if claims.get("aud") != audience:
     print("aud is %r, expected %r" % (claims.get("aud"), audience))
 
+expected_realm_roles = []
+if administrator_role != "-":
+    expected_realm_roles = [administrator_role]
 realm_roles = claims.get("realm_access", {}).get("roles", [])
-if realm_roles:
-    print("the token carries realm roles %r, expected none" % realm_roles)
+if realm_roles != expected_realm_roles:
+    print("the realm roles are %r, expected %r" % (realm_roles, expected_realm_roles))
 
 if claims.get("azp") != client:
     print("azp is %r, expected %r" % (claims.get("azp"), client))
 expected_api_roles = []
 if api_role != "-":
-    expected_api_roles = sorted(API_ROLES[:API_ROLES.index(api_role) + 1])
+    expected_api_roles = API_ROLES[:API_ROLES.index(api_role) + 1]
+if stand_in_role != "-":
+    expected_api_roles = expected_api_roles + [stand_in_role]
+expected_api_roles = sorted(expected_api_roles)
 api_roles = sorted(claims.get("resource_access", {}).get(audience, {}).get("roles", []))
 if api_roles != expected_api_roles:
     print("the API roles are %r, expected %r" % (api_roles, expected_api_roles))
@@ -109,11 +117,14 @@ check_token_claims() {
   local username="$1"
   local organization="$2"
   local api_role="$3"
-  local access_token="$4"
+  local administrator_role="$4"
+  local stand_in_role="$5"
+  local access_token="$6"
   local claim_problems
 
   if ! claim_problems="$(printf '%s' "${access_token}" | python3 -c "${CLAIM_PROBLEMS}" \
-    "${username}" "${organization}" "${AUDIENCE}" "${api_role}" "${TOKEN_CLIENT}" 2> /dev/null)"; then
+    "${username}" "${organization}" "${AUDIENCE}" "${api_role}" "${administrator_role}" "${stand_in_role}" \
+    "${TOKEN_CLIENT}" 2> /dev/null)"; then
     log_error "${username}'s token could not be decoded as a JWT"
     return 1
   fi
@@ -135,18 +146,21 @@ check_demonstration_tokens() {
   local username
   local organization
   local api_role
+  local administrator_role
+  local stand_in_role
   local access_token
   local checked_users=0
 
   for identity in "${IDENTITIES[@]}"; do
-    read -r username organization api_role <<< "${identity}"
+    read -r username organization api_role administrator_role stand_in_role <<< "${identity}"
 
     if ! access_token="$(user_token "${username}")"; then
       log_error "Keycloak issued no token for ${username}; ${STALE_REALM_HINT}"
       return 1
     fi
 
-    if ! check_token_claims "${username}" "${organization}" "${api_role}" "${access_token}"; then
+    if ! check_token_claims "${username}" "${organization}" "${api_role}" "${administrator_role}" \
+      "${stand_in_role}" "${access_token}"; then
       return 1
     fi
 

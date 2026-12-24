@@ -32,7 +32,8 @@ class CallerSettingsIT {
       select coalesce(current_setting('workspace.caller', true), '') as caller,
              coalesce(current_setting('workspace.company_id', true), '') as company_id,
              coalesce(current_setting('workspace.attributes', true), '') as attributes,
-             coalesce(current_setting('workspace.role_level', true), '') as role_level
+             coalesce(current_setting('workspace.role_level', true), '') as role_level,
+             coalesce(current_setting('workspace.stands_in', true), '') as stands_in
       """;
 
   @Autowired
@@ -51,7 +52,7 @@ class CallerSettingsIT {
           assertThat(settings).containsEntry("caller", AWKWARD_SUB).containsEntry("company_id", "7");
           assertThat(JSON.readTree(settings.get("attributes")).propertyNames()).containsExactly("sub");
           assertThat(JSON.readTree(settings.get("attributes")).path("sub").asString()).isEqualTo(AWKWARD_SUB);
-          assertThat(settings).containsEntry("role_level", "2");
+          assertThat(settings).containsEntry("role_level", "2").containsEntry("stands_in", "false");
         })
         .verifyComplete();
   }
@@ -66,11 +67,20 @@ class CallerSettingsIT {
   }
 
   @Test
+  void aCallerHoldingTheStandInRoleStandsIn() {
+    Caller caller = new Caller(7, 11, "sub-alice");
+
+    StepVerifier.create(settingsInATransactionAs(callerAuthentication(caller, "list", "stand-in")))
+        .assertNext(settings -> assertThat(settings).containsEntry("role_level", "1").containsEntry("stands_in", "true"))
+        .verifyComplete();
+  }
+
+  @Test
   void anAuthenticationThatIsNotAResolvedCallerSetsNothing() {
     Authentication tokenOnly = new TestingAuthenticationToken("sub-alice", "credentials", "list");
 
     StepVerifier.create(settingsInATransactionAs(tokenOnly))
-        .assertNext(settings -> assertThat(settings.values()).hasSize(4).allMatch(String::isEmpty))
+        .assertNext(settings -> assertThat(settings.values()).hasSize(5).allMatch(String::isEmpty))
         .verifyComplete();
   }
 
@@ -80,7 +90,7 @@ class CallerSettingsIT {
         .as(TransactionalOperator.create(transactions)::transactional);
 
     StepVerifier.create(withoutAuthentication)
-        .assertNext(settings -> assertThat(settings.values()).hasSize(4).allMatch(String::isEmpty))
+        .assertNext(settings -> assertThat(settings.values()).hasSize(5).allMatch(String::isEmpty))
         .verifyComplete();
   }
 
@@ -91,7 +101,7 @@ class CallerSettingsIT {
         .then(readSettings());
 
     StepVerifier.create(afterwards)
-        .assertNext(settings -> assertThat(settings.values()).hasSize(4).allMatch(String::isEmpty))
+        .assertNext(settings -> assertThat(settings.values()).hasSize(5).allMatch(String::isEmpty))
         .verifyComplete();
   }
 
@@ -107,7 +117,8 @@ class CallerSettingsIT {
             "caller", String.valueOf(row.get("caller", String.class)),
             "company_id", String.valueOf(row.get("company_id", String.class)),
             "attributes", String.valueOf(row.get("attributes", String.class)),
-            "role_level", String.valueOf(row.get("role_level", String.class))))
+            "role_level", String.valueOf(row.get("role_level", String.class)),
+            "stands_in", String.valueOf(row.get("stands_in", String.class))))
         .one();
   }
 

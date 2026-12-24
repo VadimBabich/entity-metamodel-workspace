@@ -117,6 +117,59 @@ class TokenRolesConverterTest {
         .verifyComplete();
   }
 
+  @Test
+  void theAdministratorRoleOfTheRealmBecomesAnAuthorityBesideTheApiRoles() {
+    Jwt token = tokenBuilder()
+        .claim("resource_access", Map.of(AUDIENCE, Map.of("roles", List.of("list"))))
+        .claim("realm_access", Map.of("roles", List.of("offline_access", "company-admin")))
+        .build();
+
+    StepVerifier.create(converter.convert(token))
+        .assertNext(authentication -> assertThat(authentication.getAuthorities())
+            .extracting(GrantedAuthority::getAuthority)
+            .containsExactlyInAnyOrder("list", "company-admin"))
+        .verifyComplete();
+  }
+
+  @Test
+  void aRealmRoleNamedAsAnApiRoleGivesNoAuthority() {
+    Jwt token = tokenBuilder()
+        .claim("realm_access", Map.of("roles", List.of("assign", "list")))
+        .build();
+
+    StepVerifier.create(converter.convert(token))
+        .assertNext(authentication -> assertThat(authentication.getAuthorities()).isEmpty())
+        .verifyComplete();
+  }
+
+  @Test
+  void aRoleOfTheApiClientNamedAsTheAdministratorGivesNoAuthority() {
+    Jwt token = tokenWithResourceAccess(Map.of(AUDIENCE, Map.of("roles", List.of("list", "company-admin"))));
+
+    StepVerifier.create(converter.convert(token))
+        .assertNext(authentication -> assertThat(authentication.getAuthorities())
+            .extracting(GrantedAuthority::getAuthority)
+            .containsExactly("list"))
+        .verifyComplete();
+  }
+
+  @Test
+  void aMalformedRealmAccessClaimGivesNoAuthorityAndNoError() {
+    List<Object> malformedClaims = List.of(
+        "company-admin",
+        List.of("company-admin"),
+        Map.of("roles", "company-admin"),
+        Map.of("roles", List.of(Map.of("name", "company-admin"))));
+
+    for (Object malformedClaim : malformedClaims) {
+      Jwt token = tokenBuilder().claim("realm_access", malformedClaim).build();
+
+      StepVerifier.create(converter.convert(token))
+          .assertNext(authentication -> assertThat(authentication.getAuthorities()).as("%s", malformedClaim).isEmpty())
+          .verifyComplete();
+    }
+  }
+
   private static Jwt tokenWithResourceAccess(Object resourceAccess) {
     return tokenBuilder()
         .claim("resource_access", resourceAccess)

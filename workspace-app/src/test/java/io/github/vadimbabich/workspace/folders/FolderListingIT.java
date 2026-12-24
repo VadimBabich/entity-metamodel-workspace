@@ -251,7 +251,7 @@ class FolderListingIT {
     fixtures.writePolicy(notes, attributesOf(HEIDI), 3);
 
     List<Node> children = childrenOf(projects, heidi());
-    CallerSettings heidisSettings = new CallerSettings(HEIDI, 1, attributesOf(HEIDI), 5);
+    CallerSettings heidisSettings = new CallerSettings(HEIDI, 1, attributesOf(HEIDI), 5, false);
 
     assertThat(children).hasSize(2);
     for (Node child : children) {
