@@ -45,9 +45,7 @@ class ConversionConfiguration {
 
     @Override
     public UserMetadata convert(Json storedMetadata) {
-      Map<String, String> pairs = STORED_JSON.readValue(storedMetadata.asString(), STRING_PAIRS);
-
-      return new UserMetadata(pairs);
+      return new UserMetadata(pairsIn(storedMetadata));
     }
   }
 
@@ -57,9 +55,7 @@ class ConversionConfiguration {
 
     @Override
     public Json convert(UserMetadata metadata) {
-      String storedMetadata = STORED_JSON.writeValueAsString(metadata.pairs());
-
-      return Json.of(storedMetadata);
+      return jsonOf(metadata.pairs());
     }
   }
 
@@ -69,9 +65,7 @@ class ConversionConfiguration {
 
     @Override
     public RequiredAttributes convert(Json storedAttributes) {
-      Map<String, String> pairs = STORED_JSON.readValue(storedAttributes.asString(), STRING_PAIRS);
-
-      return new RequiredAttributes(pairs);
+      return new RequiredAttributes(pairsIn(storedAttributes));
     }
   }
 
@@ -81,9 +75,17 @@ class ConversionConfiguration {
 
     @Override
     public Json convert(RequiredAttributes attributes) {
-      String storedAttributes = STORED_JSON.writeValueAsString(attributes.pairs());
-
-      return Json.of(storedAttributes);
+      return jsonOf(attributes.pairs());
     }
+  }
+
+  private static Map<String, String> pairsIn(Json storedPairs) {
+    return STORED_JSON.readValue(storedPairs.asString(), STRING_PAIRS);
+  }
+
+  private static Json jsonOf(Map<String, String> pairs) {
+    String storedPairs = STORED_JSON.writeValueAsString(pairs);
+
+    return Json.of(storedPairs);
   }
 }

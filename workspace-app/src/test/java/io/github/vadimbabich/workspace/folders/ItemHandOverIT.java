@@ -63,8 +63,8 @@ class ItemHandOverIT {
 
     fixtures.insertChildren(projects, "kind_rank, name", "(1, 'report.pdf')");
     report = fixtures.idOf(ACME, "report.pdf");
-    fixtures.run("update node set owner = '%s' where node_id = %d".formatted(HEIDI, report));
-    markedInactive(HEIDI);
+    fixtures.ownedBy(report, HEIDI);
+    fixtures.markInactive(HEIDI);
     signedIn(acmeMember());
   }
 
@@ -150,7 +150,7 @@ class ItemHandOverIT {
     fixtures.writeDefaultPolicy(GLOBEX);
     signedIn(memberOf(GLOBEX, BOB));
     signedIn(memberOf(ACME, "sub-carol"));
-    markedInactive("sub-carol");
+    fixtures.markInactive("sub-carol");
 
     for (String unsuitableOwner : new String[] {"sub-nobody", HEIDI, "sub-carol", BOB}) {
       expectProblem(handOverBy(standingIn(alice()), report, unsuitableOwner),
@@ -222,11 +222,6 @@ class ItemHandOverIT {
 
   private void signedIn(JwtMutator caller) {
     client.mutateWith(caller).get().uri("/api/v1/top-level-folders").exchange().expectStatus().isOk();
-  }
-
-  private void markedInactive(String subject) {
-    fixtures.run("insert into inactive_user (company_id, sub, marked_by) values (1, '%s', 'administrator')"
-        .formatted(subject));
   }
 
   private boolean isOwnedBy(long itemId, String subject) {

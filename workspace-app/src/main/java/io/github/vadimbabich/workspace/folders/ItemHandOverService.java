@@ -17,25 +17,27 @@ class ItemHandOverService {
   private final NodeRepository nodes;
   private final AppUserRepository users;
   private final InactiveUserRepository inactiveUsers;
+  private final LiveItems liveItems;
 
-  ItemHandOverService(NodeRepository nodes, AppUserRepository users, InactiveUserRepository inactiveUsers) {
+  ItemHandOverService(
+      NodeRepository nodes, AppUserRepository users, InactiveUserRepository inactiveUsers, LiveItems liveItems) {
     this.nodes = nodes;
     this.users = users;
     this.inactiveUsers = inactiveUsers;
+    this.liveItems = liveItems;
   }
 
   @Transactional
   Mono<Void> handOver(Caller caller, long itemId, String newOwner) {
     return itemToHandOver(caller, itemId)
         .then(Mono.defer(() -> activeUserOfTheCompany(caller, newOwner)))
-        .then(Mono.defer(() -> heldLiveItem(caller, itemId)))
+        .then(Mono.defer(() -> liveItems.heldLiveItem(caller, itemId)))
         .then(Mono.defer(() -> itemToHandOverOnceHeld(caller, itemId)))
         .then(Mono.defer(() -> nodes.handOver(caller.companyId(), itemId, newOwner)));
   }
 
   private Mono<Void> itemToHandOver(Caller caller, long itemId) {
-    return nodes.visibleItem(caller.companyId(), itemId)
-        .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND))
+    return liveItems.visibleItemOrNotFound(caller, itemId)
         .then(Mono.defer(() -> confirmedOr(
             nodes.mayBeHandedOver(caller.companyId(), itemId), ProblemCondition.PERMISSION_DENIED)));
   }
@@ -52,9 +54,5 @@ class ItemHandOverService {
         .filter(marked -> !marked)
         .switchIfEmpty(refused(ProblemCondition.NEW_OWNER_UNSUITABLE))
         .then();
-  }
-
-  private Mono<Void> heldLiveItem(Caller caller, long itemId) {
-    return confirmedOr(nodes.holdLiveItem(caller.companyId(), itemId), ProblemCondition.ITEM_NOT_FOUND);
   }
 }

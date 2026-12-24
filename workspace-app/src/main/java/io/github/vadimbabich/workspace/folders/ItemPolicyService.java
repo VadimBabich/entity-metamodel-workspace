@@ -1,6 +1,5 @@
 package io.github.vadimbabich.workspace.folders;
 
-import static io.github.vadimbabich.workspace.folders.Refusals.confirmedOr;
 import static io.github.vadimbabich.workspace.folders.Refusals.grantedOrRefused;
 import static io.github.vadimbabich.workspace.folders.Refusals.refused;
 
@@ -19,12 +18,12 @@ import reactor.core.publisher.Mono;
 @Service
 class ItemPolicyService {
 
-  private final NodeRepository nodes;
   private final AccessPolicyRepository policies;
+  private final LiveItems liveItems;
 
-  ItemPolicyService(NodeRepository nodes, AccessPolicyRepository policies) {
-    this.nodes = nodes;
+  ItemPolicyService(AccessPolicyRepository policies, LiveItems liveItems) {
     this.policies = policies;
+    this.liveItems = liveItems;
   }
 
   @Transactional(readOnly = true)
@@ -39,7 +38,7 @@ class ItemPolicyService {
   Mono<List<SetPolicy>> replacePolicies(
       Caller caller, long itemId, RequestedPolicies requested, PolicyPrecondition expectation) {
     return assignableItem(caller, itemId)
-        .then(Mono.defer(() -> heldLiveItem(caller, itemId)))
+        .then(Mono.defer(() -> liveItems.heldLiveItem(caller, itemId)))
         .then(Mono.defer(() -> assignableItemOnceHeld(caller, itemId)))
         .then(Mono.defer(() -> replaced(caller, itemId, requested, expectation)))
         .then(Mono.defer(() -> stillAssignableItem(caller, itemId)))
@@ -47,8 +46,7 @@ class ItemPolicyService {
   }
 
   private Mono<Void> assignableItem(Caller caller, long itemId) {
-    return nodes.visibleItem(caller.companyId(), itemId)
-        .switchIfEmpty(refused(ProblemCondition.ITEM_NOT_FOUND))
+    return liveItems.visibleItemOrNotFound(caller, itemId)
         .flatMap(visibleItem -> grantedOrRefused(visibleItem.capabilities().canAssign(), visibleItem))
         .then();
   }
@@ -62,10 +60,6 @@ class ItemPolicyService {
   // Refuses a replacement that takes the right from the caller, who could not read the answer.
   private Mono<Void> stillAssignableItem(Caller caller, long itemId) {
     return assignableItem(caller, itemId);
-  }
-
-  private Mono<Void> heldLiveItem(Caller caller, long itemId) {
-    return confirmedOr(nodes.holdLiveItem(caller.companyId(), itemId), ProblemCondition.ITEM_NOT_FOUND);
   }
 
   private Mono<Void> replaced(

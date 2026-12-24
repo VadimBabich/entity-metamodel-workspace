@@ -4,6 +4,7 @@ import static io.github.vadimbabich.workspace.support.FixtureDatabase.execute;
 import static io.github.vadimbabich.workspace.support.SqlStates.CHECK_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.FOREIGN_KEY_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.INSUFFICIENT_PRIVILEGE;
+import static io.github.vadimbabich.workspace.support.SqlStates.RESTRICT_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.UNIQUE_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.refusedWith;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -226,6 +227,59 @@ class VersionSchemaIT {
   }
 
   @Test
+  @DisplayName("the newest version gives its file the content type and the media kind; an older one does not")
+  void theNewestVersionGivesItsFileTheType() {
+    fixtures.run(typedVersionOf("acme/brief/2", NEWER, "application/pdf", 2));
+    fixtures.run(typedVersionOf("acme/brief/1", OLDER, "image/png", 3));
+
+    StepVerifier.create(textsOf("select content_type || ' ' || media_kind from node where name = 'brief.txt'"))
+        .assertNext(file -> assertThat(file).containsExactly("application/pdf 2"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a version that states no type leaves its file the type it had")
+  void aVersionWithoutATypeLeavesTheFilesType() {
+    fixtures.run("update node set content_type = 'text/plain', media_kind = 5 where name = 'brief.txt'");
+
+    fixtures.run(versionOf(ACME, acmeFile, "acme/brief/1", 2048, "sub-alice", NEWER));
+
+    StepVerifier.create(textsOf("select content_type || ' ' || media_kind from node where name = 'brief.txt'"))
+        .assertNext(file -> assertThat(file).containsExactly("text/plain 5"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a blob is unused once the last version pointing at it is deleted, not before")
+  void aBlobIsUnusedOnceItsLastVersionIsDeleted() {
+    fixtures.run(versionOf(ACME, acmeFile, "acme/brief/1", 2048, "sub-alice", OLDER));
+    fixtures.run("""
+        insert into version (company_id, node_id, blob_id, size_bytes, author, created_at)
+        select company_id, node_id, blob_id, size_bytes, author, '%s' from version
+        """.formatted(NEWER));
+
+    fixtures.run("delete from version where created_at = '%s'".formatted(NEWER));
+    StepVerifier.create(textsOf("select storage_key from unused_blob"))
+        .assertNext(keys -> assertThat(keys).isEmpty())
+        .verifyComplete();
+
+    fixtures.run("delete from version");
+    StepVerifier.create(textsOf("select storage_key from unused_blob"))
+        .assertNext(keys -> assertThat(keys).containsExactly("acme/brief/1"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("the database refuses to delete a blob a version points at")
+  void aBlobInUseIsNotDeleted() {
+    fixtures.run(versionOf(ACME, acmeFile, "acme/brief/1", 2048, "sub-alice", NOON));
+
+    StepVerifier.create(statement("delete from blob"))
+        .expectErrorSatisfies(refusedWith(RESTRICT_VIOLATION))
+        .verify();
+  }
+
+  @Test
   void theApplicationRoleReadsTheVersionsOfItsCompanyOnly() {
     fixtures.run(versionOf(ACME, acmeFile, "acme/brief/1", 2048, "sub-alice", NOON));
     fixtures.run(versionOf(GLOBEX, globexFile, "globex/plan/1", 10, "sub-bob", NOON));
@@ -254,6 +308,14 @@ class VersionSchemaIT {
         insert into public.version (company_id, node_id, blob_id, size_bytes, author, created_at)
         select %d, %d, blob_id, %d, '%s', '%s' from stored
         """.formatted(companyId, storageKey, companyId, fileId, sizeBytes, author, createdAt);
+  }
+
+  private String typedVersionOf(String storageKey, String createdAt, String contentType, int mediaKind) {
+    return """
+        with stored as (insert into blob (company_id, storage_key) values (1, '%s') returning blob_id)
+        insert into version (company_id, node_id, blob_id, size_bytes, content_type, media_kind, author, created_at)
+        select 1, %d, blob_id, 10, '%s', %d, 'sub-alice', '%s' from stored
+        """.formatted(storageKey, acmeFile, contentType, mediaKind, createdAt);
   }
 
   private static String shadowedBy(String table, String statement) {

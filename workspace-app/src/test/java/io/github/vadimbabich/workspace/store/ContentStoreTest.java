@@ -1,0 +1,135 @@
+package io.github.vadimbabich.workspace.store;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import io.github.vadimbabich.workspace.support.ProblemTypes;
+import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
+import java.io.IOException;
+import java.net.URI;
+import java.time.Duration;
+import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.async.AsyncRequestBody;
+import software.amazon.awssdk.core.async.AsyncResponseTransformer;
+import software.amazon.awssdk.core.async.ResponsePublisher;
+import software.amazon.awssdk.services.s3.S3AsyncClient;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectResponse;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+
+@DisplayName("What the store adapter repeats and what it swallows")
+class ContentStoreTest {
+
+  private static final String KEY = "1/some-key";
+  private static final Duration CALL_TIMEOUT = Duration.ofSeconds(10);
+
+  private final S3AsyncClient client = mock(S3AsyncClient.class);
+  private final ContentStore store = new ContentStore(client, new StoreProperties(
+      URI.create("http://localhost:7070"), "us-east-1", "bucket", "key", "secret", true, Duration.ofSeconds(2),
+      CALL_TIMEOUT, Duration.ofSeconds(20), 50, 16, 32, Duration.ofSeconds(5)));
+
+  @Test
+  void aReadWhoseConnectionFailsIsRepeated() {
+    CompletableFuture<ResponsePublisher<GetObjectResponse>> refused =
+        CompletableFuture.failedFuture(new IOException("connection refused"));
+    CompletableFuture<ResponsePublisher<GetObjectResponse>> answered =
+        CompletableFuture.completedFuture(mock());
+
+    when(client.getObject(any(GetObjectRequest.class), anyTransformer()))
+        .thenReturn(refused)
+        .thenReturn(refused)
+        .thenReturn(answered);
+
+    StepVerifier.create(store.open(KEY)).expectNextCount(1).verifyComplete();
+  }
+
+  @Test
+  void aReadThatTheStoreAnswersIsNotRepeated() {
+    when(client.getObject(any(GetObjectRequest.class), anyTransformer()))
+        .thenReturn(CompletableFuture.failedFuture(NoSuchKeyException.builder().build()));
+
+    StepVerifier.create(store.open(KEY)).verifyError();
+
+    verify(client, times(1)).getObject(any(GetObjectRequest.class), anyTransformer());
+  }
+
+  @Test
+  void aReadTheStoreDoesNotAnswerInTimeIsAbortedAsUnavailable() {
+    CompletableFuture<ResponsePublisher<GetObjectResponse>> unanswered = new CompletableFuture<>();
+
+    when(client.getObject(any(GetObjectRequest.class), anyTransformer())).thenReturn(unanswered);
+
+    StepVerifier.withVirtualTime(() -> store.open(KEY))
+        .thenAwait(CALL_TIMEOUT)
+        .expectErrorSatisfies(ContentStoreTest::isUnavailable)
+        .verify(Duration.ofSeconds(5));
+
+    assertThat(unanswered).isCancelled();
+  }
+
+  @Test
+  void anObjectTheStoreWillNotDeleteIsToldApartFromAStoreThatIsAway() {
+    expectDeletionToFailWith(403, failure -> assertThat(failure).isInstanceOf(DeletionRefusedException.class));
+
+    expectDeletionToFailWith(429, ContentStoreTest::isUnavailable);
+    expectDeletionToFailWith(503, ContentStoreTest::isUnavailable);
+  }
+
+  @Test
+  @DisplayName("discarding bytes nobody names succeeds although the store fails, deleting them does not")
+  void discardingSwallowsAFailureOfTheStore() {
+    when(client.deleteObject(any(DeleteObjectRequest.class)))
+        .thenReturn(CompletableFuture.failedFuture(new IOException("connection refused")));
+
+    StepVerifier.create(store.discard(KEY)).verifyComplete();
+    StepVerifier.create(store.delete(KEY)).verifyError();
+  }
+
+  @Test
+  @DisplayName("a write whose answer is lost, or that is cancelled, deletes its key: the store may have it all")
+  void aWriteWithoutAnAnswerDeletesItsKey() {
+    when(client.deleteObject(any(DeleteObjectRequest.class)))
+        .thenReturn(CompletableFuture.completedFuture(DeleteObjectResponse.builder().build()));
+    when(client.putObject(any(PutObjectRequest.class), any(AsyncRequestBody.class)))
+        .thenReturn(CompletableFuture.failedFuture(new IOException("connection reset")))
+        .thenReturn(new CompletableFuture<>());
+
+    StepVerifier.create(store.write(KEY, OptionalLong.empty(), Flux.empty())).verifyError();
+    verify(client, times(1)).deleteObject(any(DeleteObjectRequest.class));
+
+    StepVerifier.create(store.write(KEY, OptionalLong.empty(), Flux.empty())).thenCancel().verify();
+    verify(client, times(2)).deleteObject(any(DeleteObjectRequest.class));
+  }
+
+  private void expectDeletionToFailWith(int storeStatus, Consumer<Throwable> expectedFailure) {
+    AwsServiceException answer = S3Exception.builder().statusCode(storeStatus).message("refused").build();
+
+    when(client.deleteObject(any(DeleteObjectRequest.class))).thenReturn(CompletableFuture.failedFuture(answer));
+
+    StepVerifier.create(store.delete(KEY)).expectErrorSatisfies(expectedFailure).verify();
+  }
+
+  private static void isUnavailable(Throwable failure) {
+    assertThat(failure).isInstanceOfSatisfying(ProblemConditionException.class, refusal ->
+        assertThat(refusal.getBody().getType()).hasToString(ProblemTypes.CONTENT_STORE_UNAVAILABLE));
+  }
+
+  private static AsyncResponseTransformer<GetObjectResponse, ResponsePublisher<GetObjectResponse>> anyTransformer() {
+    return any();
+  }
+}

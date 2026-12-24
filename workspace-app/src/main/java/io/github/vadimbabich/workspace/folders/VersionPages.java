@@ -26,13 +26,16 @@ final class VersionPages {
     return new VersionPage(versions, entries.getNumber(), entries.getSize(), entries.getTotalElements());
   }
 
-  private static FileVersion fileVersionOf(VersionEntry entry) {
+  static FileVersion fileVersionOf(VersionEntry entry) {
     Version version = entry.version();
 
     String versionId = WireIdentifiers.wireFormOf(Objects.requireNonNull(version.id()));
     OffsetDateTime createdAt = NodePages.utcOf(version.createdAt());
     Actor author = NodePages.actorOf(version.author(), entry.author().orElse(null));
 
-    return new FileVersion(versionId, createdAt, author, version.sizeBytes());
+    FileVersion fileVersion = new FileVersion(versionId, createdAt, author, version.sizeBytes());
+    fileVersion.setContentType(version.contentType());
+
+    return fileVersion;
   }
 }

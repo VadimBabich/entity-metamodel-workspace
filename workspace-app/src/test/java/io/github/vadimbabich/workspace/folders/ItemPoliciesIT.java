@@ -91,7 +91,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("an item without policies of its own has none to read, whatever the folder above sets")
   void anItemWithoutPoliciesOfItsOwnHasNoneToRead() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     fixtures.writePolicy(projects, EVERYONE, LEVEL_READ);
 
     assertThat(policiesOf(report, alice())).isEmpty();
@@ -100,7 +100,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("policies no user set are read oldest first, without a setter")
   void policiesNoUserSetAreReadOldestFirstWithoutASetter() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     fixtures.writePolicy(projects, attributesOf(HEIDI), LEVEL_WRITE);
     fixtures.writePolicy(projects, EVERYONE, LEVEL_READ);
 
@@ -117,7 +117,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("the owner sets policies, is named as their setter, and reads back what the replacement answered")
   void theOwnerSetsPoliciesAndReadsThemBack() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     JwtMutator namedAlice = namedMemberOf(ACME, ALICE, "Alice Liddell");
 
     List<ItemPolicy> answered = replaced(projects, namedAlice,
@@ -136,7 +136,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("a caller gets the highest level among the policies that match them, on the folder and inside it")
   void aCallerGetsTheHighestLevelAmongThePoliciesThatMatchThem() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
 
     replaced(projects, alice(), policy(FOR_EVERYONE, "READ"), policy(forUser(HEIDI), "WRITE"));
 
@@ -150,7 +150,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("an item's own policies replace its folder's, wider or narrower, for that item alone")
   void anItemsOwnPoliciesReplaceItsFoldersForThatItemAlone() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     fixtures.writePolicy(projects, EVERYONE, LEVEL_READ);
 
     replaced(report, alice(), policy(FOR_EVERYONE, "DELETE"));
@@ -162,7 +162,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("an empty list removes the item's policies, and it takes its access from above again")
   void anEmptyListRemovesTheItemsPolicies() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     replaced(projects, alice(), policy(FOR_EVERYONE, "NONE"));
     expectProblem(client, itemPath(projects), heidi(), HttpStatus.NOT_FOUND, ITEM_NOT_FOUND);
 
@@ -176,7 +176,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("a policy sent as it is keeps its setter and time, a changed level names the caller, one left out goes")
   void aReplacementChangesOnlyWhatDiffers() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     List<ItemPolicy> setByAlice = replaced(projects, alice(),
         policy(FOR_EVERYONE, "READ"), policy(forUser(HEIDI), "ASSIGN"), policy(forUser(DEFAULT_SUBJECT), "WRITE"));
 
@@ -214,7 +214,7 @@ class ItemPoliciesIT {
   @DisplayName("the owner of an item in a folder that gives them less sets a policy naming them and has its level")
   void anOwnerLiftsARestrictionFromAboveForTheirItem(int levelTheFolderGivesEveryone) {
     fixtures.writePolicy(projects, EVERYONE, levelTheFolderGivesEveryone);
-    ownedBy(report, ALICE);
+    fixtures.ownedBy(report, ALICE);
     assertThat(capabilitiesOn(report, alice()).getWrite()).isFalse();
 
     replaced(report, alice(), policy(forUser(ALICE), "DELETE"));
@@ -283,7 +283,7 @@ class ItemPoliciesIT {
   })
   @DisplayName("a body off the schema is refused and changes nothing")
   void aBodyOffTheSchemaIsRefused(String body) {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
 
     expectProblem(replacementAt(policiesPath(projects), alice(), body), HttpStatus.BAD_REQUEST, INVALID_REQUEST);
 
@@ -293,7 +293,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("a subject of characters outside the Basic Multilingual Plane is kept as sent")
   void aSubjectOutsideTheBasicMultilingualPlaneIsKeptAsSent() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     String subjectWithAnEmoji = "sub-\ud83d\ude00";
 
     List<ItemPolicy> answered = replaced(projects, alice(), policy(forUser(subjectWithAnEmoji), "READ"));
@@ -304,7 +304,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("an item takes a hundred policies and no more")
   void anItemTakesAHundredPoliciesAndNoMore() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
 
     expectProblem(replacementOf(projects, alice(), policiesForUsers(MOST_POLICIES_OF_AN_ITEM + 1)),
         HttpStatus.BAD_REQUEST, INVALID_REQUEST);
@@ -317,7 +317,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("an attribute policies cannot name is refused, and the answer points at it")
   void anAttributePoliciesCannotNameIsRefused() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
 
     replacementOf(projects, alice(), policy("{\"department\": \"finance\"}", "READ"))
         .expectStatus().isBadRequest()
@@ -331,7 +331,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("a second policy for the same attributes is refused, and the answer points at it")
   void aSecondPolicyForTheSameAttributesIsRefused() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
 
     replacementOf(projects, alice(),
         policy(forUser(HEIDI), "READ"), policy(FOR_EVERYONE, "READ"), policy(forUser(HEIDI), "WRITE"))
@@ -345,7 +345,7 @@ class ItemPoliciesIT {
 
   @Test
   void aBodyThatIsNotJsonIsAnUnsupportedMediaType() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
 
     client.mutateWith(alice()).put().uri(policiesPath(projects))
         .contentType(MediaType.TEXT_PLAIN)
@@ -357,7 +357,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("a replacement answers the tag a read of the policies answers, which is not the one before")
   void aReplacementAnswersTheTagOfThePoliciesItLeft() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     String tagBefore = policiesTagOf(projects);
 
     String answeredTag = replacementOf(projects, alice(), policy(FOR_EVERYONE, "READ"))
@@ -371,7 +371,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("If-Match naming the policies' current tag, among others or as an asterisk, replaces them")
   void ifMatchNamingTheCurrentTagReplacesThePolicies() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
 
     conditionalReplacementOf(projects, policiesTagOf(projects), policy(FOR_EVERYONE, "READ")).expectStatus().isOk();
 
@@ -386,7 +386,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("If-Match naming policies replaced since changes nothing: a policy another setter removed stays removed")
   void ifMatchNamingPoliciesReplacedSinceChangesNothing() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     replaced(projects, alice(), policy(FOR_EVERYONE, "READ"), policy(forUser(HEIDI), "WRITE"));
     String tagTheCallerRead = policiesTagOf(projects);
     replaced(projects, alice(), policy(FOR_EVERYONE, "READ"));
@@ -407,7 +407,7 @@ class ItemPoliciesIT {
   @ValueSource(strings = {"W/%s", "not-a-tag", "\"\""})
   @DisplayName("If-Match compares strongly: the current tag as a weak one, and a value that is no tag, match nothing")
   void ifMatchThatNamesNoStrongCurrentTagChangesNothing(String ifMatchPattern) {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     String ifMatch = ifMatchPattern.formatted(policiesTagOf(projects));
 
     expectProblem(conditionalReplacementOf(projects, ifMatch, policy(FOR_EVERYONE, "READ")),
@@ -430,7 +430,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("policies changed while a conditional replacement waits for the item's row fail its precondition")
   void policiesChangedWhileAConditionalReplacementWaitsFailItsPrecondition() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
     String setByAnother = """
         insert into acl.access_policy (company_id, node_id, attributes, level)
         select company_id, node_id, '%s', %d from node where node_id = %d
@@ -485,7 +485,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("an item trashed while the replacement of its policies waits for its row is no longer found")
   void anItemTrashedWhileTheReplacementWaitsIsNoLongerFound() {
-    ownedBy(projects, ALICE);
+    fixtures.ownedBy(projects, ALICE);
 
     Mono<HttpStatus> replacementStatus = fixtures.answeredOnceTheOtherCommitted(
         FixtureDatabase.trashing(report),
@@ -498,7 +498,7 @@ class ItemPoliciesIT {
   @Test
   @DisplayName("a stand-in sets the policies of an item only while its owner is inactive, and they stay afterwards")
   void aStandInSetsThePoliciesOfAnItemOnlyWhileItsOwnerIsInactive() {
-    ownedBy(report, HEIDI);
+    fixtures.ownedBy(report, HEIDI);
     JwtMutator standIn = standingIn(alice());
     String readForEveryone = policy(FOR_EVERYONE, "READ");
 
@@ -519,8 +519,8 @@ class ItemPoliciesIT {
   @RepeatedTest(5)
   @DisplayName("two replacements of one item at once both succeed, and the item holds exactly what the later one sent")
   void twoReplacementsAtOnceLeaveWhatOneOfThemSent() {
-    ownedBy(projects, ALICE);
-    ownedBy(report, HEIDI);
+    fixtures.ownedBy(projects, ALICE);
+    fixtures.ownedBy(report, HEIDI);
     String alicesPolicies = policies(policy(FOR_EVERYONE, "READ"), policy(forUser(ALICE), "DELETE"));
     String heidisPolicies = policies(policy(FOR_EVERYONE, "LIST"), policy(forUser(HEIDI), "DELETE"));
 
@@ -566,10 +566,6 @@ class ItemPoliciesIT {
         .bodyValue(userStatusChange(subject, status))
         .exchange()
         .expectStatus().isOk();
-  }
-
-  private void ownedBy(long itemId, String subject) {
-    fixtures.run("update node set owner = '%s' where node_id = %d".formatted(subject, itemId));
   }
 
   private long policyRowsOn(long itemId) {

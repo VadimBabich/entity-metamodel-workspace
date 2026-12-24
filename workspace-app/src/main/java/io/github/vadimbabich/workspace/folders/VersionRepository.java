@@ -9,6 +9,8 @@ import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.ProjectedRow;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.QueryRenderer;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.AppUser__;
+import io.github.vadimbabich.workspace.domain.Blob;
+import io.github.vadimbabich.workspace.domain.Blob__;
 import io.github.vadimbabich.workspace.domain.Version;
 import io.github.vadimbabich.workspace.domain.Version__;
 import java.util.Objects;
@@ -31,6 +33,10 @@ interface VersionQueries {
 
   Mono<Version> currentOf(long companyId, long fileId);
 
+  Mono<VersionContent> currentContentOf(long companyId, long fileId);
+
+  Mono<VersionContent> contentOf(long companyId, long fileId, long versionId);
+
   Mono<Page<VersionEntry>> newestFirst(long companyId, long fileId, Pageable pageRequest);
 }
 
@@ -39,6 +45,7 @@ class VersionQueriesImpl implements VersionQueries {
 
   private static final Logger LOG = LoggerFactory.getLogger(VersionQueriesImpl.class);
   private static final EntityRef<AppUser> AUTHOR = AppUser__.ENTITY.as("author");
+  private static final EntityRef<Blob> BLOB = Blob__.ENTITY.as("blob_of_the_version");
 
   private final MetamodelQueryExecutor executor;
   private final QueryRenderer renderer;
@@ -70,6 +77,35 @@ class VersionQueriesImpl implements VersionQueries {
   }
 
   @Override
+  public Mono<VersionContent> currentContentOf(long companyId, long fileId) {
+    FluentSelect<Version> contentNewestFirst = withTheirBlobs()
+        .where(versionsOf(companyId, fileId))
+        .orderBy(newestFirstOrder());
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "currentContentOf")
+        .addKeyValue("fileId", fileId)
+        .addKeyValue("sqlPreview", () -> renderer.render(contentNewestFirst).preview())
+        .log("query");
+
+    return executor.first(contentNewestFirst, VersionQueriesImpl::versionContentOf);
+  }
+
+  @Override
+  public Mono<VersionContent> contentOf(long companyId, long fileId, long versionId) {
+    FluentSelect<Version> contentOfTheVersion = withTheirBlobs()
+        .where(versionsOf(companyId, fileId).and(Version__.ID.is(versionId)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "contentOf")
+        .addKeyValue("fileId", fileId)
+        .addKeyValue("sqlPreview", () -> renderer.render(contentOfTheVersion).preview())
+        .log("query");
+
+    return executor.one(contentOfTheVersion, VersionQueriesImpl::versionContentOf);
+  }
+
+  @Override
   public Mono<Page<VersionEntry>> newestFirst(long companyId, long fileId, Pageable pageRequest) {
     FluentSelect<Version> newestFirstWithAuthors = FluentSelect.from(Version__.ENTITY)
         .leftOuterJoin(AUTHOR).on(isTheAuthor())
@@ -88,6 +124,15 @@ class VersionQueriesImpl implements VersionQueries {
     return executor.page(newestFirstWithAuthors, pageRequest, VersionQueriesImpl::versionEntryOf);
   }
 
+  private static FluentSelect<Version> withTheirBlobs() {
+    Condition sameBlob = Blob__.ID.of(BLOB).eq(Version__.BLOB_ID);
+    Condition sameCompany = Blob__.COMPANY_ID.of(BLOB).eq(Version__.COMPANY_ID);
+
+    return FluentSelect.from(Version__.ENTITY)
+        .join(BLOB).on(sameBlob.and(sameCompany))
+        .alsoSelect(BLOB);
+  }
+
   private static Condition versionsOf(long companyId, long fileId) {
     return Version__.COMPANY_ID.is(companyId)
         .and(Version__.NODE_ID.is(fileId));
@@ -102,6 +147,10 @@ class VersionQueriesImpl implements VersionQueries {
     Condition sameCompany = AppUser__.COMPANY_ID.of(AUTHOR).eq(Version__.COMPANY_ID);
 
     return sameSubject.and(sameCompany);
+  }
+
+  private static VersionContent versionContentOf(ProjectedRow row) {
+    return new VersionContent(row.read(Version__.ENTITY), row.read(BLOB));
   }
 
   private static VersionEntry versionEntryOf(ProjectedRow row) {

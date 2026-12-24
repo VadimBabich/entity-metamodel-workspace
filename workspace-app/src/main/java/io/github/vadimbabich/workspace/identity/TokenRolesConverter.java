@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.identity;
 
+import io.github.vadimbabich.workspace.config.RoleNames;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -16,8 +17,6 @@ import reactor.core.publisher.Mono;
 // only from its own claim, so a role of the same name given in the other place opens nothing.
 @Component
 class TokenRolesConverter implements Converter<Jwt, Mono<AbstractAuthenticationToken>> {
-
-  static final String ADMINISTRATOR_ROLE = "company-admin";
 
   private static final List<String> REALM_ROLES_CLAIM_PATH = List.of("realm_access", "roles");
 
@@ -38,13 +37,13 @@ class TokenRolesConverter implements Converter<Jwt, Mono<AbstractAuthenticationT
     List<GrantedAuthority> authorities = new ArrayList<>();
 
     for (Object role : rolesAt(rolesClaimPath, token)) {
-      if (role instanceof String roleName && !ADMINISTRATOR_ROLE.equals(roleName)) {
+      if (role instanceof String roleName && !RoleNames.ADMINISTRATOR.equals(roleName)) {
         authorities.add(new SimpleGrantedAuthority(roleName));
       }
     }
 
-    if (rolesAt(REALM_ROLES_CLAIM_PATH, token).contains(ADMINISTRATOR_ROLE)) {
-      authorities.add(new SimpleGrantedAuthority(ADMINISTRATOR_ROLE));
+    if (rolesAt(REALM_ROLES_CLAIM_PATH, token).contains(RoleNames.ADMINISTRATOR)) {
+      authorities.add(new SimpleGrantedAuthority(RoleNames.ADMINISTRATOR));
     }
 
     return List.copyOf(authorities);

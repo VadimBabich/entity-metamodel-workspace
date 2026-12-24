@@ -15,8 +15,7 @@
   <description>The Spring Boot application: WebFlux handlers implementing the generated contract.</description>
 
   <properties>
-    <!-- The integration tests' console format and environment, given to failsafe and to PIT's test JVM alike, which
-         does not read failsafe's settings. -->
+    <!-- Shared with PIT's test JVM, which does not read failsafe's settings. -->
     <it.log-format>ecs</it.log-format>
     <it.environment>integration-test</it.environment>
     <!-- Each fork starts its own Spring context and PostgreSQL container; -Dit.forks=1 runs one JVM. -->
@@ -64,6 +63,26 @@
     <dependency>
       <groupId>org.postgresql</groupId>
       <artifactId>r2dbc-postgresql</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>s3</artifactId>
+      <exclusions>
+        <!-- The client of the synchronous API, which nothing here uses. -->
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>apache5-client</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>netty-nio-client</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.tika</groupId>
+      <artifactId>tika-core</artifactId>
     </dependency>
 
     <!-- Flyway runs over JDBC beside the R2DBC pool; it is the only JDBC user. -->
@@ -249,9 +268,8 @@
             <configuration>
               <forkCount>${it.forks}</forkCount>
               <reuseForks>true</reuseForks>
-              <!-- Slowest classes first, by the times of the last run, which Failsafe keeps in .surefire-* in this
-                   folder, outside target, so a clean keeps them; CI restores them from a cache. Without them the
-                   order is the file system's. -->
+              <!-- Slowest classes first, by the last run's times in .surefire-* in this folder. They survive a clean,
+                   and CI restores them from a cache; without them the order is the file system's. -->
               <runOrder>balanced</runOrder>
               <summaryFile>${it.forked-summary}</summaryFile>
               <!-- Without both, verify ignores the budget check's result. -->
@@ -288,8 +306,7 @@
     <profile>
       <id>pit</id>
       <properties>
-        <!-- The plugin's own property, so that a run names the classes it mutates: -DtargetClasses=a.B,a.C.
-             Without it the whole application is mutated, as the weekly job does. -->
+        <!-- The whole application, as the weekly job mutates it; narrow a run with -DtargetClasses=a.B,a.C. -->
         <targetClasses>io.github.vadimbabich.workspace.*</targetClasses>
       </properties>
       <build>

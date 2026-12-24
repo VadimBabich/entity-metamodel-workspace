@@ -22,6 +22,7 @@ public final class FixtureDatabase {
 
   public static final String EVERYONE = "{}";
   public static final int LEVEL_NONE = 0;
+  public static final int LEVEL_LIST = 1;
   public static final int LEVEL_READ = 2;
   public static final int LEVEL_WRITE = 3;
   public static final int LEVEL_DELETE = 4;
@@ -122,6 +123,18 @@ public final class FixtureDatabase {
     return "update node set deleted_at = now() where node_id = " + itemId;
   }
 
+  public static String fileByAnother(long folderId, String name) {
+    return """
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (1, %d, 1, '%s', 'seed', 'seed')
+        """.formatted(folderId, name);
+  }
+
+  public static String markingInactive(String subject, String administrator) {
+    return "insert into inactive_user (company_id, sub, marked_by) values (1, '%s', '%s')"
+        .formatted(subject, administrator);
+  }
+
   /** Reads pg_locks, because this role sees no other session's wait elsewhere. */
   public Mono<Void> aLockWaitedFor() {
     // A poll slower than the interval would leave a tick unrequested, which interval answers with an error.
@@ -157,6 +170,14 @@ public final class FixtureDatabase {
 
   public void trash(long itemId) {
     run(trashing(itemId));
+  }
+
+  public void markInactive(String subject) {
+    run(markingInactive(subject, "administrator"));
+  }
+
+  public void ownedBy(long itemId, String subject) {
+    run("update node set owner = '%s' where node_id = %d".formatted(subject, itemId));
   }
 
   public boolean isTrashed(long itemId) {

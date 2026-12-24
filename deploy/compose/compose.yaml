@@ -86,7 +86,8 @@ services:
 
   s3:
     image: versity/versitygw:v1.12.0
-    entrypoint: ["sh", "-c", "mkdir -p /data && exec versitygw posix /data"]
+    # A directory made before the gateway starts is a bucket, so the application's credential need not create one.
+    entrypoint: ["sh", "-c", "mkdir -p /data/workspace-content && exec versitygw posix /data"]
     environment:
       ROOT_ACCESS_KEY: workspace
       ROOT_SECRET_KEY: workspace-secret-key
@@ -144,6 +145,10 @@ services:
       OIDC_ISSUER_URI: http://localhost:8180/realms/workspace
       # Keys are fetched over the compose network; the issuer is still checked against the claim.
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/workspace/protocol/openid-connect/certs
+      STORE_ENDPOINT: http://s3:7070
+      STORE_BUCKET: workspace-content
+      STORE_ACCESS_KEY: workspace
+      STORE_SECRET_KEY: workspace-secret-key
       CURSOR_KEY: ${CURSOR_KEY:-workspace-cursor-key-local-development-only}
       LOG_FORMAT: ecs
       WORKSPACE_ENVIRONMENT: compose
@@ -161,6 +166,8 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
+      s3:
+        condition: service_started
 
 volumes:
   postgres-data:

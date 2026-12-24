@@ -152,7 +152,7 @@ class WrittenThroughTheApiIT {
   @Test
   @DisplayName("a replacement of policies is recorded once for each policy it removes, changes or adds, not for one kept")
   void aReplacementOfPoliciesIsRecordedForEachPolicyItChanges() {
-    fixtures.run("update node set owner = '%s' where node_id = %d".formatted(ALICE, projects));
+    fixtures.ownedBy(projects, ALICE);
     fixtures.writePolicy(projects, EVERYONE, LEVEL_READ);
     fixtures.writePolicy(projects, attributesOf(HEIDI), LEVEL_WRITE);
     fixtures.writePolicy(projects, attributesOf("sub-kept"), LEVEL_READ);

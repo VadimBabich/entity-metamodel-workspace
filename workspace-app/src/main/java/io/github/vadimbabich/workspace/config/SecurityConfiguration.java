@@ -22,10 +22,9 @@ import reactor.core.publisher.Mono;
 @EnableReactiveMethodSecurity
 class SecurityConfiguration {
 
-  private static final String LOWEST_API_ROLE = "list";
-  private static final String LOWEST_WRITING_ROLE = "write";
-  private static final String POLICY_SETTING_ROLE = "assign";
-  private static final String ADMINISTRATOR_ROLE = "company-admin";
+  private static final String LOWEST_API_ROLE = RoleNames.LIST;
+  private static final String LOWEST_WRITING_ROLE = RoleNames.WRITE;
+  private static final String POLICY_SETTING_ROLE = RoleNames.ASSIGN;
   private static final String API = "/api/**";
   private static final String[] API_DOCUMENTATION = {
       "/openapi/workspace.yaml", "/docs/index.html", "/docs/swagger-initializer.js",
@@ -80,7 +79,7 @@ class SecurityConfiguration {
 
     exchanges
         .pathMatchers(HttpMethod.POST, UsersApi.PATH_CHANGE_USER_STATUS)
-        .hasAuthority(ADMINISTRATOR_ROLE);
+        .hasAuthority(RoleNames.ADMINISTRATOR);
 
     exchanges
         .pathMatchers(API)

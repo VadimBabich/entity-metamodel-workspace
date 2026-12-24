@@ -17,6 +17,13 @@ public final class ProblemTypes {
   public static final String FOLDER_NOT_EMPTY = BASE + "folder-not-empty";
   public static final String ANCESTOR_TRASHED = BASE + "ancestor-trashed";
   public static final String OPERATION_NOT_FOUND = BASE + "operation-not-found";
+  public static final String CONTENT_MISSING = BASE + "content-missing";
+  public static final String EMPTY_CONTENT = BASE + "empty-content";
+  public static final String DIGEST_MISMATCH = BASE + "digest-mismatch";
+  public static final String FILE_TOO_LARGE = BASE + "file-too-large";
+  public static final String UPLOAD_STALLED = BASE + "upload-stalled";
+  public static final String RANGE_NOT_SATISFIABLE = BASE + "range-not-satisfiable";
+  public static final String CONTENT_STORE_UNAVAILABLE = BASE + "content-store-unavailable";
   public static final String INVALID_CURSOR = BASE + "invalid-cursor";
   public static final String CURSOR_OF_ANOTHER_QUERY = BASE + "cursor-of-another-query";
   public static final String UNSUPPORTED_SORT = BASE + "unsupported-sort";

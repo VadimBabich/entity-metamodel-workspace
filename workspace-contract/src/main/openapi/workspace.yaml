@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.35.0
+  version: 0.36.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -27,6 +27,8 @@ tags:
     description: What others have opened to the caller.
   - name: items
     description: One item, folder or file, by its id.
+  - name: content
+    description: The bytes of files.
   - name: policies
     description: Who may do what with one item.
   - name: trash
@@ -229,6 +231,86 @@ paths:
           $ref: '#/components/responses/FolderTooDeep'
         '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/folders/{folderId}/files:
+    post:
+      tags: [content]
+      operationId: uploadFile
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Upload a new file into a folder.
+      description: >
+        Creates a file owned by the caller from the request's body, which is the file's bytes and nothing else. One
+        request carries the whole file: an upload that breaks off stores nothing and is sent again from its first
+        byte. The body's Content-Type is not trusted; the type is detected from the first bytes and the name. A live
+        item of the name in that folder refuses the upload. The response carries the file's Location and the ETag a
+        read of the item would give.
+        Requires the `write` role.
+      parameters:
+        - name: folderId
+          in: path
+          required: true
+          description: The folder the file is created in.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - name: name
+          in: query
+          required: true
+          description: >
+            The file's name. It travels in the request URL, which servers and proxies between may log.
+          schema:
+            $ref: '#/components/schemas/ItemName'
+        - name: If-None-Match
+          in: header
+          required: false
+          description: >
+            An asterisk asks for the upload only if no live item of the folder has the name; a taken name is then
+            answered 412 instead of 409.
+          schema:
+            type: string
+            pattern: '^\*$'
+        - $ref: '#/components/parameters/ContentDigest'
+        - $ref: '#/components/parameters/ReprDigest'
+      requestBody:
+        required: true
+        description: The file's bytes, at least one.
+        content:
+          '*/*': {}
+      responses:
+        '201':
+          description: The file, as a read of the item returns it.
+          headers:
+            Location:
+              description: The path at which the file is read as an item.
+              schema:
+                type: string
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '400':
+          $ref: '#/components/responses/InvalidUpload'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '408':
+          $ref: '#/components/responses/UploadStalled'
+        '409':
+          $ref: '#/components/responses/NameTaken'
+        '412':
+          $ref: '#/components/responses/NameNotFree'
+        '413':
+          $ref: '#/components/responses/FileTooLarge'
+        '503':
+          $ref: '#/components/responses/ContentStoreUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
 
@@ -727,6 +809,129 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/files/{fileId}/content:
+    get:
+      tags: [content]
+      operationId: getFileContent
+      security:
+        - bearerAuth: [read]
+      x-spring-security-pre-authorize: "hasAuthority('read')"
+      summary: Read a file's current content.
+      description: >
+        Returns the bytes of the file's newest version, with the type detected when they were stored. PNG, JPEG, GIF,
+        PDF and plain text are offered for display, everything else as an attachment. The answer may be kept by the
+        caller's own cache but is to be revalidated before each use, because the permission to read may end. A
+        folder is not found; a file the caller may see but not read is refused.
+        Requires the `read` role.
+      parameters:
+        - name: fileId
+          in: path
+          required: true
+          description: The file whose content is read.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/IfRange'
+        - $ref: '#/components/parameters/IfNoneMatchContent'
+      responses:
+        '200':
+          description: The whole content.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ContentETag'
+            Content-Disposition:
+              $ref: '#/components/headers/ContentDisposition'
+            Repr-Digest:
+              $ref: '#/components/headers/ReprDigest'
+          content:
+            '*/*': {}
+        '206':
+          description: The range asked for.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ContentETag'
+            Content-Range:
+              description: Which bytes the answer holds, and the size of the whole.
+              schema:
+                type: string
+            Content-Disposition:
+              $ref: '#/components/headers/ContentDisposition'
+            Repr-Digest:
+              $ref: '#/components/headers/ReprDigest'
+          content:
+            '*/*': {}
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ContentNotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '503':
+          $ref: '#/components/responses/ContentStoreUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      tags: [content]
+      operationId: replaceFileContent
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Upload a new version of a file.
+      description: >
+        Stores the request's body, the file's new bytes and nothing else, as the file's newest version. Earlier
+        versions stay as they are. The rules of an upload hold: one request carries the whole file, and the type is
+        detected, so it may change with the version. The response carries the ETag a read of the content would give.
+        Requires the `write` role.
+      parameters:
+        - name: fileId
+          in: path
+          required: true
+          description: The file that gets the version.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - $ref: '#/components/parameters/IfMatchContent'
+        - $ref: '#/components/parameters/ContentDigest'
+        - $ref: '#/components/parameters/ReprDigest'
+      requestBody:
+        required: true
+        description: The version's bytes, at least one.
+        content:
+          '*/*': {}
+      responses:
+        '200':
+          description: The new version.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ContentETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileVersion'
+        '400':
+          $ref: '#/components/responses/InvalidUpload'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '408':
+          $ref: '#/components/responses/UploadStalled'
+        '412':
+          $ref: '#/components/responses/ContentChanged'
+        '413':
+          $ref: '#/components/responses/FileTooLarge'
+        '503':
+          $ref: '#/components/responses/ContentStoreUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
   /api/v1/files/{fileId}/versions:
     get:
       tags: [items]
@@ -766,6 +971,78 @@ paths:
           $ref: '#/components/responses/ItemNotFound'
         '503':
           $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/files/{fileId}/versions/{versionId}/content:
+    get:
+      tags: [content]
+      operationId: getVersionContent
+      security:
+        - bearerAuth: [read]
+      x-spring-security-pre-authorize: "hasAuthority('read')"
+      summary: Read the content of one version of a file.
+      description: >
+        Returns the bytes of that version, under the file's present name and with the version's own type, as a read of
+        the file's content does. A version of another file is not found.
+        Requires the `read` role.
+      parameters:
+        - name: fileId
+          in: path
+          required: true
+          description: The file the version belongs to.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - name: versionId
+          in: path
+          required: true
+          description: The version whose content is read.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/IfRange'
+        - $ref: '#/components/parameters/IfNoneMatchContent'
+      responses:
+        '200':
+          description: The whole content.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ContentETag'
+            Content-Disposition:
+              $ref: '#/components/headers/ContentDisposition'
+            Repr-Digest:
+              $ref: '#/components/headers/ReprDigest'
+          content:
+            '*/*': {}
+        '206':
+          description: The range asked for.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ContentETag'
+            Content-Range:
+              description: Which bytes the answer holds, and the size of the whole.
+              schema:
+                type: string
+            Content-Disposition:
+              $ref: '#/components/headers/ContentDisposition'
+            Repr-Digest:
+              $ref: '#/components/headers/ReprDigest'
+          content:
+            '*/*': {}
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ContentNotFound'
+        '416':
+          $ref: '#/components/responses/RangeNotSatisfiable'
+        '503':
+          $ref: '#/components/responses/ContentStoreUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
 
@@ -1040,6 +1317,20 @@ components:
       description: A strong validator of this representation.
       schema:
         type: string
+    ContentETag:
+      description: The version's id in double quotes, a strong validator of the content.
+      schema:
+        type: string
+    ContentDisposition:
+      description: inline or attachment, with the file's name in the filename* form of RFC 6266.
+      schema:
+        type: string
+    ReprDigest:
+      description: >
+        The SHA-256 of the whole content, also on a range, as RFC 9530 writes it. Absent for a version stored
+        without one.
+      schema:
+        type: string
 
   parameters:
     IfMatch:
@@ -1049,6 +1340,60 @@ components:
       description: >
         ETags of this item the caller holds; when none is current, the answer is 412 and nothing changes. An
         asterisk asks only that the item exists.
+      schema:
+        type: string
+        maxLength: 1024
+    IfMatchContent:
+      name: If-Match
+      in: header
+      required: false
+      description: >
+        ETags of this file's content the caller holds; when none is current, the answer is 412 and nothing changes.
+        An asterisk asks only that the file exists.
+      schema:
+        type: string
+        maxLength: 1024
+    IfNoneMatchContent:
+      name: If-None-Match
+      in: header
+      required: false
+      description: ETags of the content the caller holds; when one is current, the answer is 304.
+      schema:
+        type: string
+        maxLength: 1024
+    Range:
+      name: Range
+      in: header
+      required: false
+      description: >
+        One range of bytes, such as bytes=0-1023. Several ranges, another unit and a malformed value are answered
+        with the whole content.
+      schema:
+        type: string
+        maxLength: 1024
+    IfRange:
+      name: If-Range
+      in: header
+      required: false
+      description: The ETag the Range is meant for; when it is not current, the whole content is returned.
+      schema:
+        type: string
+        maxLength: 1024
+    ContentDigest:
+      name: Content-Digest
+      in: header
+      required: false
+      description: >
+        The digest of the bytes sent, as RFC 9530 writes it. Its sha-256 is compared with the bytes received; other
+        algorithms are ignored.
+      schema:
+        type: string
+        maxLength: 1024
+    ReprDigest:
+      name: Repr-Digest
+      in: header
+      required: false
+      description: Compared as Content-Digest is; for an upload the two mean the same.
       schema:
         type: string
         maxLength: 1024
@@ -1256,6 +1601,38 @@ components:
         invalid-request: the body is missing, not JSON or off its schema, or the path's id is not an identifier; an
         unknown member is refused, and an entry of the body's errors list points at it, as a JSON pointer, in its
         pointer member. invalid-name: the name breaks a rule of ItemName the schema cannot state.
+    InvalidUpload:
+      description: >
+        invalid-request: a parameter or header is missing or off its schema, or a digest header cannot be read.
+        invalid-name: the name breaks a rule of ItemName the schema cannot state. empty-content: the body holds no
+        byte. digest-mismatch: the bytes received do not have the digest the request states. Nothing was stored.
+    UploadStalled:
+      description: >
+        upload-stalled: no byte of the body arrived for too long, or the whole body took too long. Nothing was stored.
+    NameNotFree:
+      description: >
+        precondition-failed: If-None-Match asked for a free name, and a live item of the folder has it. Nothing was
+        stored.
+    ContentChanged:
+      description: >
+        precondition-failed: no ETag in If-Match is current, because the file has a newer version. Nothing was
+        stored.
+    FileTooLarge:
+      description: >
+        file-too-large: the body is longer than one file may be; the body's maxBytes names the limit. A declared
+        length over it is refused before the body is read. Nothing was stored.
+    ContentNotFound:
+      description: >
+        item-not-found: as for the item itself; also a file without a version, and a version that is not this
+        file's. content-missing: the version exists, but the store holds no bytes for it.
+    RangeNotSatisfiable:
+      description: >
+        range-not-satisfiable: the range starts after the last byte. Content-Range names the size.
+    ContentStoreUnavailable:
+      description: >
+        content-store-unavailable: the store of file contents did not answer, or is as busy as it may be; nothing was
+        changed, and an upload is sent again from its first byte. identity-provider-unavailable: as elsewhere. Retry
+        after the Retry-After header's delay.
     InvalidPolicies:
       description: >
         invalid-request: the body is missing, not JSON or off its schema, or the path's id is not an identifier; an
@@ -1750,6 +2127,9 @@ components:
           format: int64
           minimum: 0
           description: The version's size in bytes.
+        contentType:
+          type: string
+          description: The media type detected when the version was stored; absent for one stored without it.
     VersionPage:
       type: object
       required: [items, page, size, totalCount]

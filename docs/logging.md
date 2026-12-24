@@ -78,6 +78,7 @@ framework is named by one word, never by the framework's message.
 | `nodeId` | the item read by id, or the one a purge job could not remove |
 | `operationId` | the operation read by id, or the accepted purge that failed |
 | `folderId` | the folder a query reads below, or checks the caller may list |
+| `storageKey` | the store's key of a file's bytes that are missing, left behind, or could not be deleted |
 | `depth` | how many levels below that folder are read |
 | `scope` | the listing a page belongs to: top level, a folder's children, a subtree, or shared items |
 | `limit` | the most rows a listing page asks for |

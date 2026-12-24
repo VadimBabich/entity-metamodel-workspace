@@ -25,6 +25,6 @@ import org.springframework.context.annotation.Import;
     "workspace.jobs.scheduled=false"})
 @AutoConfigureWebTestClient
 @AutoConfigureTracing
-@Import({TestDatabase.class, TestTokens.class, FailingEndpoints.class})
+@Import({TestDatabase.class, TestStore.class, TestTokens.class, FailingEndpoints.class})
 public @interface WorkspaceIntegrationTest {
 }

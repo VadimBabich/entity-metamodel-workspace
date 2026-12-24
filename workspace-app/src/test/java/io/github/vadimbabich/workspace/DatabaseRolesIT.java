@@ -137,9 +137,12 @@ class DatabaseRolesIT {
             "public.app_user INSERT",
             "public.app_user SELECT",
             "public.app_user UPDATE",
+            "public.blob DELETE",
+            "public.blob SELECT",
             "public.company SELECT",
             "public.company_trash_age SELECT",
             "public.company_with_pending_operation SELECT",
+            "public.company_with_unused_blob SELECT",
             "public.folder_height SELECT",
             "public.inactive_user DELETE",
             "public.inactive_user SELECT",
@@ -149,6 +152,7 @@ class DatabaseRolesIT {
             "public.operation SELECT",
             "public.purgeable_item DELETE",
             "public.purgeable_item SELECT",
+            "public.unused_blob SELECT",
             "public.version SELECT"))
         .verifyComplete();
   }
@@ -216,9 +220,31 @@ class DatabaseRolesIT {
             "INSERT author",
             "INSERT blob_id",
             "INSERT company_id",
+            "INSERT content_type",
             "INSERT kind_rank",
+            "INSERT media_kind",
             "INSERT node_id",
             "INSERT size_bytes"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("the application records a blob once, and neither changes one nor marks it released")
+  void theApplicationRoleWritesOnlyTheGrantedColumnsOfABlob() {
+    Mono<List<String>> columnPrivileges = relationNamesOf("""
+        select privilege_type || ' ' || column_name
+        from information_schema.column_privileges
+        where grantee = '%s' and table_schema = 'public' and table_name = 'blob'
+          and privilege_type not in ('SELECT', 'DELETE')
+        order by 1
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(columnPrivileges)
+        .assertNext(privileges -> assertThat(privileges).containsExactly(
+            "INSERT company_id",
+            "INSERT sha256",
+            "INSERT storage_key",
+            "INSERT stored_etag"))
         .verifyComplete();
   }
 

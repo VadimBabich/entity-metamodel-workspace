@@ -1,0 +1,228 @@
+package io.github.vadimbabich.workspace.folders;
+
+import static io.github.vadimbabich.workspace.support.ListingRequests.contentPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.filesPath;
+import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
+import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.ProblemTypes;
+import io.github.vadimbabich.workspace.support.StoredObjects;
+import io.github.vadimbabich.workspace.support.TestTokens;
+import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import io.netty.handler.codec.http.HttpHeaderNames;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.server.reactive.HttpHandler;
+import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.netty.Connection;
+import reactor.netty.DisposableServer;
+import reactor.netty.http.client.HttpClient;
+import reactor.netty.http.server.HttpServer;
+import reactor.test.StepVerifier;
+
+/** What only a connection shows: a length without its bytes, a body without a length, and a sender that goes away. */
+@WorkspaceIntegrationTest
+@DisplayName("File contents over HTTP")
+class ContentOverHttpIT {
+
+  private static final int MEBIBYTE = 1024 * 1024;
+  private static final int LIMIT_IN_MEBIBYTES = 100;
+  private static final int DOWNLOADS_AT_ONCE = 32;
+  private static final int MORE_THAN_CONNECTIONS_BUFFER = 20;
+  private static final Duration LONGEST_CALL = Duration.ofSeconds(60);
+
+  @Autowired
+  HttpHandler application;
+
+  @Autowired
+  FixtureDatabase fixtures;
+
+  @Autowired
+  StoredObjects storedObjects;
+
+  private DisposableServer server;
+  private HttpClient client;
+  private String uploadPath;
+  private Set<String> keysBefore;
+
+  @BeforeEach
+  void serveTheApplicationOnAPort() {
+    uploadPath = filesPath(fixtures.seedAcmeWithFolder("Projects")) + "?name=large.bin";
+    keysBefore = storedObjects.keys();
+    server = HttpServer.create().host("127.0.0.1").port(0).handle(new ReactorHttpHandlerAdapter(application)).bindNow();
+
+    String token = TestTokens.signedToken(ALICE, Instant.now().plusSeconds(60));
+
+    client = HttpClient.create()
+        .baseUrl("http://127.0.0.1:" + server.port())
+        .headers(headers -> headers.set(HttpHeaderNames.AUTHORIZATION, "Bearer " + token));
+  }
+
+  @AfterEach
+  void stopServing() {
+    server.disposeNow();
+  }
+
+  @Test
+  @DisplayName("a declared length over the limit is refused before the body is sent")
+  void aDeclaredLengthOverTheLimitIsRefusedAtOnce() {
+    long overTheLimit = (long) LIMIT_IN_MEBIBYTES * MEBIBYTE + 1;
+    Flux<ByteBuf> bodyThatNeverComes = Flux.just(zeros(1)).concatWith(Flux.never());
+
+    Mono<Answer> answer = client
+        .headers(headers -> headers.set(HttpHeaderNames.CONTENT_LENGTH, overTheLimit))
+        .post().uri(uploadPath).send(bodyThatNeverComes)
+        .responseSingle(Answer::of);
+
+    expectTooLarge(answer);
+  }
+
+  @Test
+  @DisplayName("a body that grows past the limit without having declared a length is cut there, and nothing stays")
+  void aBodyThatGrowsPastTheLimitIsCut() {
+    Flux<ByteBuf> oneMebibyteTooMany = Flux.range(0, LIMIT_IN_MEBIBYTES + 1).map(_ -> zeros(MEBIBYTE));
+
+    expectTooLarge(client.post().uri(uploadPath).send(oneMebibyteTooMany).responseSingle(Answer::of));
+    expectNothingStored();
+  }
+
+  @Test
+  void aFileOfSeveralPartsTravelsBothWays() {
+    int mebibytes = 12;
+    Flux<ByteBuf> body = Flux.range(0, mebibytes).map(_ -> zeros(MEBIBYTE));
+
+    StepVerifier.create(client.post().uri(uploadPath).send(body).responseSingle(Answer::of))
+        .assertNext(answer -> assertThat(answer.status()).isEqualTo(201))
+        .expectComplete()
+        .verify(LONGEST_CALL);
+
+    Mono<Long> downloadedBytes = client.get().uri(contentPath(fixtures.idOf(ACME, "large.bin")))
+        .responseContent()
+        .map(ByteBuf::readableBytes)
+        .reduce(0L, Long::sum);
+
+    StepVerifier.create(downloadedBytes)
+        .expectNext((long) mebibytes * MEBIBYTE)
+        .expectComplete()
+        .verify(LONGEST_CALL);
+  }
+
+  @Test
+  @DisplayName("downloads that stand still leave room for an upload, and their slots return when their clients go")
+  void downloadsThatStandStillLeaveRoomForAnUpload() {
+    Flux<ByteBuf> largeFile = Flux.range(0, MORE_THAN_CONNECTIONS_BUFFER).map(_ -> zeros(MEBIBYTE));
+    String smallUploadPath = uploadPath.replace("large.bin", "small.bin");
+
+    client.post().uri(uploadPath).send(largeFile).responseSingle(Answer::of).block(LONGEST_CALL);
+
+    String downloadPath = contentPath(fixtures.idOf(ACME, "large.bin"));
+    List<Connection> standingStill = downloadsStandingStillAt(downloadPath);
+
+    StepVerifier.create(client.get().uri(downloadPath).responseSingle(Answer::of))
+        .assertNext(refusal -> {
+          assertThat(refusal.status()).isEqualTo(503);
+          assertThat(refusal.body()).contains(ProblemTypes.CONTENT_STORE_UNAVAILABLE);
+        })
+        .expectComplete()
+        .verify(LONGEST_CALL);
+    StepVerifier.create(client.post().uri(smallUploadPath).send(Mono.just(zeros(1))).responseSingle(Answer::of))
+        .assertNext(answer -> assertThat(answer.status()).isEqualTo(201))
+        .expectComplete()
+        .verify(LONGEST_CALL);
+
+    standingStill.forEach(Connection::dispose);
+
+    expectDownloadedOnceASlotIsFree(downloadPath);
+  }
+
+  @Test
+  @DisplayName("a sender that goes away before its last byte leaves nothing behind")
+  void aSenderThatGoesAwayLeavesNothing() {
+    Flux<ByteBuf> brokenOff = Flux.range(0, 12).map(_ -> zeros(MEBIBYTE))
+        .concatWith(Mono.error(new IllegalStateException("the sender goes away")));
+
+    StepVerifier.create(client.post().uri(uploadPath).send(brokenOff).responseSingle(Answer::of))
+        .expectError()
+        .verify(LONGEST_CALL);
+
+    expectNothingStored();
+  }
+
+  private List<Connection> downloadsStandingStillAt(String downloadPath) {
+    Flux<Connection> answeredAndNotRead = client.get().uri(downloadPath)
+        .responseConnection((response, connection) -> {
+          assertThat(response.status().code()).isEqualTo(200);
+
+          return Mono.just(connection);
+        });
+
+    List<Connection> connections = Flux.range(0, DOWNLOADS_AT_ONCE)
+        .flatMap(_ -> answeredAndNotRead, DOWNLOADS_AT_ONCE)
+        .collectList()
+        .block(LONGEST_CALL);
+
+    return Objects.requireNonNull(connections);
+  }
+
+  private void expectDownloadedOnceASlotIsFree(String downloadPath) {
+    Mono<Integer> downloadedStatus = client.get().uri(downloadPath)
+        .responseSingle((response, body) -> body.asByteArray().map(_ -> response.status().code()))
+        .filter(status -> status == 200)
+        .repeatWhenEmpty(attempts -> attempts.delayElements(Duration.ofMillis(100)));
+
+    StepVerifier.create(downloadedStatus)
+        .expectNext(200)
+        .expectComplete()
+        .verify(Duration.ofSeconds(15));
+  }
+
+  private void expectTooLarge(Mono<Answer> answer) {
+    StepVerifier.create(answer)
+        .assertNext(refusal -> {
+          assertThat(refusal.status()).isEqualTo(413);
+          assertThat(refusal.body()).contains(ProblemTypes.FILE_TOO_LARGE, "\"maxBytes\":104857600");
+        })
+        .expectComplete()
+        .verify(LONGEST_CALL);
+  }
+
+  // The server learns of a lost connection, and deletes, after the client has seen its own failure.
+  private void expectNothingStored() {
+    Mono<Set<String>> keysOnceCleared = Mono.fromSupplier(storedObjects::keys)
+        .filter(keysBefore::equals)
+        .repeatWhenEmpty(attempts -> attempts.delayElements(Duration.ofMillis(100)));
+
+    StepVerifier.create(keysOnceCleared)
+        .expectNextCount(1)
+        .expectComplete()
+        .verify(Duration.ofSeconds(15));
+    assertThat(fixtures.rowsOf("blob")).isZero();
+  }
+
+  private static ByteBuf zeros(int size) {
+    return Unpooled.wrappedBuffer(new byte[size]);
+  }
+
+  private record Answer(int status, String body) {
+
+    static Mono<Answer> of(reactor.netty.http.client.HttpClientResponse response, reactor.netty.ByteBufMono body) {
+      return body.asString()
+          .defaultIfEmpty("")
+          .map(text -> new Answer(response.status().code(), Objects.requireNonNull(text)));
+    }
+  }
+}

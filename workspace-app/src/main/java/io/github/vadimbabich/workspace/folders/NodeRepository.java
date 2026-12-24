@@ -51,6 +51,7 @@ import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.query.NameFold;
 import io.github.vadimbabich.workspace.query.PermissionConditions;
 import io.github.vadimbabich.workspace.query.TreeMembership;
+import io.github.vadimbabich.workspace.store.StoredContent;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -634,6 +635,8 @@ interface NodeUpdates {
 
   Mono<Long> insertFolder(long companyId, long folderId, ItemName name, String creator);
 
+  Mono<Long> insertFile(long companyId, long folderId, ItemName name, StoredContent content, String creator);
+
   Mono<Long> insertCopyOf(Node sourceFile, long folderId, String name, String copier);
 
   Mono<Boolean> rename(long companyId, long nodeId, ItemName name, String modifier);
@@ -681,6 +684,16 @@ class NodeUpdatesImpl implements NodeUpdates {
     Node newFolder = Node.newFolder(companyId, folderId, name.text(), creator);
 
     return entityTemplate.insert(newFolder)
+        .map(Nodes::idOf);
+  }
+
+  @Override
+  public Mono<Long> insertFile(long companyId, long folderId, ItemName name, StoredContent content, String creator) {
+    short mediaKind = StoredMediaKinds.codeOf(content.type().mediaKind());
+    Node newFile = Node.newFile(
+        companyId, folderId, name.text(), content.sizeBytes(), mediaKind, content.type().contentType(), creator);
+
+    return entityTemplate.insert(newFile)
         .map(Nodes::idOf);
   }
 

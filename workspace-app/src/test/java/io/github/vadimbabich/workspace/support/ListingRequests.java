@@ -79,6 +79,18 @@ public final class ListingRequests {
     return "{\"subject\": \"%s\", \"status\": \"%s\"}".formatted(subject, status);
   }
 
+  public static String filesPath(long folderId) {
+    return "/api/v1/folders/" + wireIdOf(folderId) + "/files";
+  }
+
+  public static String contentPath(long fileId) {
+    return "/api/v1/files/" + wireIdOf(fileId) + "/content";
+  }
+
+  public static String contentPath(long fileId, long versionId) {
+    return versionsPath(fileId) + "/" + wireIdOf(versionId) + "/content";
+  }
+
   public static String versionsPath(long fileId) {
     return "/api/v1/files/" + wireIdOf(fileId) + "/versions";
   }
