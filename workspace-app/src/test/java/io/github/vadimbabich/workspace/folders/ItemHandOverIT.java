@@ -217,7 +217,8 @@ class ItemHandOverIT {
   }
 
   private boolean mayAssign(long itemId, JwtMutator caller) {
-    return bodyAt(client, itemPath(itemId), caller, Item.class).getCapabilities().getAssign();
+    Item asTheCaller = bodyAt(client, itemPath(itemId), caller, Item.class);
+    return asTheCaller.getCapabilities().getAssign();
   }
 
   private void signedIn(JwtMutator caller) {
@@ -225,6 +226,7 @@ class ItemHandOverIT {
   }
 
   private boolean isOwnedBy(long itemId, String subject) {
-    return fixtures.rowsOf("node where node_id = %d and owner = '%s'".formatted(itemId, subject)) == 1;
+    long ownedRows = fixtures.rowsOf("node where node_id = %d and owner = '%s'".formatted(itemId, subject));
+    return ownedRows == 1;
   }
 }

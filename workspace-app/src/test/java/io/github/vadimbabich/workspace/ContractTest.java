@@ -227,10 +227,10 @@ class ContractTest {
 
   @Test
   void everyBodyThatNamesAUserNamesThemAsAPolicyDoes() {
-    Map<?, ?> subjectOfAPolicy = mapOf(mapOf(mapOf(schemas().get("PolicyAttributes")).get("properties")).get("subject"));
+    Map<?, ?> subjectOfAPolicy = subjectPropertyOf("PolicyAttributes");
 
     for (String bodyNamingAUser : List.of("UserStatusChange", "NewOwner")) {
-      Map<?, ?> subjectOfTheBody = mapOf(mapOf(mapOf(schemas().get(bodyNamingAUser)).get("properties")).get("subject"));
+      Map<?, ?> subjectOfTheBody = subjectPropertyOf(bodyNamingAUser);
 
       for (String bound : List.of("type", "minLength", "maxLength", "pattern")) {
         assertThat(subjectOfTheBody.get(bound))
@@ -239,6 +239,13 @@ class ContractTest {
             .isEqualTo(subjectOfAPolicy.get(bound));
       }
     }
+  }
+
+  private static Map<?, ?> subjectPropertyOf(String schemaName) {
+    Map<?, ?> schema = mapOf(schemas().get(schemaName));
+    Map<?, ?> properties = mapOf(schema.get("properties"));
+
+    return mapOf(properties.get("subject"));
   }
 
   @Test
@@ -405,7 +412,8 @@ class ContractTest {
 
   @Test
   void anItemsVersionIsAnIdentifier() {
-    Map<?, ?> itemOwnMembers = mapOf(listOf(mapOf(schemas().get("Item")).get("allOf")).get(1));
+    Map<?, ?> itemSchema = mapOf(schemas().get("Item"));
+    Map<?, ?> itemOwnMembers = mapOf(listOf(itemSchema.get("allOf")).get(1));
     Map<?, ?> version = mapOf(mapOf(itemOwnMembers.get("properties")).get("version"));
 
     assertThat(entriesOf(version)).containsEntry("$ref", IDENTIFIER_REFERENCE);
@@ -423,10 +431,12 @@ class ContractTest {
 
   @Test
   void noIdentifierDescriptionCallsItANumber() {
+    Map<?, ?> sharedResponses = mapOf(mapOf(CONTRACT_DOCUMENT.get("components")).get("responses"));
+    Map<?, ?> itemNotFound = mapOf(sharedResponses.get("ItemNotFound"));
+
     List<String> descriptions = new ArrayList<>();
     descriptions.add(textOf(identifierSchema().get("description")));
-    descriptions.add(textOf(mapOf(mapOf(mapOf(CONTRACT_DOCUMENT.get("components")).get("responses"))
-        .get("ItemNotFound")).get("description")));
+    descriptions.add(textOf(itemNotFound.get("description")));
 
     for (Operation operation : ContractDocument.operations()) {
       for (Map<?, ?> parameter : parametersOf(operation)) {

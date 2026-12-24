@@ -63,13 +63,15 @@ class ErrorResponsesIT {
   @ParameterizedTest
   @ValueSource(strings = {"?limit=-5", "?limit=1000", "?limit=ten"})
   void aViolatedQueryParameterIsAnInvalidRequestProblem(String query) {
+    String refusedLimit = query.substring(query.indexOf('=') + 1);
+
     Map<String, Object> problem = problemFrom(authenticatedGet(CHILDREN + query), HttpStatus.BAD_REQUEST);
 
     assertThat(problem)
         .containsEntry("type", ProblemTypes.BASE + "invalid-request")
         .containsEntry("title", "Invalid request")
         .containsEntry("instance", CHILDREN);
-    assertThat(String.valueOf(problem.get("detail"))).doesNotContain(query.substring(query.indexOf('=') + 1));
+    assertThat(String.valueOf(problem.get("detail"))).doesNotContain(refusedLimit);
   }
 
   @ParameterizedTest

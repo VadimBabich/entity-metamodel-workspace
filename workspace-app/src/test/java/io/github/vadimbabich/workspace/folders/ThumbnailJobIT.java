@@ -301,15 +301,22 @@ class ThumbnailJobIT {
   }
 
   private long uploaded(String name, byte[] image) {
-    return idIn(client.mutateWith(alice()).post().uri(filesPath(pictures) + "?name=" + name)
-        .bodyValue(image).exchange());
+    WebTestClient.ResponseSpec uploadResponse = client.mutateWith(alice()).post()
+        .uri(filesPath(pictures) + "?name=" + name)
+        .bodyValue(image)
+        .exchange();
+
+    return idIn(uploadResponse);
   }
 
   private void copied(long source, String name) {
-    idIn(client.mutateWith(alice()).post().uri(copiesPath(source))
+    WebTestClient.ResponseSpec copyResponse = client.mutateWith(alice()).post()
+        .uri(copiesPath(source))
         .contentType(MediaType.APPLICATION_JSON)
         .bodyValue(Map.of("parentId", wireIdOf(pictures), "name", name))
-        .exchange());
+        .exchange();
+
+    idIn(copyResponse);
   }
 
   private static long idIn(WebTestClient.ResponseSpec response) {

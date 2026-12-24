@@ -99,7 +99,7 @@ class StandInIT {
   @Test
   @DisplayName("a row's level is worked out in the listing's own plan: no function is called for each row")
   void aRowsLevelIsWorkedOutInTheListingsOwnPlan() {
-    String planOfAListing = String.join("\n", rowsReadAs(caller(ANOTHER_USER), """
+    String explainedListing = """
         explain (verbose, costs off)
         select item.node_id, allowed.can_read
         from node item
@@ -108,7 +108,10 @@ class StandInIT {
          and allowed.parent_id = item.parent_id
          and allowed.company_id = item.company_id
         where item.parent_id = %d
-        """.formatted(open)));
+        """.formatted(open);
+
+    List<String> planLines = rowsReadAs(caller(ANOTHER_USER), explainedListing);
+    String planOfAListing = String.join("\n", planLines);
 
     assertThat(planOfAListing)
         .contains("owner_is_inactive")

@@ -203,8 +203,12 @@ class ContentPurgeIT {
   }
 
   private long uploaded(String name) {
-    return idIn(client.mutateWith(alice()).post().uri(filesPath(projects) + "?name=" + name)
-        .bodyValue(CONTENT).exchange());
+    WebTestClient.ResponseSpec upload = client.mutateWith(alice()).post()
+        .uri(filesPath(projects) + "?name=" + name)
+        .bodyValue(CONTENT)
+        .exchange();
+
+    return idIn(upload);
   }
 
   private long copied(long source) {
@@ -228,7 +232,11 @@ class ContentPurgeIT {
     return () -> {
       trash(itemId);
 
-      return statusOf(client.mutateWith(alice()).delete().uri(trashedItemPath(itemId)).exchange());
+      WebTestClient.ResponseSpec purge = client.mutateWith(alice()).delete()
+          .uri(trashedItemPath(itemId))
+          .exchange();
+
+      return statusOf(purge);
     };
   }
 

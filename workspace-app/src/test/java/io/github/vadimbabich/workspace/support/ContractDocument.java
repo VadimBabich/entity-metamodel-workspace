@@ -22,7 +22,10 @@ public final class ContractDocument {
 
   public static Map<?, ?> document() {
     try {
-      return mapOf(new Yaml().load(Files.readString(AUTHORED_DOCUMENT)));
+      String contractYaml = Files.readString(AUTHORED_DOCUMENT);
+      Object contractRoot = new Yaml().load(contractYaml);
+
+      return mapOf(contractRoot);
     } catch (IOException unreadable) {
       throw new UncheckedIOException(unreadable);
     }

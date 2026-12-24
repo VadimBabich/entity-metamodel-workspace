@@ -113,10 +113,13 @@ class FileDownloadIT {
     byte[] picture = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     byte[] page = "<html><script>1</script></html>".getBytes(StandardCharsets.UTF_8);
 
-    download(contentPath(WireIdentifiers.storedIdOf(uploaded("picture", picture).getId())))
+    Item uploadedPicture = uploaded("picture", picture);
+    download(contentPath(WireIdentifiers.storedIdOf(uploadedPicture.getId())))
         .expectHeader().valueEquals(HttpHeaders.CONTENT_TYPE, "image/png")
         .expectHeader().value(HttpHeaders.CONTENT_DISPOSITION, header -> assertThat(header).startsWith("inline;"));
-    download(contentPath(WireIdentifiers.storedIdOf(uploaded("page.png", page).getId())))
+
+    Item uploadedPage = uploaded("page.png", page);
+    download(contentPath(WireIdentifiers.storedIdOf(uploadedPage.getId())))
         .expectHeader().valueEquals(HttpHeaders.CONTENT_TYPE, "text/html")
         .expectHeader().value(HttpHeaders.CONTENT_DISPOSITION, header -> assertThat(header).startsWith("attachment;"));
   }

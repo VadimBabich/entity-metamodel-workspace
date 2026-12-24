@@ -17,6 +17,8 @@ import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
@@ -26,6 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 @WorkspaceIntegrationTest
@@ -45,6 +48,10 @@ class ConcurrentWritesIT {
   @Autowired
   FixtureDatabase fixtures;
 
+  // Not boundedElastic: on four processors the waiting clients take all its threads, and the database driver needs one.
+  private final Scheduler clientThreads =
+      Schedulers.fromExecutorService(Executors.newVirtualThreadPerTaskExecutor());
+
   private long inbox;
   private long archive;
   private final List<Long> files = new ArrayList<>();
@@ -63,6 +70,11 @@ class ConcurrentWritesIT {
       fixtures.insertChildren(inbox, "kind_rank, name", "(1, '%s')".formatted(name));
       files.add(fixtures.idOf(ACME, name));
     }
+  }
+
+  @AfterEach
+  void endClientThreads() {
+    clientThreads.dispose();
   }
 
   @RepeatedTest(3)
@@ -121,14 +133,14 @@ class ConcurrentWritesIT {
         """, Map.of());
   }
 
-  private static Mono<HttpStatus> answered(WebTestClient.RequestHeadersSpec<?> request) {
+  private Mono<HttpStatus> answered(WebTestClient.RequestHeadersSpec<?> request) {
     return Mono.fromCallable(() -> statusOf(request.exchange()))
-        .subscribeOn(Schedulers.boundedElastic());
+        .subscribeOn(clientThreads);
   }
 
   private Mono<HttpStatus> answered(List<WebTestClient.RequestHeadersSpec<?>> requestsInTurn) {
     return Mono.fromCallable(() -> lastStatusOf(requestsInTurn))
-        .subscribeOn(Schedulers.boundedElastic());
+        .subscribeOn(clientThreads);
   }
 
   // Stops at a server error, which a later answer would hide.

@@ -75,10 +75,13 @@ class ThumbnailReadIT {
   @BeforeEach
   void uploadAnImageAndAText() {
     pictures = fixtures.seedAcmeWithFolder("Pictures");
+
     Item uploadedPhoto = uploaded("photo.jpg", imageOf("jpeg", 1200, 600));
     photo = WireIdentifiers.storedIdOf(uploadedPhoto.getId());
     photoTag = "\"" + uploadedPhoto.getVersion() + "\"";
-    notes = WireIdentifiers.storedIdOf(uploaded("notes.txt", "notes".getBytes(StandardCharsets.UTF_8)).getId());
+
+    Item uploadedNotes = uploaded("notes.txt", "notes".getBytes(StandardCharsets.UTF_8));
+    notes = WireIdentifiers.storedIdOf(uploadedNotes.getId());
   }
 
   @Test
