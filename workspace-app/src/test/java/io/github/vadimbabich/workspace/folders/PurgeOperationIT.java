@@ -24,6 +24,7 @@ import io.github.vadimbabich.workspace.contract.model.OperationState;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.RecordedChange;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import io.r2dbc.spi.Connection;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
@@ -44,6 +45,8 @@ import reactor.test.StepVerifier;
 class PurgeOperationIT {
 
   private static final int ITEMS_OF_A_LARGE_FOLDER = 20_000;
+  private static final int SMALL_PURGES_BEFORE_THE_LARGE_ONE = 8;
+  private static final Duration A_LARGE_PURGE_IN_TIME = Duration.ofSeconds(7);
 
   @Autowired
   WebTestClient client;
@@ -263,6 +266,26 @@ class PurgeOperationIT {
   }
 
   @Test
+  @DisplayName("a session that removed small folders before removes a large one in time as well")
+  void aSessionThatRemovedSmallFoldersRemovesALargeOneInTime() {
+    Connection session = Objects.requireNonNull(fixtures.openConnection().block());
+
+    for (int round = 0; round < SMALL_PURGES_BEFORE_THE_LARGE_ONE; round++) {
+      long smallFolder = trashedFolderHolding("small-" + round, 2);
+
+      purgedIn(session, smallFolder).block();
+    }
+
+    long largeFolder = trashedFolderHolding("large", ITEMS_OF_A_LARGE_FOLDER);
+
+    StepVerifier.create(purgedIn(session, largeFolder).then(FixtureDatabase.close(session)))
+        .expectComplete()
+        .verify(A_LARGE_PURGE_IN_TIME);
+
+    assertThat(fixtures.rowsOf("node where node_id = " + largeFolder)).isZero();
+  }
+
+  @Test
   @DisplayName("a second run of the job leaves a finished operation as it is")
   void aSecondRunLeavesAFinishedOperationAsItIs() {
     String operationId = acceptedPurgeOf(archive);
@@ -316,6 +339,24 @@ class PurgeOperationIT {
 
     assertThat(fixtures.rowsOf("operation")).isEqualTo(1);
     assertThat(fixtures.rowsOf("operation where operation_id = " + newOperationId)).isEqualTo(1);
+  }
+
+  private long trashedFolderHolding(String name, int files) {
+    fixtures.insertChildren(projects, "kind_rank, name", "(0, '%s')".formatted(name));
+    long folder = fixtures.idOf(ACME, name);
+
+    fixtures.run("""
+        insert into node (company_id, parent_id, created_by, owner, kind_rank, name)
+        select 1, %d, 'seed', 'seed', 1, 'file-' || n
+        from generate_series(1, %d) n
+        """.formatted(folder, files));
+    fixtures.trash(folder);
+
+    return folder;
+  }
+
+  private static Mono<Void> purgedIn(Connection session, long folder) {
+    return FixtureDatabase.execute(session, "delete from purgeable_item where node_id = " + folder);
   }
 
   private String acceptedPurgeOf(long itemId) {

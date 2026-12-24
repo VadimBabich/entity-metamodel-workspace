@@ -121,6 +121,7 @@ class DatabaseRolesIT {
 
     StepVerifier.create(tablePrivileges)
         .assertNext(privileges -> assertThat(privileges).containsExactly(
+            "acl.access_policy DELETE",
             "acl.access_policy SELECT",
             "acl.caller SELECT",
             "acl.folder_branch SELECT",
@@ -171,6 +172,29 @@ class DatabaseRolesIT {
             "UPDATE finished_at",
             "UPDATE problem_code",
             "UPDATE state"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("the application writes a policy's columns one by one: no id, no time, and of a set policy only its level")
+  void theApplicationRoleWritesOnlyTheGrantedColumnsOfAPolicy() {
+    Mono<List<String>> columnPrivileges = relationNamesOf("""
+        select privilege_type || ' ' || column_name
+        from information_schema.column_privileges
+        where grantee = '%s' and table_schema = 'acl' and table_name = 'access_policy'
+          and privilege_type not in ('SELECT', 'DELETE')
+        order by 1
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(columnPrivileges)
+        .assertNext(privileges -> assertThat(privileges).containsExactly(
+            "INSERT attributes",
+            "INSERT company_id",
+            "INSERT level",
+            "INSERT node_id",
+            "INSERT set_by",
+            "UPDATE level",
+            "UPDATE set_by"))
         .verifyComplete();
   }
 

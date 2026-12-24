@@ -47,6 +47,8 @@ readonly HANDBOOK_ITEMS='FOLDER:drafts,FILE:brief.txt,FILE:budget.txt'
 readonly WRITTEN_FOLDER_NAME='smoke-test'
 readonly PURGED_FOLDER_NAME='smoke-purge'
 readonly MERGE_PATCH='application/merge-patch+json'
+readonly READ_FOR_EVERYONE='{"policies": [{"attributes": {}, "level": "READ"}]}'
+readonly NO_POLICIES='{"policies": []}'
 
 readonly DOCUMENTATION_PATHS=(
   /openapi/workspace.yaml
@@ -57,8 +59,7 @@ readonly DOCUMENTATION_PATHS=(
   /webjars/swagger-ui/swagger-ui.css
 )
 
-# username, company, top level as name=read sorted by name. frank's handbook is list-only for others, carol's
-# unshared folder is hidden from others, and carol's role is list.
+# username, company, top level as name=read sorted by name.
 readonly LISTINGS=(
   'alice acme handbook=false,projects=true'
   'carol acme handbook=false,projects=false,unshared=false'
@@ -153,6 +154,12 @@ print(json.load(sys.stdin)["id"])
 readonly OPERATION_STATE='
 import json, sys
 print(json.load(sys.stdin)["state"])
+'
+
+readonly ITEM_MAY_BE_WRITTEN='
+import json, sys
+may_be_written = json.load(sys.stdin)["capabilities"]["write"]
+print(str(may_be_written).lower())
 '
 
 readonly ITEM_IDS='
@@ -851,7 +858,6 @@ check_recorded_rename() {
   log_info "erin's rename is recorded once in the audit table, under the token's sub and the request's trace id"
 }
 
-# Prints the status of a request that sends no body.
 bodiless_status() {
   local method="$1"
   local access_token="$2"
@@ -918,7 +924,6 @@ check_trash_and_restore() {
 the trash and restores it"
 }
 
-# Prints the state of an operation the caller started.
 operation_state() {
   local access_token="$1"
   local operation_id="$2"
@@ -966,8 +971,8 @@ move_status() {
   patch_status "${access_token}" "${item_id}" "{\"name\": \"${new_name}\", \"parentId\": \"${new_folder_id}\"}"
 }
 
-# Works inside the folder that check_purge removes afterwards. The moved folder gets a name of this run's own, so a
-# run stopped before the purge leaves nothing a later one clashes with.
+# check_purge removes the moved folder. Its name is this run's own, so a run stopped before the purge blocks no later
+# one.
 check_move() {
   local projects_id="$1"
   local erin_token="$2"
@@ -1005,8 +1010,65 @@ check_move() {
 but not into a folder below itself (409)"
 }
 
-# Leaves nothing behind: both folders it creates are removed for good. A run stopped half-way leaves a folder of
-# this name live or in the trash; live, the next run finds and removes it, and in the trash it is in nobody's way.
+policies_status() {
+  local access_token="$1"
+  local item_id="$2"
+  local policies="$3"
+  local api_response
+
+  if ! api_response="$(api_write PUT "${access_token}" "/api/v1/items/${item_id}/policies" \
+    'application/json' "${policies}")"; then
+    fail "the PUT of the policies of item ${item_id} did not complete"
+  fi
+
+  status_of "${api_response}"
+}
+
+expect_erin_may_write() {
+  local erin_token="$1"
+  local folder_id="$2"
+  local expected="$3"
+  local item
+  local may_be_written
+
+  item="$(page_at erin "${erin_token}" "/api/v1/items/${folder_id}")"
+  may_be_written="$(read_page "the folder as erin reads it" "${ITEM_MAY_BE_WRITTEN}" "${item}")"
+
+  if [ "${may_be_written}" != "${expected}" ]; then
+    fail "erin's capability to write the folder ${folder_id} is ${may_be_written}, expected ${expected}"
+  fi
+}
+
+# Leaves the folder without a policy of its own; check_purge removes it.
+check_policies() {
+  local projects_id="$1"
+  local erin_token="$2"
+  local frank_token
+  local alice_token
+  local folder_id
+  local response_status
+
+  frank_token="$(token_for frank)"
+  alice_token="$(token_for alice)"
+  folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
+
+  response_status="$(policies_status "${frank_token}" "${folder_id}" "${READ_FOR_EVERYONE}")"
+  expect_status "frank's PUT of policies on his own folder, holding only the delete role," "${response_status}" 403
+
+  response_status="$(policies_status "${alice_token}" "${folder_id}" "${READ_FOR_EVERYONE}")"
+  expect_status "alice's PUT of a policy on a folder in her projects" "${response_status}" 200
+  expect_erin_may_write "${erin_token}" "${folder_id}" false
+
+  response_status="$(policies_status "${alice_token}" "${folder_id}" "${NO_POLICIES}")"
+  expect_status "alice's PUT of no policies" "${response_status}" 200
+  expect_erin_may_write "${erin_token}" "${folder_id}" true
+
+  log_info "frank, the folder's owner without the assign role, sets no policy (403); alice, who owns the folder \
+above and holds the role, lets everyone only read it, which erin's capabilities show, and removes the policy again"
+}
+
+# A run stopped half-way leaves a folder of this name: live, the next run finds and removes it; in the trash, it is in
+# nobody's way.
 check_purge() {
   local projects_id="$1"
   local frank_token
@@ -1072,8 +1134,8 @@ check_purge() {
 empty one (204)"
 }
 
-# Leaves the folder under its first name, so a later run starts from the same state. The other name is this run's
-# own: a run stopped before the rename back leaves a folder under it, which no later run then meets.
+# Renames the folder back, so a later run starts from the same state. The other name is this run's own: a run stopped
+# in between leaves a folder that no later run meets.
 check_folder_writes() {
   local renamed_name
   local projects_id
@@ -1107,6 +1169,7 @@ check_folder_writes() {
   check_recorded_rename "${erin_token}" "${renamed_name}"
   check_trash_and_restore "${erin_token}" "${folder_id}"
   check_move "${projects_id}" "${erin_token}"
+  check_policies "${projects_id}" "${erin_token}"
   check_purge "${projects_id}"
 
   dave_token="$(token_for dave)"
