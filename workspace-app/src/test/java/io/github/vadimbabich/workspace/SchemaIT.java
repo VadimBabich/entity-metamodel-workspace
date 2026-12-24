@@ -459,7 +459,8 @@ class SchemaIT {
   }
 
   @Test
-  @DisplayName("every table with a company column has row security, enabled and not forced, but the two tenant lookups")
+  @DisplayName("every table with a company column has row security, enabled and not forced, but the three read "
+      + "before a request's company is set")
   void everyTenantScopedTableHasRowSecurityEnabledAndNotForced() {
     Mono<List<String>> companyTables = namesOf("""
         select n.nspname || '.' || c.relname || ' ' || c.relrowsecurity || ' ' || c.relforcerowsecurity
@@ -477,7 +478,8 @@ class SchemaIT {
             "public.operation true false",
             "public.version true false",
             "public.company false false",
-            "public.app_user false false"))
+            "public.app_user false false",
+            "public.inactive_user false false"))
         .verifyComplete();
   }
 
@@ -598,7 +600,7 @@ class SchemaIT {
 
     StepVerifier.create(identityLimits)
         .assertNext(limits -> assertThat(limits)
-            .hasSize(7)
+            .hasSize(8)
             .allMatch(limit -> limit.endsWith(" " + LARGEST_EXACT_JSON_INTEGER)))
         .verifyComplete();
   }

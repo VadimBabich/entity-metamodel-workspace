@@ -9,11 +9,13 @@ import static org.mockito.Mockito.when;
 
 import io.github.vadimbabich.workspace.directory.AppUserRepository;
 import io.github.vadimbabich.workspace.directory.CompanyRepository;
+import io.github.vadimbabich.workspace.directory.InactiveUserRepository;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.Company;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -28,7 +30,13 @@ class CallerResolverTest {
 
   private final CompanyRepository companies = mock(CompanyRepository.class);
   private final AppUserRepository users = mock(AppUserRepository.class);
-  private final CallerResolver callers = new CallerResolver(companies, users, Clock.systemUTC());
+  private final InactiveUserRepository inactiveUsers = mock(InactiveUserRepository.class);
+  private final CallerResolver callers = new CallerResolver(companies, users, inactiveUsers, Clock.systemUTC());
+
+  @BeforeEach
+  void nobodyIsMarkedInactive() {
+    when(inactiveUsers.isMarked(anyLong(), any())).thenReturn(Mono.just(false));
+  }
 
   @Test
   void aUserWhoseTokenNamesAnotherCompanyIsMovedThereAndCalledFromIt() {
@@ -55,7 +63,7 @@ class CallerResolverTest {
   }
 
   private static AppUser aliceInAcme() {
-    return new AppUser(7L, ACME, SUB, SUB, null, false, null, true, Instant.EPOCH);
+    return new AppUser(7L, ACME, SUB, SUB, null, false, null, Instant.EPOCH);
   }
 
   private static Jwt globexToken() {

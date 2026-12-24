@@ -19,6 +19,8 @@ import io.github.vadimbabich.workspace.domain.FolderBranch;
 import io.github.vadimbabich.workspace.domain.FolderBranch__;
 import io.github.vadimbabich.workspace.domain.FolderHeight;
 import io.github.vadimbabich.workspace.domain.FolderHeight__;
+import io.github.vadimbabich.workspace.domain.HandOverPermission;
+import io.github.vadimbabich.workspace.domain.HandOverPermission__;
 import io.github.vadimbabich.workspace.domain.MovePermission;
 import io.github.vadimbabich.workspace.domain.MovePermission__;
 import io.github.vadimbabich.workspace.domain.Node;
@@ -96,6 +98,8 @@ interface NodeQueries {
   Mono<RemovalPermission> removalPermission(long companyId, long nodeId);
 
   Mono<Boolean> isMovableItem(long companyId, long nodeId);
+
+  Mono<Boolean> mayBeHandedOver(long companyId, long nodeId);
 
   Mono<TrashedItem> trashedItem(long companyId, long nodeId);
 
@@ -320,6 +324,22 @@ class NodeQueriesImpl implements NodeQueries {
         .log("query");
 
     return executor.exists(movableItem);
+  }
+
+  @Override
+  public Mono<Boolean> mayBeHandedOver(long companyId, long nodeId) {
+    Condition theItem = HandOverPermission__.COMPANY_ID.is(companyId)
+        .and(HandOverPermission__.NODE_ID.is(nodeId));
+    FluentSelect<HandOverPermission> itemToHandOver = FluentSelect.from(HandOverPermission__.ENTITY)
+        .where(theItem.and(HandOverPermission__.CAN_HAND_OVER.is(true)));
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "mayBeHandedOver")
+        .addKeyValue("nodeId", nodeId)
+        .addKeyValue("sqlPreview", () -> renderer.renderExistsProbe(itemToHandOver).preview())
+        .log("query");
+
+    return executor.exists(itemToHandOver);
   }
 
   @Override
@@ -622,6 +642,8 @@ interface NodeUpdates {
 
   Mono<Void> move(long companyId, long nodeId, long folderId, String name, String modifier);
 
+  Mono<Void> handOver(long companyId, long nodeId, String newOwner);
+
   Mono<Boolean> trash(long companyId, long nodeId, Instant trashedAt);
 
   Mono<Boolean> trashAtRevision(long companyId, long nodeId, long revision, Instant trashedAt);
@@ -687,6 +709,14 @@ class NodeUpdatesImpl implements NodeUpdates {
         .set(Node__.MODIFIED_BY.name(), modifier);
 
     return entityTemplate.update(Query.query(liveItem(companyId, nodeId)), newPlace, Node.class)
+        .then();
+  }
+
+  @Override
+  public Mono<Void> handOver(long companyId, long nodeId, String newOwner) {
+    Update newOwnership = Update.update(Node__.OWNER.name(), newOwner);
+
+    return entityTemplate.update(Query.query(liveItem(companyId, nodeId)), newOwnership, Node.class)
         .then();
   }
 

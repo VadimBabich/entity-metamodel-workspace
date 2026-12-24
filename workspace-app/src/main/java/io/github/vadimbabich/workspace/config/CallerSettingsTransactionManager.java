@@ -17,7 +17,8 @@ class CallerSettingsTransactionManager extends R2dbcTransactionManager {
              set_config('workspace.company_id', $2, true),
              set_config('workspace.attributes', $3, true),
              set_config('workspace.role_level', $4, true),
-             set_config('workspace.request_id', $5, true)
+             set_config('workspace.request_id', $5, true),
+             set_config('workspace.stands_in', $6, true)
       """;
 
   private final transient CallerSettingsSource callers;
@@ -44,7 +45,8 @@ class CallerSettingsTransactionManager extends R2dbcTransactionManager {
         .bind("$2", Long.toString(caller.companyId()))
         .bind("$3", caller.attributesJson())
         .bind("$4", Integer.toString(caller.roleLevel()))
-        .bind("$5", currentTraceId());
+        .bind("$5", currentTraceId())
+        .bind("$6", Boolean.toString(caller.standsIn()));
 
     return Mono.from(callerSettings.execute())
         .flatMap(execution -> Mono.from(execution.getRowsUpdated()))

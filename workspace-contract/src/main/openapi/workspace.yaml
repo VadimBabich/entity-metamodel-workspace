@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.34.0
+  version: 0.35.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -33,6 +33,8 @@ tags:
     description: Trashed items, their return and their removal for good.
   - name: operations
     description: Work accepted with 202 and finished later.
+  - name: users
+    description: The users of the caller's company, for its administrators.
 
 paths:
   /api/v1/top-level-folders:
@@ -611,6 +613,57 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/items/{itemId}/owner:
+    put:
+      tags: [policies]
+      operationId: handOverItem
+      security:
+        - bearerAuth: [assign]
+      x-spring-security-pre-authorize: "hasAuthority('assign')"
+      summary: Give an item whose owner is inactive to another user.
+      description: >
+        Makes the named user the owner of the item, folder or file, for a caller who holds the stand-in role
+        while the item's owner is inactive: marked so by the company, or a user whose last request was made in
+        another company. It is not undone when that owner is active again or returns. The new owner must have
+        used this service in the caller's company and be active there. The item keeps its creator and its policies, also those that name the former owner:
+        a former owner who is active again holds what such a policy gives. A policy on a folder above binds the
+        new owner as it binds anyone, so a stand-in who means them to have more sets a policy that names them
+        before handing over. Afterwards the caller has the former owner's place on this item no longer.
+        Requires the `assign` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item to hand over.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      requestBody:
+        required: true
+        description: The user who is to own the item.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewOwner'
+      responses:
+        '204':
+          description: The named user owns the item.
+        '400':
+          $ref: '#/components/responses/InvalidNewOwner'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/NewOwnerUnsuitable'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
   /api/v1/items/{itemId}/copies:
     post:
       tags: [items]
@@ -924,6 +977,53 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/user-status-changes:
+    post:
+      tags: [users]
+      operationId: changeUserStatus
+      security:
+        - bearerAuth: [company-admin]
+      x-spring-security-pre-authorize: "hasAuthority('company-admin')"
+      summary: Mark a user active or inactive in the caller's company.
+      description: >
+        Records that a user left the company or came back, for an administrator or for a job that learns it from
+        the identity provider. The status holds in the caller's company alone, whatever other company the user
+        belongs to. There a request of an inactive user is answered 401, even with a token that is still valid,
+        and while the owner of an item or of a folder is inactive, the callers who hold the stand-in role have
+        that owner's place. Both end with the next request after the user is active again; nothing else of the
+        user's is changed. The subject is not checked against the users known here, so a user who never signed
+        in can be marked. Sending the status a user already has changes nothing, so a request may be repeated.
+        ACTIVE says only that the company has not marked the user. An owner whose last request was made in
+        another company counts as inactive here as well, whatever this status, until they make one here: the
+        stand-in has their place meanwhile and can hand their items over.
+        Requires the `company-admin` role.
+      requestBody:
+        required: true
+        description: The user and the status they are to have.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserStatusChange'
+      responses:
+        '200':
+          description: The user's status as set.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserStatusChange'
+        '400':
+          $ref: '#/components/responses/InvalidUserStatus'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -932,7 +1032,8 @@ components:
       bearerFormat: JWT
       description: >
         An access token with the roles `list`, `read`, `write`, `delete` or `assign`, each including the ones
-        before it. A token without an operation's role is answered 403.
+        before it. The role `company-admin` stands apart: it opens the operations on users and no operation on
+        an item. A token without an operation's role is answered 403.
 
   headers:
     ETag:
@@ -1161,6 +1262,20 @@ components:
         unknown member, such as an attribute policies cannot name, is refused, and so is a second policy for the
         same attributes. An entry of the body's errors list points at either, as a JSON pointer, in its pointer
         member. Nothing was changed.
+    InvalidNewOwner:
+      description: >
+        invalid-request: the body is missing, not JSON or off its schema, or the path's id is not an identifier; an
+        unknown member is refused, and an entry of the body's errors list points at it, as a JSON pointer, in its
+        pointer member. Nothing was changed.
+    NewOwnerUnsuitable:
+      description: >
+        new-owner-unsuitable: the user named has not used the service in the caller's company, or is inactive
+        there. Nothing was changed.
+    InvalidUserStatus:
+      description: >
+        invalid-request: the body is missing, not JSON or off its schema; an unknown member is refused, and an
+        entry of the body's errors list points at it, as a JSON pointer, in its pointer member. Nothing was
+        changed.
     NameTaken:
       description: >
         name-taken: a live item of this name, regardless of case and Unicode form, is already there; nothing was
@@ -1228,7 +1343,7 @@ components:
         may not delete a live item inside the folder being trashed or removed for good, or any item inside the
         folder being moved,
         or would no longer see the item after its move, or may not set the item's policies, or could no longer set
-        them once replaced; the answer names no item.
+        them once replaced, or does not stand in for the item's owner, who is active; the answer names no item.
     ItemNotFound:
       description: >
         item-not-found: no item of the caller's company has this id, or it is trashed, below a trashed folder, of
@@ -1535,6 +1650,37 @@ components:
           type: boolean
           description: >
             Whether the folder has live subfolders the caller may list, in this tree or not.
+    UserState:
+      type: string
+      description: >
+        INACTIVE is a user the caller's company marked as gone; every other user is ACTIVE. It is the company's
+        mark alone: a user whose last request was made in another company is ACTIVE and yet stood in for.
+      enum: [ACTIVE, INACTIVE]
+
+    NewOwner:
+      type: object
+      required: [subject]
+      properties:
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: '^[^\u0000\uD800-\uDFFF]+$'
+          description: The user, by their subject at the identity provider, as a policy names one.
+
+    UserStatusChange:
+      type: object
+      required: [subject, status]
+      properties:
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: '^[^\u0000\uD800-\uDFFF]+$'
+          description: The user, by their subject at the identity provider, as a policy names one.
+        status:
+          $ref: '#/components/schemas/UserState'
+
     ItemView:
       type: string
       enum: [BASIC, FULL]

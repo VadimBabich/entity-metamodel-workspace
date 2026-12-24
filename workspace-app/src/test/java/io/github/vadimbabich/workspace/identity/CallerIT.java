@@ -182,9 +182,10 @@ class CallerIT {
   }
 
   @Test
-  void aUserDisabledInTheDatabaseIsRefused() {
+  void aUserMarkedInactiveInTheTokensCompanyIsRefused() {
     currentCallerAs(TestCallers.memberOf(ACME, ALICE)).expectStatus().isOk();
-    fixtures.run("update app_user set enabled = false where sub = '%s'".formatted(ALICE));
+    fixtures.run("insert into inactive_user (company_id, sub, marked_by) values (1, '%s', 'administrator')"
+        .formatted(ALICE));
 
     currentCallerAs(TestCallers.memberOf(ACME, ALICE))
         .expectStatus().isEqualTo(HttpStatus.UNAUTHORIZED)

@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace;
 
+import static io.github.vadimbabich.workspace.support.TestCallers.ADMINISTRATOR_ROLE;
 import static io.github.vadimbabich.workspace.support.TestCallers.API_ROLES;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -36,6 +37,7 @@ class ContractTest {
   private static final String IDENTIFIER_REFERENCE = SHARED_SCHEMA + "Identifier";
   private static final String IDENTIFIER_PATTERN = "^[A-Za-z0-9_-]+$";
   private static final int MAXIMUM_NESTING = 3;
+  private static final String USER_STATUS_CHANGES_PATH = "/api/v1/user-status-changes";
   private static final String API_ID = "55c74d5c-1319-4efe-91fa-ecdd7d7159ba";
   private static final Set<String> SEARCH_PARAMETERS = Set.of(
       "sort", "q", "sizeGte", "sizeLte", "createdFrom", "createdBefore", "modifiedFrom", "modifiedBefore",
@@ -67,12 +69,14 @@ class ContractTest {
         "delete /api/v1/items/{itemId}",
         "get /api/v1/items/{itemId}/policies",
         "put /api/v1/items/{itemId}/policies",
+        "put /api/v1/items/{itemId}/owner",
         "post /api/v1/items/{itemId}/copies",
         "get /api/v1/files/{fileId}/versions",
         "get /api/v1/trash",
         "delete /api/v1/trash/{itemId}",
         "post /api/v1/trash/{itemId}/restoration",
-        "get /api/v1/operations/{operationId}");
+        "get /api/v1/operations/{operationId}",
+        "post /api/v1/user-status-changes");
   }
 
   @Test
@@ -115,12 +119,18 @@ class ContractTest {
   }
 
   @Test
-  void everyOperationRequiresExactlyOneOfTheApiRoles() {
+  void everyOperationRequiresExactlyOneRoleAndOnlyThoseOnUsersTheAdministrators() {
     for (Operation operation : ContractDocument.operations()) {
+      List<String> rolesOfItsKind = API_ROLES;
+
+      if (operation.path().equals(USER_STATUS_CHANGES_PATH)) {
+        rolesOfItsKind = List.of(ADMINISTRATOR_ROLE);
+      }
+
       assertThat(operation.requiredRoles())
           .as("%s %s", operation.method(), operation.path())
           .hasSize(1)
-          .isSubsetOf(API_ROLES);
+          .isSubsetOf(rolesOfItsKind);
     }
   }
 
@@ -158,14 +168,31 @@ class ContractTest {
   }
 
   @Test
-  void everyOperationThatChangesSomethingRequiresTheWriteRoleAtLeast() {
-    List<String> rolesThatWrite = API_ROLES.subList(API_ROLES.indexOf("write"), API_ROLES.size());
+  void everyOperationThatChangesSomethingRequiresTheWriteRoleAtLeastOrTheAdministrators() {
+    List<String> rolesThatWrite = new ArrayList<>(API_ROLES.subList(API_ROLES.indexOf("write"), API_ROLES.size()));
+    rolesThatWrite.add(ADMINISTRATOR_ROLE);
 
     for (Operation operation : ContractDocument.operations()) {
       if (!"get".equals(operation.method())) {
         assertThat(operation.requiredRoles())
             .as("%s %s", operation.method(), operation.path())
             .isSubsetOf(rolesThatWrite);
+      }
+    }
+  }
+
+  @Test
+  void everyBodyThatNamesAUserNamesThemAsAPolicyDoes() {
+    Map<?, ?> subjectOfAPolicy = mapOf(mapOf(mapOf(schemas().get("PolicyAttributes")).get("properties")).get("subject"));
+
+    for (String bodyNamingAUser : List.of("UserStatusChange", "NewOwner")) {
+      Map<?, ?> subjectOfTheBody = mapOf(mapOf(mapOf(schemas().get(bodyNamingAUser)).get("properties")).get("subject"));
+
+      for (String bound : List.of("type", "minLength", "maxLength", "pattern")) {
+        assertThat(subjectOfTheBody.get(bound))
+            .as("%s of %s", bound, bodyNamingAUser)
+            .isNotNull()
+            .isEqualTo(subjectOfAPolicy.get(bound));
       }
     }
   }
@@ -365,7 +392,7 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(16).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(17).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
 

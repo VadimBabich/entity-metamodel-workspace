@@ -5,6 +5,7 @@ import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
 import io.r2dbc.spi.Readable;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
@@ -39,7 +40,10 @@ public final class CallerDatabase {
 
   public <T> Flux<T> readAs(CallerSettings caller, String query, Function<Readable, T> rowMapping) {
     String roleLevel = Integer.toString(caller.roleLevel());
-    Map<String, String> settings = settingsOf(caller.sub(), caller.companyId(), caller.attributesJson(), roleLevel);
+    Map<String, String> settings =
+        new HashMap<>(settingsOf(caller.sub(), caller.companyId(), caller.attributesJson(), roleLevel));
+
+    settings.put("workspace.stands_in", Boolean.toString(caller.standsIn()));
 
     return readWithSettings(settings, query, rowMapping);
   }

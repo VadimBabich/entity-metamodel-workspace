@@ -292,7 +292,7 @@ class ListingPlanIT {
   // plans can use what the application's cannot.
   private Mono<JsonNode> planOf(String statement) {
     String statementLiteral = "'" + statement.replace("'", "''") + "'";
-    CallerSettings aliceOfAcme = new CallerSettings(ALICE, 1, attributesOf(ALICE), 5);
+    CallerSettings aliceOfAcme = new CallerSettings(ALICE, 1, attributesOf(ALICE), 5, false);
 
     return callers.readAs(aliceOfAcme, "select generic_plan_of(" + statementLiteral + ")::text",
             row -> Objects.requireNonNull(row.get(0, String.class)))

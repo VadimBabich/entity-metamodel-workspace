@@ -31,8 +31,9 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | Table | Holds | Written by |
 |---|---|---|
 | `company` | one row per Keycloak organization; inserting one creates its root folder | the seed |
-| `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only | the seed; the application creates folders and renames, moves, trashes, restores and purges items |
+| `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only | the seed; the application creates folders and renames, moves, hands over, trashes, restores and purges items |
 | `app_user` | one row per token `sub`, created on a caller's first request with an API role | the application |
+| `inactive_user` | a company's mark that a user is gone from it, by subject, with who set it | the application |
 | `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed; the application replaces an item's policies |
 | `version` | one immutable content state of a file; the newest sets the file's size and last change by trigger | the seed |
 | `blob` | one stored object's key, written once | the seed |
@@ -51,7 +52,7 @@ the company predicate every statement still carries; it cannot stop code that ru
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
 `node` its grants are by column: insert of what a new folder or a copied file is made of, update of
-`name`, `parent_id`, `modified_by` and `deleted_at`. It cannot delete or hand over an item, nor create
+`name`, `parent_id`, `owner`, `modified_by` and `deleted_at`. It cannot delete an item, nor create
 companies. It adds a version without id or time and changes none; the trigger that gives the file
 the version's size runs as its owner, because the application may not write that column. It writes
 no blob. On `acl.access_policy` it inserts a policy without
@@ -64,6 +65,32 @@ which is the company's default. It holds nothing in the schema `audit`, not even
 - **Roles** `list`, `read`, `write`, `delete`, `assign` are client roles of `workspace-api`, each
   including the ones before it. Each operation names its role; a caller without one gets 403 before
   any lookup, and a changing method needs `write` before its body's media type is matched.
+- **The administrator's role** `company-admin` is a role of the realm, read only from
+  `realm_access.roles`; the API's roles are read only from the client's claim. A role of the same
+  name in the other place opens nothing. It opens the operation on users and no operation on an
+  item: an administrator reaches items by the API's roles and the policies, like anyone.
+- **An inactive user** is one a company marked as gone (`inactive_user`, by company and subject).
+  A request with a token for that company is answered 401 though the token is valid; a token for
+  another company is served. So one company's administrator reaches no other company, and a
+  user who belongs to two cannot undo a mark by a request in the other. The mark needs no user
+  row, so a user who never signed in can be marked. An administrator sets it
+  (`POST /user-status-changes`, the subject in the body: a subject may hold characters no path
+  carries); nothing reads it from Keycloak, and no audit record is written. Each request reads
+  the mark with one more statement.
+- **The stand-in** holds the client role named by `workspace.identity.stand-in.role`. While an
+  item's or a folder's owner is inactive, by that mark or because their row is in another
+  company, a stand-in has the owner's place there (`acl.holds_owners_place`, asked by every
+  access definition): the floor, the right to set policies, and no lowering by a policy.
+  Policies still match the stand-in as themselves, and their own role still caps them. An
+  owner without a row and without a mark is not inactive. A stand-in pays two lookups for every
+  row they do not own: 20,000 children cost them about 80 ms where others pay 20 ms, and the
+  subtree or the shared list of a company of 100,000 items about 350 ms.
+- **A hand-over** (`PUT /items/{id}/owner`) is the stand-in's, for an inactive owner's item, and
+  needs the role `assign`. It changes the owner and nothing else: the policies stay, also those
+  that name the former owner, because nothing tells a lift they set from a grant someone above
+  gave them. The new owner must have a row in the company and no mark, or the item would
+  belong to someone no stand-in can stand in for. The caller is judged before the item's row
+  is held and once it is, not afterwards: the hand-over ends their place.
 - **Item permissions** come from the view `acl.node_permission` for the transaction's caller. A
   policy matches a caller whose attributes contain its own. Scopes fold top-down; a policy never
   lowers the owner of its scope or a folder above it; the role caps the level; an owner always sees

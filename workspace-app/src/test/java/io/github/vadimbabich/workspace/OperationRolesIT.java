@@ -1,7 +1,9 @@
 package io.github.vadimbabich.workspace;
 
+import static io.github.vadimbabich.workspace.support.TestCallers.ADMINISTRATOR_ROLE;
 import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
 import static io.github.vadimbabich.workspace.support.TestCallers.API_ROLES;
+import static io.github.vadimbabich.workspace.support.TestCallers.acmeAdministrator;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static io.github.vadimbabich.workspace.support.TestCallers.holdingNoRole;
 import static io.github.vadimbabich.workspace.support.TestCallers.holdingOnly;
@@ -77,9 +79,8 @@ class OperationRolesIT {
   void everyOperationServesACallerHoldingItsRoleAsTheRealmIssuesIt() {
     for (Operation operation : ContractDocument.operations()) {
       String requiredRole = operation.requiredRoles().getFirst();
-      List<String> rolesUpToTheRequiredOne = API_ROLES.subList(0, API_ROLES.indexOf(requiredRole) + 1);
 
-      requestAs(holdingOnly(alice(), rolesUpToTheRequiredOne.toArray(String[]::new)), operation)
+      requestAs(holdingOnly(alice(), rolesTheRealmIssuesWith(requiredRole)), operation)
           .expectStatus().value(status -> assertThat(status)
               .as("%s %s with the role %s", operation.method(), operation.path(), requiredRole)
               .isNotIn(HttpStatus.UNAUTHORIZED.value(), HttpStatus.FORBIDDEN.value()));
@@ -87,16 +88,28 @@ class OperationRolesIT {
   }
 
   @Test
-  @DisplayName("every operation refuses a caller holding every role below its own, as the realm issues them")
+  @DisplayName("every operation refuses a caller holding every role but its own: those below it, or all of the "
+      + "API's for the administrator's")
   void everyOperationRefusesACallerOneRoleTooLow() {
     for (Operation operation : ContractDocument.operations()) {
       String requiredRole = operation.requiredRoles().getFirst();
-      List<String> rolesBelowTheRequiredOne = API_ROLES.subList(0, API_ROLES.indexOf(requiredRole));
 
-      requestAs(holdingOnly(alice(), rolesBelowTheRequiredOne.toArray(String[]::new)), operation)
+      requestAs(holdingOnly(alice(), rolesShortOf(requiredRole)), operation)
           .expectStatus().isForbidden()
           .expectBody()
           .jsonPath("$.type").isEqualTo(ProblemTypes.PERMISSION_DENIED);
+    }
+  }
+
+  @Test
+  void theAdministratorsRoleAloneOpensNoOperationOnAnItem() {
+    for (Operation operation : ContractDocument.operations()) {
+      if (!operation.requiredRoles().contains(ADMINISTRATOR_ROLE)) {
+        requestAs(acmeAdministrator(), operation)
+            .expectStatus().isForbidden()
+            .expectBody()
+            .jsonPath("$.type").isEqualTo(ProblemTypes.PERMISSION_DENIED);
+      }
     }
   }
 
@@ -157,7 +170,9 @@ class OperationRolesIT {
   @Test
   void aCallerHoldingTheRoleButNoOrganizationIsStillUnauthenticated() {
     for (Operation operation : ContractDocument.operations()) {
-      requestAs(withoutOrganization(ALICE), operation)
+      String requiredRole = operation.requiredRoles().getFirst();
+
+      requestAs(holdingOnly(withoutOrganization(ALICE), rolesTheRealmIssuesWith(requiredRole)), operation)
           .expectStatus().isUnauthorized();
     }
   }
@@ -166,6 +181,26 @@ class OperationRolesIT {
     HttpMethod method = HttpMethod.valueOf(operation.method().toUpperCase(Locale.ROOT));
 
     return client.mutateWith(caller).method(method).uri(concretePathOf(operation)).exchange();
+  }
+
+  private static String[] rolesTheRealmIssuesWith(String requiredRole) {
+    if (ADMINISTRATOR_ROLE.equals(requiredRole)) {
+      return new String[] {ADMINISTRATOR_ROLE};
+    }
+
+    List<String> rolesUpToTheRequiredOne = API_ROLES.subList(0, API_ROLES.indexOf(requiredRole) + 1);
+
+    return rolesUpToTheRequiredOne.toArray(String[]::new);
+  }
+
+  private static String[] rolesShortOf(String requiredRole) {
+    if (ADMINISTRATOR_ROLE.equals(requiredRole)) {
+      return API_ROLES.toArray(String[]::new);
+    }
+
+    List<String> rolesBelowTheRequiredOne = API_ROLES.subList(0, API_ROLES.indexOf(requiredRole));
+
+    return rolesBelowTheRequiredOne.toArray(String[]::new);
   }
 
   private static String concretePathOf(Operation operation) {

@@ -386,7 +386,7 @@ class SubtreeListingIT {
   }
 
   private Mono<Boolean> visibilityToAliceOf(long nodeId) {
-    CallerSettings aliceOfAcme = new CallerSettings(ALICE, 1, attributesOf(ALICE), 5);
+    CallerSettings aliceOfAcme = new CallerSettings(ALICE, 1, attributesOf(ALICE), 5, false);
 
     return callers.readAs(aliceOfAcme,
             "select visible from acl.node_permission where node_id = " + nodeId,

@@ -125,6 +125,7 @@ class DatabaseRolesIT {
             "acl.access_policy SELECT",
             "acl.caller SELECT",
             "acl.folder_branch SELECT",
+            "acl.hand_over_permission SELECT",
             "acl.move_permission SELECT",
             "acl.node_permission SELECT",
             "acl.removal_permission SELECT",
@@ -140,6 +141,8 @@ class DatabaseRolesIT {
             "public.company_trash_age SELECT",
             "public.company_with_pending_operation SELECT",
             "public.folder_height SELECT",
+            "public.inactive_user DELETE",
+            "public.inactive_user SELECT",
             "public.node SELECT",
             "public.node_depth SELECT",
             "public.operation DELETE",
@@ -220,7 +223,7 @@ class DatabaseRolesIT {
   }
 
   @Test
-  @DisplayName("the application writes an item's columns one by one: none the database fills, none that hands it over")
+  @DisplayName("the application writes an item's columns one by one: none the database fills, and never its creator")
   void theApplicationRoleWritesOnlyTheGrantedColumnsOfAnItem() {
     Mono<List<String>> columnPrivileges = relationNamesOf("""
         select privilege_type || ' ' || column_name
@@ -244,6 +247,7 @@ class DatabaseRolesIT {
             "UPDATE deleted_at",
             "UPDATE modified_by",
             "UPDATE name",
+            "UPDATE owner",
             "UPDATE parent_id"))
         .verifyComplete();
   }

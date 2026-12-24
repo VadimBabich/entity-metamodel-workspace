@@ -10,12 +10,14 @@ import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnsw
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswerThat;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.rowHeldAsAnUpdateHoldsIt;
 import static io.github.vadimbabich.workspace.support.ListingRequests.A_TAG_OF_NO_ITEM;
+import static io.github.vadimbabich.workspace.support.ListingRequests.USER_STATUS_CHANGES;
 import static io.github.vadimbabich.workspace.support.ListingRequests.bodyAt;
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectProblem;
 import static io.github.vadimbabich.workspace.support.ListingRequests.itemPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.policiesPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.statusOf;
 import static io.github.vadimbabich.workspace.support.ListingRequests.tagAt;
+import static io.github.vadimbabich.workspace.support.ListingRequests.userStatusChange;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_REQUEST;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.ITEM_NOT_FOUND;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.PERMISSION_DENIED;
@@ -25,11 +27,13 @@ import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
 import static io.github.vadimbabich.workspace.support.TestCallers.DEFAULT_SUBJECT;
 import static io.github.vadimbabich.workspace.support.TestCallers.GLOBEX;
 import static io.github.vadimbabich.workspace.support.TestCallers.HEIDI;
+import static io.github.vadimbabich.workspace.support.TestCallers.acmeAdministrator;
 import static io.github.vadimbabich.workspace.support.TestCallers.acmeMember;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static io.github.vadimbabich.workspace.support.TestCallers.attributesOf;
 import static io.github.vadimbabich.workspace.support.TestCallers.heidi;
 import static io.github.vadimbabich.workspace.support.TestCallers.namedMemberOf;
+import static io.github.vadimbabich.workspace.support.TestCallers.standingIn;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.contract.model.AccessLevel;
@@ -491,6 +495,27 @@ class ItemPoliciesIT {
     assertThat(policyRowsOn(report)).isZero();
   }
 
+  @Test
+  @DisplayName("a stand-in sets the policies of an item only while its owner is inactive, and they stay afterwards")
+  void aStandInSetsThePoliciesOfAnItemOnlyWhileItsOwnerIsInactive() {
+    ownedBy(report, HEIDI);
+    JwtMutator standIn = standingIn(alice());
+    String readForEveryone = policy(FOR_EVERYONE, "READ");
+
+    expectProblem(replacementOf(report, standIn, readForEveryone), HttpStatus.FORBIDDEN, PERMISSION_DENIED);
+
+    userStatusSet(HEIDI, "INACTIVE");
+
+    expectProblem(replacementOf(report, alice(), readForEveryone), HttpStatus.FORBIDDEN, PERMISSION_DENIED);
+    assertThat(capabilitiesOn(report, standIn).getAssign()).isTrue();
+    assertThat(replaced(report, standIn, readForEveryone)).hasSize(1);
+
+    userStatusSet(HEIDI, "ACTIVE");
+
+    expectProblem(replacementOf(report, standIn), HttpStatus.FORBIDDEN, PERMISSION_DENIED);
+    assertThat(policyRowsOn(report)).isOne();
+  }
+
   @RepeatedTest(5)
   @DisplayName("two replacements of one item at once both succeed, and the item holds exactly what the later one sent")
   void twoReplacementsAtOnceLeaveWhatOneOfThemSent() {
@@ -533,6 +558,14 @@ class ItemPoliciesIT {
     }
 
     throw new AssertionError("no policy for " + subject);
+  }
+
+  private void userStatusSet(String subject, String status) {
+    client.mutateWith(acmeAdministrator()).post().uri(USER_STATUS_CHANGES)
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(userStatusChange(subject, status))
+        .exchange()
+        .expectStatus().isOk();
   }
 
   private void ownedBy(long itemId, String subject) {

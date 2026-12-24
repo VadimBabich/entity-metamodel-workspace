@@ -46,20 +46,25 @@ No client has a secret or a service account: the application never calls the Adm
 refuses a realm file that adds either.
 
 A token carries `sub`, `preferred_username`, `email`, the audience `workspace-api`, `azp`, exactly
-one `organization` alias, and the API's roles under `resource_access.workspace-api.roles`; no
-realm roles. The roles `list`, `read`, `write`, `delete` and `assign` each include the ones before.
+one `organization` alias, and the API's roles under `resource_access.workspace-api.roles`. The
+only realm role a token may carry is `company-admin`, under `realm_access.roles`: the realm maps
+no other to the two clients. The roles `list`, `read`, `write`, `delete` and `assign` each include the ones before.
 Keycloak expands them into the token and the application reads only what the token lists, so a user
 given `assign` holds all five (`check-identity.sh` asserts this).
 
 The application accepts tokens issued to `workspace-ui` and `workspace-dev-cli` only
-(`workspace.identity.tokens.authorized-parties`); both map exactly the five roles. That keeps out
+(`workspace.identity.tokens.authorized-parties`); both map exactly the five roles, `stand-in` and
+`company-admin`. That keeps out
 other clients of the realm, but not a program holding a user's password, which is why
 `workspace-dev-cli` exists only here.
 
-| User | Organization | API role |
+Guards refuses a realm file whose default role gives every user `company-admin`, `assign` or
+`stand-in`.
+
+| User | Organization | Roles |
 |---|---|---|
-| `alice` | `acme` | `assign` |
-| `ivan` | `acme` | `list` |
+| `alice` | `acme` | `assign`, and `stand-in` |
+| `ivan` | `acme` | `list`, and the realm role `company-admin` |
 | `carol` | `acme` | `list` |
 | `dave` | `acme` | `read` |
 | `erin` | `acme` | `write` |

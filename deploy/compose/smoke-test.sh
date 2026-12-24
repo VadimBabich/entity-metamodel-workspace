@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # End-to-end check of the local stack: seeds the demonstration data, then checks the identities, every user's
-# listings and refusals, a folder created, renamed, trashed and restored, the log lines, Prometheus's scrape and
+# listings and refusals, a folder created, renamed, trashed and restored, a user marked inactive and stood in for,
+# the log lines, Prometheus's scrape and
 # rules, and the dashboards' queries. Run after
 # `./mvnw -B package -DskipTests`, from any directory:
 #
@@ -161,6 +162,12 @@ readonly ITEM_MAY_BE_WRITTEN='
 import json, sys
 may_be_written = json.load(sys.stdin)["capabilities"]["write"]
 print(str(may_be_written).lower())
+'
+
+readonly ITEM_POLICIES_MAY_BE_SET='
+import json, sys
+policies_may_be_set = json.load(sys.stdin)["capabilities"]["assign"]
+print(str(policies_may_be_set).lower())
 '
 
 readonly ITEM_IDS='
@@ -355,21 +362,6 @@ query_value() {
   "${COMPOSE[@]}" exec -T postgres psql -U workspace -d workspace -tAc "$1"
 }
 
-disable_user() {
-  local username="$1"
-
-  if ! query_value "update app_user set enabled = false where username = '${username}'" > /dev/null; then
-    fail "${username}'s user row could not be disabled"
-  fi
-}
-
-enable_user() {
-  local username="$1"
-
-  if ! query_value "update app_user set enabled = true where username = '${username}'" > /dev/null; then
-    fail "${username}'s user row could not be enabled"
-  fi
-}
 
 # Carol sees every top-level folder of acme, hidden ones included. The id is opaque, so it is taken as the API wrote it.
 acme_folder_id() {
@@ -1040,6 +1032,98 @@ expect_erin_may_write() {
   fi
 }
 
+user_status_status() {
+  local access_token="$1"
+  local username="$2"
+  local user_state="$3"
+  local user_token
+  local subject
+  local api_response
+
+  user_token="$(token_for "${username}")"
+  if ! subject="$(printf '%s' "${user_token}" | token_subject)"; then
+    fail "${username}'s token names no subject"
+  fi
+
+  if ! api_response="$(api_write POST "${access_token}" '/api/v1/user-status-changes' \
+    'application/json' "{\"subject\": \"${subject}\", \"status\": \"${user_state}\"}")"; then
+    fail "the change of ${username}'s status did not complete"
+  fi
+
+  status_of "${api_response}"
+}
+
+# ivan is the company's administrator, and holds only the list role of the API.
+mark_inactive() {
+  local username="$1"
+  local ivan_token
+  local response_status
+
+  ivan_token="$(token_for ivan)"
+  response_status="$(user_status_status "${ivan_token}" "${username}" INACTIVE)"
+  expect_status "ivan's request that marks ${username} inactive" "${response_status}" 200
+}
+
+mark_active() {
+  local username="$1"
+  local ivan_token
+  local response_status
+
+  ivan_token="$(token_for ivan)"
+  response_status="$(user_status_status "${ivan_token}" "${username}" ACTIVE)"
+  expect_status "ivan's request that marks ${username} active" "${response_status}" 200
+}
+
+expect_alice_may_set_policies() {
+  local alice_token="$1"
+  local folder_id="$2"
+  local expected="$3"
+  local item
+  local policies_may_be_set
+
+  item="$(page_at alice "${alice_token}" "/api/v1/items/${folder_id}")"
+  policies_may_be_set="$(read_page "the folder as alice reads it" "${ITEM_POLICIES_MAY_BE_SET}" "${item}")"
+
+  if [ "${policies_may_be_set}" != "${expected}" ]; then
+    fail "alice's capability to set the policies of folder ${folder_id} is ${policies_may_be_set}, \
+expected ${expected}"
+  fi
+}
+
+# Leaves frank active, as it found him. alice holds the stand-in role; frank owns the handbook.
+check_user_status_and_stand_in() {
+  local handbook_id
+  local alice_token
+  local frank_token
+  local response_status
+  local status_while_inactive
+
+  handbook_id="$(acme_folder_id handbook)"
+  alice_token="$(token_for alice)"
+  frank_token="$(token_for frank)"
+
+  response_status="$(user_status_status "${alice_token}" frank INACTIVE)"
+  expect_status "alice's change of frank's status, holding every role of the API but not the administrator's," \
+    "${response_status}" 403
+  expect_alice_may_set_policies "${alice_token}" "${handbook_id}" false
+
+  mark_inactive frank
+
+  status_while_inactive="$(status_for "${TOP_LEVEL_PATH}" "${frank_token}")"
+  expect_alice_may_set_policies "${alice_token}" "${handbook_id}" true
+
+  mark_active frank
+
+  expect_status "frank's request while he was marked inactive" "${status_while_inactive}" 401
+  response_status="$(status_for "${TOP_LEVEL_PATH}" "${frank_token}")"
+  expect_status "frank's request once he is active again" "${response_status}" 200
+  expect_alice_may_set_policies "${alice_token}" "${handbook_id}" false
+
+  log_info "alice, without the administrator's role, changes no user's status (403); ivan, the administrator, \
+marks frank inactive: frank's valid token is refused (401) and alice, the stand-in, may set the policies of \
+frank's handbook; with frank active again both are as before"
+}
+
 # Leaves the folder without a policy of its own; check_purge removes it.
 check_policies() {
   local projects_id="$1"
@@ -1279,7 +1363,7 @@ check_refusals() {
 }
 
 check_log_lines() {
-  local ivan_token
+  local frank_token
   local refusals_before
   local refused_response
   local request_status=0
@@ -1288,25 +1372,25 @@ check_log_lines() {
   local application_log
   local refused_request_id
 
-  ivan_token="$(token_for ivan)"
+  frank_token="$(token_for frank)"
   refusals_before="$(refusal_line_count)"
   expected_refusals=$((refusals_before + 1))
 
-  disable_user ivan
+  mark_inactive frank
 
-  # The status is captured rather than failed on, so ivan is enabled again before any failure is reported.
-  refused_response="$(http_call -H "Authorization: Bearer ${ivan_token}" -H "traceparent: ${CLIENT_TRACEPARENT}" \
+  # The status is captured rather than failed on, so frank is active again before any failure is reported.
+  refused_response="$(http_call -H "Authorization: Bearer ${frank_token}" -H "traceparent: ${CLIENT_TRACEPARENT}" \
     "${API_URL}${TOP_LEVEL_PATH}")" || request_status=$?
 
-  enable_user ivan
+  mark_active frank
 
   if [ "${request_status}" -ne 0 ]; then
-    fail "GET ${TOP_LEVEL_PATH} as the disabled ivan did not complete (curl exit ${request_status})"
+    fail "GET ${TOP_LEVEL_PATH} as the inactive frank did not complete (curl exit ${request_status})"
   fi
 
   refused_status="$(status_of "${refused_response}")"
   if [ "${refused_status}" != "401" ]; then
-    fail "a disabled user's request answered ${refused_status}, expected 401"
+    fail "an inactive user's request answered ${refused_status}, expected 401"
   fi
 
   wait_for_refusal_lines "${expected_refusals}"
@@ -1548,10 +1632,11 @@ main() {
   run_seed seed-companies "the demonstration companies"
   run_seed seed-content "the demonstration folders and policies"
 
-  # A run stopped while check_log_lines held ivan disabled must not fail the next one.
-  enable_user ivan
-
   check_identities
+
+  # A run stopped while frank was marked inactive must not fail the next one.
+  mark_active frank
+
   check_unauthenticated_calls
   check_listings
   check_refused_without_role
@@ -1561,6 +1646,7 @@ main() {
   check_wider_policy_inside
   check_folder_writes
   check_stored_subject
+  check_user_status_and_stand_in
   check_refusals
   check_log_lines
   check_token_less_refusal_lines_are_bounded

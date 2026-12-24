@@ -14,8 +14,11 @@ folders, a folder's children, everything below a folder, its folder tree, one it
 ETag, the policies set on an item, the items shared with the caller, a file's versions, the trash,
 and the state of a removal accepted for later. Eight write: create a folder, in a folder or at the
 top level, rename or move an item, copy a file, replace an item's policies, move it to the trash,
-restore it, and remove it for good; a job removes what was in the trash for 30 days. A user
-sees and changes only their company's items that their role and the access policies allow. Listings filter, search and page with a signed keyset
+restore it, and remove it for good; a job removes what was in the trash for 30 days. Two more follow a
+user who left: the company's administrator marks them inactive or active again, and a stand-in then has
+their place as an owner and can hand an item of theirs to another user. A user sees and changes only
+their company's items
+that their role and the access policies allow. Listings filter, search and page with a signed keyset
 cursor.
 [What it does not do yet](#what-it-does-not-do-yet) lists the gaps.
 
@@ -150,6 +153,11 @@ docs/                 documentation and code styles
   no tags to carry over yet.
 - **A policy names everyone or one user.** No other attribute can be named yet, and the company's
   default policy is the seed's.
+- **A user's status is what an administrator last sent.** Nothing reads it from Keycloak, no audit
+  record is written for it, and an administrator can mark themselves inactive.
+- **Only a stand-in hands an item over, and only an inactive owner's.** An owner cannot give
+  their own item away. A user who works in two companies counts as gone from the one their last
+  request was not in, so a stand-in there has their place meanwhile.
 - **A purge removes a folder in one transaction**, under the database's 20 s limit for a statement:
   a folder of 20,000 items takes about 2 s, after a check of the caller's level on every item
   inside that takes about 20 ms. A folder too large for the limit fails and stays in the
@@ -157,7 +165,7 @@ docs/                 documentation and code styles
 - **A move of a folder checks the caller's level on every item inside, also in the trash:** 70 ms for
   20,000 files, during which the company's other folder moves wait. An item there that the caller may
   not delete refuses the move with a 403 that does not name it.
-- **Only the caller who asked reads an operation**; there is no administrator role yet. A purge
+- **Only the caller who asked reads an operation**; the administrator's role does not open it. A purge
   accepted with 202 is judged when it is accepted, not again when the job runs it.
 - **Every page of the trash reads the company's trashed items:** about 115 ms with 20,000 in one
   folder, 350 ms over 2,000 folders, and nothing limits how many such reads run at once.
