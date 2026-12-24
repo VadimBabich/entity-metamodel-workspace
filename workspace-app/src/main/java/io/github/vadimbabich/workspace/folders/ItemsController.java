@@ -4,6 +4,7 @@ import io.github.vadimbabich.workspace.contract.api.ItemsApi;
 import io.github.vadimbabich.workspace.contract.model.Item;
 import io.github.vadimbabich.workspace.contract.model.ItemChanges;
 import io.github.vadimbabich.workspace.contract.model.ItemView;
+import io.github.vadimbabich.workspace.contract.model.NewCopy;
 import io.github.vadimbabich.workspace.contract.model.VersionPage;
 import io.github.vadimbabich.workspace.identity.Caller;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
@@ -51,6 +52,17 @@ class ItemsController implements ItemsApi {
         .zipWith(requestedChanges, (caller, changes) -> changed(caller, storedItemId, changes, exchange))
         .flatMap(change -> change)
         .map(changedItem -> representations.withItsTag(changedItem, exchange));
+  }
+
+  @Override
+  public Mono<Item> copyItem(String itemId, Mono<NewCopy> newCopy, ServerWebExchange exchange) {
+    long storedFileId = WireIdentifiers.storedIdOf(itemId);
+    Mono<RequestedCopy> requestedCopy = newCopy.map(RequestedCopy::of);
+
+    return Caller.current()
+        .zipWith(requestedCopy, (caller, requested) -> writes.copy(caller, storedFileId, requested))
+        .flatMap(copying -> copying)
+        .map(copy -> representations.created(copy, exchange));
   }
 
   @Override

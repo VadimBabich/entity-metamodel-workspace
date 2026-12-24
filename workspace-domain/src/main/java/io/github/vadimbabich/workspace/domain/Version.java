@@ -6,7 +6,7 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Table;
 
-/** One immutable content state of a file, written once; the newest by creation time, then id, is the current one. */
+/** An immutable content state of a file. The newest by creation time, then id, is the current one. */
 @Table("version")
 public record Version(
     @Id @Column("version_id") @Nullable Long id,
@@ -17,4 +17,8 @@ public record Version(
     @Column("size_bytes") long sizeBytes,
     @Column("author") String author,
     @Column("created_at") @Nullable Instant createdAt) {
+  /** A version of another file over the same blob, so a copy stores no bytes again. */
+  public Version sharedWith(long fileId, String author) {
+    return new Version(null, companyId, fileId, kindRank, blobId, sizeBytes, author, null);
+  }
 }

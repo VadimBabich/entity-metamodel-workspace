@@ -614,6 +614,8 @@ interface NodeUpdates {
 
   Mono<Long> insertFolder(long companyId, long folderId, ItemName name, String creator);
 
+  Mono<Long> insertCopyOf(Node sourceFile, long folderId, String name, String copier);
+
   Mono<Boolean> rename(long companyId, long nodeId, ItemName name, String modifier);
 
   Mono<Boolean> renameAtRevision(long companyId, long nodeId, long revision, ItemName name, String modifier);
@@ -657,6 +659,14 @@ class NodeUpdatesImpl implements NodeUpdates {
     Node newFolder = Node.newFolder(companyId, folderId, name.text(), creator);
 
     return entityTemplate.insert(newFolder)
+        .map(Nodes::idOf);
+  }
+
+  @Override
+  public Mono<Long> insertCopyOf(Node sourceFile, long folderId, String name, String copier) {
+    Node newCopy = Node.newCopyOf(sourceFile, folderId, name, copier);
+
+    return entityTemplate.insert(newCopy)
         .map(Nodes::idOf);
   }
 

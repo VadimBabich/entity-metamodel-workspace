@@ -46,6 +46,7 @@ readonly GLOBEX_TOP_LEVEL_FOLDERS=1
 readonly HANDBOOK_ITEMS='FOLDER:drafts,FILE:brief.txt,FILE:budget.txt'
 readonly WRITTEN_FOLDER_NAME='smoke-test'
 readonly PURGED_FOLDER_NAME='smoke-purge'
+readonly COPIED_FILE_NAME='brief.txt'
 readonly MERGE_PATCH='application/merge-patch+json'
 readonly READ_FOR_EVERYONE='{"policies": [{"attributes": {}, "level": "READ"}]}'
 readonly NO_POLICIES='{"policies": []}'
@@ -1067,6 +1068,58 @@ check_policies() {
 above and holds the role, lets everyone only read it, which erin's capabilities show, and removes the policy again"
 }
 
+copy_status() {
+  local access_token="$1"
+  local item_id="$2"
+  local folder_id="$3"
+  local api_response
+
+  if ! api_response="$(api_write POST "${access_token}" "/api/v1/items/${item_id}/copies" \
+    'application/json' "{\"parentId\": \"${folder_id}\"}")"; then
+    fail "the POST of a copy of item ${item_id} did not complete"
+  fi
+
+  status_of "${api_response}"
+}
+
+# check_purge removes the copy with its folder.
+check_copy() {
+  local projects_id="$1"
+  local erin_token="$2"
+  local frank_token
+  local dave_token
+  local folder_id
+  local children
+  local brief_id
+  local response_status
+
+  frank_token="$(token_for frank)"
+  dave_token="$(token_for dave)"
+  folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
+  children="$(page_at erin "${erin_token}" "/api/v1/folders/${projects_id}/children?limit=100")"
+
+  if ! brief_id="$(printf '%s' "${children}" | python3 -c "${ID_OF_THE_NAMED_ITEM}" "${COPIED_FILE_NAME}")"; then
+    fail "erin's listing of projects holds no single file named ${COPIED_FILE_NAME}; the reason is above"
+  fi
+
+  response_status="$(copy_status "${dave_token}" "${brief_id}" "${folder_id}")"
+  expect_status "dave's copy of a file, holding only the read role," "${response_status}" 403
+
+  response_status="$(copy_status "${erin_token}" "${brief_id}" "${folder_id}")"
+  if ! is_one_of "${response_status}" 201 409; then
+    fail "erin's copy of ${COPIED_FILE_NAME} answered HTTP ${response_status}, expected 201, or 409 on a later run"
+  fi
+
+  response_status="$(copy_status "${erin_token}" "${brief_id}" "${folder_id}")"
+  expect_status "erin's second copy of ${COPIED_FILE_NAME} into the same folder" "${response_status}" 409
+
+  response_status="$(copy_status "${erin_token}" "${folder_id}" "${projects_id}")"
+  expect_status "erin's copy of a folder" "${response_status}" 422
+
+  log_info "dave, holding the read role, copies nothing (403); erin copies a file into a folder, is refused a \
+second copy of that name there (409), and is refused the copy of a folder (422)"
+}
+
 # A run stopped half-way leaves a folder of this name: live, the next run finds and removes it; in the trash, it is in
 # nobody's way.
 check_purge() {
@@ -1170,6 +1223,7 @@ check_folder_writes() {
   check_trash_and_restore "${erin_token}" "${folder_id}"
   check_move "${projects_id}" "${erin_token}"
   check_policies "${projects_id}" "${erin_token}"
+  check_copy "${projects_id}" "${erin_token}"
   check_purge "${projects_id}"
 
   dave_token="$(token_for dave)"

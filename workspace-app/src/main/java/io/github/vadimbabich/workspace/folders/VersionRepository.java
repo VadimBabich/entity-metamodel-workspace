@@ -17,16 +17,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.r2dbc.core.R2dbcEntityTemplate;
 import org.springframework.data.repository.Repository;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-interface VersionRepository extends Repository<Version, Long>, VersionQueries {
+interface VersionRepository extends Repository<Version, Long>, VersionQueries, VersionUpdates {
 }
 
 interface VersionQueries {
 
   Mono<Long> currentVersionOf(long companyId, long fileId);
+
+  Mono<Version> currentOf(long companyId, long fileId);
 
   Mono<Page<VersionEntry>> newestFirst(long companyId, long fileId, Pageable pageRequest);
 }
@@ -47,18 +50,23 @@ class VersionQueriesImpl implements VersionQueries {
 
   @Override
   public Mono<Long> currentVersionOf(long companyId, long fileId) {
+    return currentOf(companyId, fileId)
+        .map(currentVersion -> Objects.requireNonNull(currentVersion.id()));
+  }
+
+  @Override
+  public Mono<Version> currentOf(long companyId, long fileId) {
     FluentSelect<Version> versionsNewestFirst = FluentSelect.from(Version__.ENTITY)
         .where(versionsOf(companyId, fileId))
         .orderBy(newestFirstOrder());
 
     LOG.atDebug()
-        .addKeyValue("queryName", "currentVersionOf")
+        .addKeyValue("queryName", "currentOf")
         .addKeyValue("fileId", fileId)
         .addKeyValue("sqlPreview", () -> renderer.render(versionsNewestFirst).preview())
         .log("query");
 
-    return executor.first(versionsNewestFirst)
-        .map(currentVersion -> Objects.requireNonNull(currentVersion.id()));
+    return executor.first(versionsNewestFirst);
   }
 
   @Override
@@ -101,5 +109,27 @@ class VersionQueriesImpl implements VersionQueries {
     Optional<ActorName> author = row.readProjectionOptional(AUTHOR, ActorName.class);
 
     return new VersionEntry(version, author);
+  }
+}
+
+interface VersionUpdates {
+
+  Mono<Void> add(Version newVersion);
+}
+
+@Component
+class VersionUpdatesImpl implements VersionUpdates {
+
+  private final R2dbcEntityTemplate entityTemplate;
+
+  VersionUpdatesImpl(R2dbcEntityTemplate entityTemplate) {
+    this.entityTemplate = entityTemplate;
+  }
+
+  // A trigger then gives the file the version's size and makes its author the last modifier.
+  @Override
+  public Mono<Void> add(Version newVersion) {
+    return entityTemplate.insert(newVersion)
+        .then();
   }
 }

@@ -9,6 +9,7 @@ public final class ProblemTypes {
   public static final String INVALID_NAME = BASE + "invalid-name";
   public static final String FOLDER_TOO_DEEP = BASE + "folder-too-deep";
   public static final String FILE_AT_TOP_LEVEL = BASE + "file-at-top-level";
+  public static final String COPY_OF_A_FOLDER = BASE + "copy-of-a-folder";
   public static final String FOLDER_INTO_ITSELF = BASE + "folder-into-itself";
   public static final String NAME_TAKEN = BASE + "name-taken";
   public static final String PRECONDITION_FAILED = BASE + "precondition-failed";
