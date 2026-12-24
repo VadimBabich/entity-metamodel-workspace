@@ -236,7 +236,11 @@ class ListingPlanIT {
   @DisplayName("keyset: each offered order's second page seeks on its own index, unsorted")
   Stream<DynamicTest> eachOfferedOrdersSecondPageSeeksOnItsOwnIndex() {
     return EVERY_ORDER_BESIDES_THE_DEFAULT.stream()
-        .map(offered -> DynamicTest.dynamicTest("sort=" + offered.sort(), () -> secondPageSeeksOnItsOwnIndex(offered)));
+        .map(this::secondPageTestOf);
+  }
+
+  private DynamicTest secondPageTestOf(OfferedOrder offered) {
+    return DynamicTest.dynamicTest("sort=" + offered.sort(), () -> secondPageSeeksOnItsOwnIndex(offered));
   }
 
   private void secondPageSeeksOnItsOwnIndex(OfferedOrder offered) {

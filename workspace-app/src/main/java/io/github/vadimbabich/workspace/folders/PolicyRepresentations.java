@@ -41,7 +41,8 @@ final class PolicyRepresentations {
     ItemPolicy policy = new ItemPolicy(attributes, level, setAt);
 
     if (storedPolicy.givenBy() != null) {
-      policy.setSetBy(NodePages.actorOf(storedPolicy.givenBy(), setPolicy.setter().orElse(null)));
+      ActorName knownSetter = setPolicy.setter().orElse(null);
+      policy.setSetBy(NodePages.actorOf(storedPolicy.givenBy(), knownSetter));
     }
 
     return policy;

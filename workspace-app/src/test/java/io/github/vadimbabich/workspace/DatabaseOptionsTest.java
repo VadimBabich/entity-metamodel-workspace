@@ -31,7 +31,8 @@ class DatabaseOptionsTest {
   private static String deployedOptions() throws IOException {
     FileSystemResource configuration = new FileSystemResource("src/main/resources/application.yaml");
     List<PropertySource<?>> documents = new YamlPropertySourceLoader().load("application", configuration);
+    Object connectionOptions = documents.getFirst().getProperty(OPTIONS_PROPERTY);
 
-    return String.valueOf(documents.getFirst().getProperty(OPTIONS_PROPERTY));
+    return String.valueOf(connectionOptions);
   }
 }

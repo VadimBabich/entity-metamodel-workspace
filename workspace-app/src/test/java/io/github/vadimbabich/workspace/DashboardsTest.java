@@ -54,6 +54,8 @@ class DashboardsTest {
   private static Duration secondsOf(String interval) {
     assertThat(interval).matches("\\d+s");
 
-    return Duration.ofSeconds(Long.parseLong(interval.substring(0, interval.length() - 1)));
+    String seconds = interval.substring(0, interval.length() - 1);
+
+    return Duration.ofSeconds(Long.parseLong(seconds));
   }
 }

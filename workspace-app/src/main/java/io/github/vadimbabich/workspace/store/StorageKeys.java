@@ -28,7 +28,8 @@ public final class StorageKeys {
     }
 
     try {
-      return OptionalLong.of(Long.parseLong(ownKey.group(1)));
+      long companyId = Long.parseLong(ownKey.group(1));
+      return OptionalLong.of(companyId);
     } catch (NumberFormatException _) {
       return OptionalLong.empty();
     }

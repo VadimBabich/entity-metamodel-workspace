@@ -204,7 +204,9 @@ class TagLifeCycleIT {
         .bodyValue(Map.of("name", "Filed"))
         .exchange()
         .expectStatus().isOk();
-    client.mutateWith(alice()).delete().uri(tagsPath(archive) + "/" + idOfTag(archive, "Filed"))
+
+    String filedTagPath = tagsPath(archive) + "/" + idOfTag(archive, "Filed");
+    client.mutateWith(alice()).delete().uri(filedTagPath)
         .header("traceparent", ClientTrace.TRACEPARENT)
         .exchange()
         .expectStatus().isNoContent();
