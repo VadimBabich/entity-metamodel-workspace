@@ -12,8 +12,8 @@ is not published to any package registry.
 **Status:** the first cut's reads, and the first writes. Ten operations read the top-level
 folders, a folder's children, everything below a folder, its folder tree, one item by id with an
 ETag, the policies set on an item, the items shared with the caller, a file's versions, the trash,
-and the state of a removal accepted for later. Seven write: create a folder, in a folder or at the
-top level, rename or move an item, replace an item's policies, move it to the trash,
+and the state of a removal accepted for later. Eight write: create a folder, in a folder or at the
+top level, rename or move an item, copy a file, replace an item's policies, move it to the trash,
 restore it, and remove it for good; a job removes what was in the trash for 30 days. A user
 sees and changes only their company's items that their role and the access policies allow. Listings filter, search and page with a signed keyset
 cursor.
@@ -144,9 +144,10 @@ docs/                 documentation and code styles
 
 ## What it does not do yet
 
-- **Few writes:** create a folder, rename, move, trash, restore, purge and replace an
-  item's policies. No upload, download or copy; the demonstration files come from the compose
-  seed.
+- **Few writes:** create a folder, rename, move, copy a file, trash, restore, purge and replace an
+  item's policies. No upload or download; the demonstration files come from the compose seed. A
+  copy gets a version row for the blob row its source has, a folder is not copied, and there are
+  no tags to carry over yet.
 - **A policy names everyone or one user.** No other attribute can be named yet, and the company's
   default policy is the seed's.
 - **A purge removes a folder in one transaction**, under the database's 20 s limit for a statement:

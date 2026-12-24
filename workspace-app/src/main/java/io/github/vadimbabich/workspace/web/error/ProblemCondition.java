@@ -27,6 +27,7 @@ public enum ProblemCondition {
   PRECONDITION_FAILED("precondition-failed", HttpStatus.PRECONDITION_FAILED),
   FOLDER_TOO_DEEP("folder-too-deep", HttpStatus.UNPROCESSABLE_CONTENT),
   FILE_AT_TOP_LEVEL("file-at-top-level", HttpStatus.UNPROCESSABLE_CONTENT),
+  COPY_OF_A_FOLDER("copy-of-a-folder", HttpStatus.UNPROCESSABLE_CONTENT),
   TOO_MANY_SUBTREE_READS("too-many-subtree-reads", HttpStatus.TOO_MANY_REQUESTS),
   SUBTREE_READS_AT_CAPACITY("subtree-reads-at-capacity", HttpStatus.SERVICE_UNAVAILABLE),
   TOO_MANY_SHARED_ITEM_READS("too-many-shared-item-reads", HttpStatus.TOO_MANY_REQUESTS),

@@ -9,9 +9,7 @@ import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Table;
 
 /**
- * A folder or a file. Both live in one table so that a folder's listing (folders first, then
- * files) is one index-ordered query. The revision, the folded name key and the reversed properties are columns the
- * database fills, never written.
+ * A folder or a file, in one table so that a folder's listing (folders first, then files) is one index-ordered query.
  */
 @Table("node")
 public record Node(
@@ -43,12 +41,19 @@ public record Node(
   private static final short NO_MEDIA_KIND = 0;
   private static final long NO_SIZE = 0;
 
-  /** An unsaved folder owned by its creator; the database fills its id, times and revision. */
   public static Node newFolder(long companyId, long parentId, String name, String creator) {
     UserMetadata noMetadata = new UserMetadata(Map.of());
 
     return new Node(
         null, companyId, parentId, FOLDER, name, NO_SIZE, NO_MEDIA_KIND, null, noMetadata, creator, creator,
+        null, null, null, null, null, null, null, null, null, null);
+  }
+
+  /** The copier becomes creator and owner; the source's times and last modifier are not taken over. */
+  public static Node newCopyOf(Node sourceFile, long folderId, String name, String copier) {
+    return new Node(
+        null, sourceFile.companyId(), folderId, FILE, name, sourceFile.sizeBytes(), sourceFile.mediaKind(),
+        sourceFile.contentType(), sourceFile.userMetadata(), copier, copier,
         null, null, null, null, null, null, null, null, null, null);
   }
 

@@ -16,11 +16,13 @@ class ItemWrites {
 
   private final ItemWriteService writes;
   private final ItemMoveService moves;
+  private final ItemCopyService copies;
   private final TrashService trash;
 
-  ItemWrites(ItemWriteService writes, ItemMoveService moves, TrashService trash) {
+  ItemWrites(ItemWriteService writes, ItemMoveService moves, ItemCopyService copies, TrashService trash) {
     this.writes = writes;
     this.moves = moves;
+    this.copies = copies;
     this.trash = trash;
   }
 
@@ -42,6 +44,10 @@ class ItemWrites {
 
   Mono<ReadItem> move(Caller caller, long itemId, ItemMove move) {
     return namingTheHolderOnAClash(caller, moves.move(caller, itemId, move));
+  }
+
+  Mono<ReadItem> copy(Caller caller, long fileId, RequestedCopy requested) {
+    return namingTheHolderOnAClash(caller, copies.copy(caller, fileId, requested));
   }
 
   Mono<ReadItem> restore(Caller caller, long itemId) {

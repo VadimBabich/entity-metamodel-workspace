@@ -5,6 +5,7 @@ import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_READ
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_WRITE;
 import static io.github.vadimbabich.workspace.support.ListingRequests.MERGE_PATCH;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.copiesPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.itemPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.policiesPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.wireIdOf;
@@ -69,6 +70,37 @@ class WrittenThroughTheApiIT {
           assertThat(creation.requestId()).isEqualTo(ClientTrace.TRACE_ID);
           assertThat(creation.action()).isEqualTo("create");
           assertThat(creation.itemId()).isEqualTo(drafts);
+        })
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a copy is recorded once, as the creation of the copy under the caller; its version adds no record")
+  void aCopyIsRecordedAsTheCreationOfTheCopy() {
+    fixtures.insertChildren(projects, "kind_rank, name", "(1, 'report.pdf'), (0, 'Archive')");
+    long report = fixtures.idOf(ACME, "report.pdf");
+    long archive = fixtures.idOf(ACME, "Archive");
+    fixtures.writeVersion(report, "blob-of-the-report", 1_024, "2026-01-01T10:00:00Z");
+    fixtures.forgetRecordedChanges();
+
+    client.mutateWith(alice()).post().uri(copiesPath(report))
+        .header("traceparent", ClientTrace.TRACEPARENT)
+        .bodyValue(Map.of("parentId", wireIdOf(archive)))
+        .exchange()
+        .expectStatus().isCreated();
+
+    long copy = fixtures.longSelectedBy(
+        "select node_id from node where name = 'report.pdf' and parent_id = " + archive, Map.of());
+
+    StepVerifier.create(RecordedChange.allIn(fixtures))
+        .assertNext(recordedChanges -> {
+          assertThat(recordedChanges).hasSize(1);
+
+          RecordedChange creation = recordedChanges.getFirst();
+          assertThat(creation.actor()).isEqualTo(ALICE);
+          assertThat(creation.requestId()).isEqualTo(ClientTrace.TRACE_ID);
+          assertThat(creation.action()).isEqualTo("create");
+          assertThat(creation.itemId()).isEqualTo(copy);
         })
         .verifyComplete();
   }

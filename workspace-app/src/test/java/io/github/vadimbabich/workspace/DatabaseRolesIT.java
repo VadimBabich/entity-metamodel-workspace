@@ -199,6 +199,27 @@ class DatabaseRolesIT {
   }
 
   @Test
+  @DisplayName("the application adds a version without id or time, and changes none")
+  void theApplicationRoleWritesOnlyTheGrantedColumnsOfAVersion() {
+    Mono<List<String>> columnPrivileges = relationNamesOf("""
+        select privilege_type || ' ' || column_name
+        from information_schema.column_privileges
+        where grantee = '%s' and table_schema = 'public' and table_name = 'version' and privilege_type <> 'SELECT'
+        order by 1
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(columnPrivileges)
+        .assertNext(privileges -> assertThat(privileges).containsExactly(
+            "INSERT author",
+            "INSERT blob_id",
+            "INSERT company_id",
+            "INSERT kind_rank",
+            "INSERT node_id",
+            "INSERT size_bytes"))
+        .verifyComplete();
+  }
+
+  @Test
   @DisplayName("the application writes an item's columns one by one: none the database fills, none that hands it over")
   void theApplicationRoleWritesOnlyTheGrantedColumnsOfAnItem() {
     Mono<List<String>> columnPrivileges = relationNamesOf("""
@@ -211,6 +232,7 @@ class DatabaseRolesIT {
     StepVerifier.create(columnPrivileges)
         .assertNext(privileges -> assertThat(privileges).containsExactly(
             "INSERT company_id",
+            "INSERT content_type",
             "INSERT created_by",
             "INSERT kind_rank",
             "INSERT media_kind",

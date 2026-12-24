@@ -50,9 +50,11 @@ the company predicate every statement still carries; it cannot stop code that ru
 
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
-`node` its grants are by column: insert of what a new folder is made of, update of
-`name`, `parent_id`, `modified_by` and `deleted_at`. It cannot delete or hand over an item, nor create companies or
-versions, whose triggers write columns it may not. On `acl.access_policy` it inserts a policy without
+`node` its grants are by column: insert of what a new folder or a copied file is made of, update of
+`name`, `parent_id`, `modified_by` and `deleted_at`. It cannot delete or hand over an item, nor create
+companies. It adds a version without id or time and changes none; the trigger that gives the file
+the version's size runs as its owner, because the application may not write that column. It writes
+no blob. On `acl.access_policy` it inserts a policy without
 id or time, updates `level` and `set_by`, and deletes; a trigger refuses it any policy on a root,
 which is the company's default. It holds nothing in the schema `audit`, not even usage.
 
@@ -108,6 +110,19 @@ folder to the top level.
   taken before the check. Two crossing moves lock different rows, so without it both would pass
   and cut a circle of folders off the tree. Moving a file takes no such lock. Creating a folder
   in another shares it, so that the depth it is judged by is not changed by a move meanwhile.
+
+`POST /items/{id}/copies` copies a file into a folder.
+
+- **A copy** needs the level read on the file and write on the folder, checked before the insert
+  and again after it, as for a creation. The folder's row is held; the file's is not, since
+  nothing of it changes.
+- **What comes along:** the size, the content type, the media kind and the metadata, and one
+  version row for the blob row of the file's current version. No bytes are stored again. The
+  copying user is its creator, its owner and the author of that version.
+- **What stays behind:** the earlier versions, the times, and the policies. The copy has no policy
+  of its own, so its folder decides who sees it; a caller who could read the file only by the
+  file's own policy does not pass that on.
+- **A folder is refused**, 422 `copy-of-a-folder`.
 
 `GET /items/{id}/policies` reads the policies set on the item itself, and `PUT` replaces them. Both
 need the role `assign` and the right to set the item's policies (`capabilities.assign`): who may

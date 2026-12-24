@@ -67,6 +67,7 @@ class ContractTest {
         "delete /api/v1/items/{itemId}",
         "get /api/v1/items/{itemId}/policies",
         "put /api/v1/items/{itemId}/policies",
+        "post /api/v1/items/{itemId}/copies",
         "get /api/v1/files/{fileId}/versions",
         "get /api/v1/trash",
         "delete /api/v1/trash/{itemId}",
@@ -364,7 +365,7 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(15).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(16).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
 

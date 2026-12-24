@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.33.0
+  version: 0.34.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -611,6 +611,69 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/items/{itemId}/copies:
+    post:
+      tags: [items]
+      operationId: copyItem
+      security:
+        - bearerAuth: [write]
+      x-spring-security-pre-authorize: "hasAuthority('write')"
+      summary: Copy a file into a folder.
+      description: >
+        Creates a file owned by the caller in a folder the caller may write to, from a file the caller may read.
+        The copy has the source's current content as its only version, its content type and its metadata, under
+        the name sent or else the source's. It takes none of the source's policies, so its access follows the
+        folder it is in, and none of its earlier versions. A live item of the resulting name in that folder
+        refuses it; a trashed one does not. A folder is not copied. The response carries the copy's Location and
+        the ETag a read of it would give.
+        Requires the `write` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The file to copy.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      requestBody:
+        required: true
+        description: Where the copy goes, and its name when it is not the source's.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewCopy'
+      responses:
+        '201':
+          description: The copy, as a read of the item returns it.
+          headers:
+            Location:
+              description: The path at which the copy is read.
+              schema:
+                type: string
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '400':
+          $ref: '#/components/responses/InvalidItemWrite'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '409':
+          $ref: '#/components/responses/NameTaken'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/CopyOfAFolder'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
   /api/v1/files/{fileId}/versions:
     get:
       tags: [items]
@@ -1115,6 +1178,9 @@ components:
     FolderTooDeep:
       description: >
         folder-too-deep: the folder is at the greatest depth and takes no folder.
+    CopyOfAFolder:
+      description: >
+        copy-of-a-folder: the item is a folder, and only a file is copied. Nothing was changed.
     FolderNotEmpty:
       description: >
         folder-not-empty: the folder holds a live item and force was not sent. Nothing was changed.
@@ -1158,8 +1224,9 @@ components:
     PermissionDenied:
       description: >
         permission-denied: the token lacks the operation's role, or the caller may see the item but not do this
-        with it, or may not write at the top level or to the folder an item moves or returns to, or may not delete
-        a live item inside the folder being trashed or removed for good, or any item inside the folder being moved,
+        with it, or may not write at the top level or to the folder an item moves, returns or is copied to, or
+        may not delete a live item inside the folder being trashed or removed for good, or any item inside the
+        folder being moved,
         or would no longer see the item after its move, or may not set the item's policies, or could no longer set
         them once replaced; the answer names no item.
     ItemNotFound:
@@ -1256,6 +1323,17 @@ components:
       properties:
         name:
           $ref: '#/components/schemas/ItemName'
+
+    NewCopy:
+      type: object
+      required: [parentId]
+      properties:
+        parentId:
+          $ref: '#/components/schemas/Identifier'
+          description: The folder the copy is created in; the source's own folder takes it under another name.
+        name:
+          $ref: '#/components/schemas/ItemName'
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonSetter(nulls = com.fasterxml.jackson.annotation.Nulls.FAIL)'
 
     ItemChanges:
       type: object
