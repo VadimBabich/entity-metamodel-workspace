@@ -40,6 +40,11 @@ class QueryConfiguration {
   }
 
   @Bean
+  JobLocks jobLocks(DatabaseClient databaseClient) {
+    return new JobLocks(databaseClient);
+  }
+
+  @Bean
   RowLocks rowLocks(
       DatabaseClient databaseClient,
       ConnectionFactory connectionFactory,

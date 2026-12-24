@@ -162,6 +162,49 @@ if item.get("contentType") != "text/plain" or item.get("mediaKind") != "TEXT":
 print(item["id"])
 '
 
+# stdout: a PNG of 600 by 300 pixels in one colour.
+readonly PNG_IMAGE='
+import struct, sys, zlib
+
+WIDTH, HEIGHT = 600, 300
+
+def chunk(kind, data):
+    body = kind + data
+    return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+row = b"\x00" + b"\x20\x60\xa0" * WIDTH
+
+sys.stdout.buffer.write(
+    b"\x89PNG\r\n\x1a\n"
+    + chunk(b"IHDR", struct.pack(">IIBBBBB", WIDTH, HEIGHT, 8, 2, 0, 0, 0))
+    + chunk(b"IDAT", zlib.compress(row * HEIGHT))
+    + chunk(b"IEND", b""))
+'
+
+# stdin: an item. Prints its id, unless it is no PNG image.
+readonly UPLOADED_IMAGE_ID='
+import json, sys
+
+item = json.load(sys.stdin)
+
+if item.get("contentType") != "image/png" or item.get("mediaKind") != "IMAGE":
+    sys.exit("the uploaded image is described as %s" % json.dumps(item))
+
+print(item["id"])
+'
+
+# stdin: an item. Prints the stated size of its thumbnail.
+readonly STATED_THUMBNAIL_SIZE='
+import json, sys
+
+thumbnail = json.load(sys.stdin).get("thumbnail")
+
+if thumbnail is None:
+    sys.exit("the item states no thumbnail")
+
+print("%dx%d" % (thumbnail["width"], thumbnail["height"]))
+'
+
 readonly OPERATION_STATE='
 import json, sys
 print(json.load(sys.stdin)["state"])
@@ -1268,6 +1311,82 @@ check_content() {
 (206), and uploads nothing (403)"
 }
 
+thumbnail_outcome() {
+  local access_token="$1"
+  local file_id="$2"
+
+  curl -sS -o /dev/null \
+    --connect-timeout "${CONNECT_TIMEOUT_SECONDS}" --max-time "${REQUEST_TIMEOUT_SECONDS}" \
+    -w '%{http_code} %{content_type}' -H "Authorization: Bearer ${access_token}" \
+    "${API_URL}/api/v1/files/${file_id}/thumbnail"
+}
+
+wait_for_thumbnail() {
+  local access_token="$1"
+  local file_id="$2"
+  local attempt=1
+  local outcome
+
+  while [ "${attempt}" -le "${ATTEMPTS}" ]; do
+    if ! outcome="$(thumbnail_outcome "${access_token}" "${file_id}")"; then
+      fail "the read of the thumbnail did not complete"
+    fi
+
+    if [ "${outcome}" = '200 image/png' ]; then
+      return 0
+    fi
+    if [ "${outcome}" != '404 application/problem+json' ]; then
+      fail "the thumbnail was answered [${outcome}], expected a 404 problem until it is made, then a PNG"
+    fi
+
+    sleep "${RETRY_INTERVAL_SECONDS}"
+    attempt=$((attempt + 1))
+  done
+
+  fail "the image had no thumbnail after ${ATTEMPTS} attempts: the thumbnail job does not run"
+}
+
+# check_purge removes the image with its folder, as it does check_content's file.
+check_thumbnail() {
+  local projects_id="$1"
+  local erin_token="$2"
+  local frank_token
+  local folder_id
+  local file_name="picture-$$.png"
+  local api_response
+  local file_id
+  local stated_size
+
+  frank_token="$(token_for frank)"
+  folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
+
+  # Piped, because a variable cannot hold the bytes; a failed first stage sends nothing, which the upload refuses.
+  if ! api_response="$(python3 -c "${PNG_IMAGE}" | http_call -X POST \
+    -H "Authorization: Bearer ${erin_token}" -H 'Content-Type: image/png' --data-binary @- \
+    "${API_URL}/api/v1/folders/${folder_id}/files?name=${file_name}")"; then
+    fail "erin's upload of an image did not complete"
+  fi
+  expect_status "erin's upload of an image" "$(status_of "${api_response}")" 201
+
+  if ! file_id="$(body_of "${api_response}" | python3 -c "${UPLOADED_IMAGE_ID}")"; then
+    fail "erin's upload answered no PNG image; the reason is above"
+  fi
+
+  wait_for_thumbnail "${erin_token}" "${file_id}"
+
+  if ! api_response="$(api_get "${erin_token}" "/api/v1/items/${file_id}")"; then
+    fail "erin's read of the image did not complete"
+  fi
+  if ! stated_size="$(body_of "${api_response}" | python3 -c "${STATED_THUMBNAIL_SIZE}")"; then
+    fail "the image with a thumbnail states none; the reason is above"
+  fi
+  if [ "${stated_size}" != '256x128' ]; then
+    fail "the thumbnail of a 600 by 300 image is stated as ${stated_size}, expected 256x128"
+  fi
+
+  log_info "erin uploads an image; the job makes its thumbnail, a PNG the item states as 256 by 128"
+}
+
 # A run stopped half-way leaves a folder of this name: live, the next run finds and removes it; in the trash, it is in
 # nobody's way.
 check_purge() {
@@ -1373,6 +1492,7 @@ check_folder_writes() {
   check_policies "${projects_id}" "${erin_token}"
   check_copy "${projects_id}" "${erin_token}"
   check_content "${projects_id}" "${erin_token}"
+  check_thumbnail "${projects_id}" "${erin_token}"
   check_purge "${projects_id}"
 
   dave_token="$(token_for dave)"

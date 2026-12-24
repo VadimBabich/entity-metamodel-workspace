@@ -24,7 +24,8 @@ record RequestedFilters(
     @Nullable List<@Nullable MediaKind> mediaKinds,
     @Nullable List<@Nullable String> contentTypes,
     @Nullable List<@Nullable String> contentTypePrefixes,
-    @Nullable List<@Nullable String> metadata) {
+    @Nullable List<@Nullable String> metadata,
+    @Nullable Boolean hasThumbnail) {
 
   ListingFilters toListingFilters() {
     return new ListingFilters(
@@ -38,7 +39,25 @@ record RequestedFilters(
         lowerCased(contentTypes),
         lowerCased(contentTypePrefixes),
         searchText,
-        metadataPairs());
+        metadataPairs(),
+        withThumbnailOnly());
+  }
+
+  private boolean withThumbnailOnly() {
+    return isAskedFor(hasThumbnail);
+  }
+
+  // "false" would read as the opposite filter, which does not exist.
+  private static boolean isAskedFor(@Nullable Boolean flag) {
+    if (flag == null) {
+      return false;
+    }
+
+    if (!flag) {
+      throw new ProblemConditionException(ProblemCondition.INVALID_REQUEST);
+    }
+
+    return true;
   }
 
   // A filter that was not given stays null: that is how ListingFilters tells an absent filter from a given one.

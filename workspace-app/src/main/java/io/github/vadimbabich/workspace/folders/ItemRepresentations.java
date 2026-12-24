@@ -71,8 +71,20 @@ class ItemRepresentations {
       if (expectedTags.name(currentTag)) {
         return true;
       }
+
+      if (expectedTags.name(tagBeforeTheThumbnailOf(currentItem, view))) {
+        return true;
+      }
     }
 
     return false;
+  }
+
+  private String tagBeforeTheThumbnailOf(ReadItem currentItem, ItemView view) {
+    Item withoutItsThumbnail = NodePages.itemOf(currentItem, view);
+
+    withoutItsThumbnail.setThumbnail(null);
+
+    return tags.strongTagOf(withoutItsThumbnail);
   }
 }

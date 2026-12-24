@@ -224,7 +224,7 @@ class ListingPlanIT {
           JsonNode listedRows = scanAliased(plan, "node");
           String rowConditions = listedRows.path("Index Cond").asString("") + listedRows.path("Filter").asString("");
 
-          assertThat(rowConditions).as("plan %s", plan).contains("parent_id = $2");
+          assertThat(rowConditions).as("plan %s", plan).containsPattern("parent_id = \\$\\d+");
           assertThat(listedRows.path("Filter").asString("")).as("plan %s", plan).contains("<% name");
           assertThat(ListingOrder.CLOSEST_MATCH.indexName()).isEmpty();
         })

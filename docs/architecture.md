@@ -37,6 +37,7 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed; the application replaces an item's policies |
 | `version` | one immutable content state of a file, with the type detected in it; the newest sets the file's size, type and last change by trigger | the seed; the application adds one per upload and per copy |
 | `blob` | one stored object's key, SHA-256 and store tag, written once; several versions may share it | the seed; the application adds and deletes them |
+| `rendition` | a thumbnail of one version: pending, ready with a blob of its own, or failed for good | a trigger on `version` adds it; the application reports how it came out |
 | `audit.record` | one row per changed item or policy: who, in which request, which columns | triggers on `node` and `acl.access_policy` |
 | `operation` | a purge accepted with 202: who asked, for which item, and how it ended | the application |
 
@@ -44,10 +45,10 @@ Every table and foreign key carries `company_id`, so no row can point into anoth
 sets `deleted_at` and deletes nothing; items under a trashed folder get no access. Only a purge
 deletes rows.
 
-**Row security** on `node`, `acl.access_policy`, `version`, `blob` and `operation` shows the
-application role only the company its transaction sets, and nothing when none is set. It backs up
-the company predicate every statement still carries; it cannot stop code that runs arbitrary SQL.
-`company` and `app_user` are read before the company is known, so they have none.
+**Row security** on `node`, `acl.access_policy`, `version`, `blob`, `rendition` and `operation` shows the application role only the company its transaction sets, and nothing when
+none is set. It backs up the company predicate every statement still carries; it cannot stop code
+that runs arbitrary SQL. `company` and `app_user` are read before the company is known, so they have
+none.
 
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
@@ -144,8 +145,8 @@ folder to the top level.
 - **A copy** needs the level read on the file and write on the folder, checked before the insert
   and again after it, as for a creation. The folder's row is held; the file's is not, since
   nothing of it changes.
-- **What comes along:** the size, the content type, the media kind and the metadata, and one
-  version row for the blob row of the file's current version. No bytes are stored again. The
+- **What comes along:** the size, the content type, the media kind and the metadata, and
+  one version row for the blob row of the file's current version. No bytes are stored again. The
   copying user is its creator, its owner and the author of that version.
 - **What stays behind:** the earlier versions, the times, and the policies. The copy has no policy
   of its own, so its folder decides who sees it; a caller who could read the file only by the
@@ -153,7 +154,8 @@ folder to the top level.
 - **A folder is refused**, 422 `copy-of-a-folder`.
 
 `POST /folders/{id}/files?name=` uploads a new file, `PUT /files/{id}/content` a new version, and
-`GET /files/{id}/content` or `GET /files/{id}/versions/{versionId}/content` downloads one.
+`GET /files/{id}/content` or `GET /files/{id}/versions/{versionId}/content` downloads one;
+`GET /files/{id}/thumbnail` reads an image's thumbnail.
 
 - **The body is the file, in one request.** It passes to the store as it arrives and is never held
   whole: the store's client keeps at most 15 MiB of an upload, and an instance admits 16 uploads at once
@@ -163,8 +165,9 @@ folder to the top level.
   refusals come before the first byte. After the last one everything is checked again, with the
   folder's or the file's row held, and the rows are written.
 - **Bytes first, rows second.** A refusal after the bytes arrived deletes them. A database failure
-  or a client that goes away meanwhile does not, since the rows may have been committed all the same: that
-  can leave bytes no row names, never a row without bytes. Nothing looks for such bytes yet; a warning names their key.
+  or a client that goes away meanwhile does not, since the rows may have been committed all the
+  same: that can leave bytes no row names, never a row without bytes. A warning names their key, and
+  the sweep deletes them.
 - **A file holds 1 byte to 100 MB** (`workspace.uploads.max-size`). A declared length over it is refused at
   once, an undeclared one where it passes the limit. A sender silent for 30 s
   (`workspace.uploads.idle-timeout`) is given up; the store's own idle timeout, 20 s, must stay shorter.
@@ -188,6 +191,43 @@ folder to the top level.
 - **A client too slow for the store's idle timeout is cut off.** The store is read in steps of about 500 KB, and
   20 s without one end the download: measured, 25 KB/s was cut and 30 KB/s was not. The limit frees
   the slot of a client that stands still; the rest can be fetched with a range.
+- **A thumbnail is asked for by a row and made by a job.** A trigger adds a pending `rendition` for every
+  PNG, JPEG or GIF version, so an upload, a new version and a copy cannot differ. `ThumbnailSchedule`
+  (every `workspace.thumbnails.interval`, 10 s) draws the pending ones, one image at a time on an
+  instance and never in a request: decoding blocks and burns CPU, so `JdkThumbnails` does it on
+  `boundedElastic`. The PNG fits 256 by 256 and gets a blob of its own; a purge removes a file's
+  renditions before its versions, and their bytes go as any unused bytes do.
+- **A thumbnail read takes no download slot.** It is read whole from the store, then sent, so the store's
+  connection is held for milliseconds whatever the client does; a page of thumbnails cannot refuse a
+  download, nor standing downloads a thumbnail.
+- **The header decides before anything is decoded.** An image that declares more than
+  `workspace.thumbnails.max-pixels` (50 million) or a side over 65,535 pixels, a JPEG of more than
+  100 scans, one over `workspace.thumbnails.max-source-size` (25 MB) and one the JDK cannot read get
+  no thumbnail, for good. The side matters because a reader holds whole rows: a PNG of 257 KB and 33
+  million by 1 pixels took 796 MB of heap. The scans matter because each is a pass over the image
+  and costs a file ten bytes: 800 more took 15 s. They are counted segment by segment up to the
+  image's end, so neither metadata nor a film a phone appends is taken for scans. An attempt is
+  counted once the image is read and before it is drawn, so a drawing that kills the process is
+  begun three times and not for ever; so is one that ran out of heap, or whose thumbnail the
+  database did not take. A making that did not end within two minutes goes behind the others; a
+  decode cannot be stopped, so while it still goes on the instance begins no other. An image that
+  fails in a way not foreseen is logged at `ERROR` and goes behind the others too. A thumbnail the
+  store does not take, when it is away or every upload slot is taken, gives its attempt back. One
+  the store fails for or refuses is passed over, uncounted, and moved behind the company's other
+  pending images, so it is tried again without holding them up: expired keys look the same for every
+  image. Two such failures in a row end the company's turn, as the store is then taken to be away.
+  The others are decoded at reduced resolution: at the limit a JPEG took 0.1 s and 6 MB of heap, a
+  progressive one 1.2 s and about 150 MB outside the heap (one machine, one run); one without chroma
+  subsampling holds twice the coefficients. A progressive JPEG keeps them all whatever size it is
+  decoded to, up to six bytes a pixel, so it has a limit of its own,
+  `workspace.thumbnails.max-progressive-pixels` (16 million): at most about 100 MB beside the heap,
+  which a container must have.
+- **A listing joins the thumbnail of the newest version**, `current_rendition`, by a left outer join
+  with the kind and the status in the join, and reads it as an optional projection;
+  `hasThumbnail=true` makes the same join an inner one. The thumbnail is part of an item's ETag, so
+  a read shows it; an `If-Match` also takes the tag the item had without it, since a job added it
+  and no caller. It gives one row for an item, so nothing is made `distinct`: PostgreSQL refuses
+  that beside the name search's order, which sorts by an expression.
 - **The store** is reached only by the package `store`. A failure is 503 `content-store-unavailable`; the
   keys are the company's id and a random part, written only if new.
 
@@ -266,6 +306,30 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   holds back a copy being made, which then answers 404, and a store that fails keeps the row for the
   next run. A store that is away ends the run; one that refuses a single object does not, and a warning
   names the key.
+- **A sweep deletes what no row names** (`OrphanSweepSchedule`, every `workspace.sweep.interval`, 24
+  h). It lists the bucket and deletes the objects that have the application's key form, are older
+  than `workspace.sweep.grace-period` (7 days) and that no blob names, at most 1,000 a run. The
+  grace period covers an upload whose rows are not written yet, so it must be longer than the
+  longest upload, which is checked at start, and than the time between two backups. Any other key is
+  counted and left. Uploads in parts that a crash left unfinished are aborted at the same age, under
+  the application's keys only. Then the blobs' objects are asked for by `HEAD`, at most
+  `workspace.sweep.rows-checked-per-run` (50,000) a run: a missing or changed one is logged, unless
+  its row was purged meanwhile, and nothing is removed for it. A run goes on behind the last row the
+  run before checked and then from the first row, so a table larger than the limit is checked over
+  several runs. The place is kept in memory: after a restart the check begins at the first row. An
+  abort or a `HEAD` the store refuses for one key is logged with the key, and the sweep goes on. A
+  store that goes away during the check ends the check, not the run's report; the next run begins
+  with the row it ended at.
+- **Each scheduled job has a thread of its own** (`spring.task.scheduling.pool.size`). A job waits on its
+  thread until its run ends, and the sweep's `HEAD` for each blob takes long: on one thread it would hold
+  up the purges and the thumbnails meanwhile.
+- **The sweep takes the bucket for its database's alone.** Every deployment writes keys of the same form,
+  so the files of another database on the same bucket look like bytes no row names and are deleted once
+  older than the grace period, 1,000 a run. Nothing detects a shared bucket: a deployment that shares one
+  sets `workspace.sweep.enabled=false`.
+- **The sweep reads every company's keys** through `referenced_storage_key`, a view that runs as its
+  owner. Under row security the bytes of all companies but one would look unnamed. An advisory lock
+  lets one instance sweep at a time; its transaction, and one connection, last as long as the sweep.
 - **No check follows a purge**, as one follows a trash or a restore: nothing is left to judge, and
   while an item is in the trash nothing it is judged by can change but a policy.
 
@@ -360,9 +424,9 @@ never acts as no filter. The actuator keeps its own parameters.
 ### Filters
 
 Named filters joined by `and`: `sizeGte`, `sizeLte`, `createdFrom`/`modifiedFrom` (inclusive),
-`createdBefore`/`modifiedBefore` (exclusive), `mediaKind`, `contentType`, `contentTypePrefix`.
-Values of one list filter match any; `metadata` pairs must all hold. A folder has times but no size,
-kind or content type, so only the date filters match it.
+`createdBefore`/`modifiedBefore` (exclusive), `mediaKind`, `contentType`, `contentTypePrefix`,
+`hasThumbnail`. Values of one list filter match any; `metadata` pairs must all hold. A folder has
+times but no size, kind or content type, so only the date filters match it.
 
 Content types follow RFC 6838, are stored lower case and compare in either case. A filtered page
 seeks on its order's index, except under a content-type prefix, which scans and sorts the folder

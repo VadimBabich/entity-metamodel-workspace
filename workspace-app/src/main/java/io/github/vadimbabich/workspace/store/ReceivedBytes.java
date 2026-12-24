@@ -5,9 +5,7 @@ import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.HexFormat;
 import java.util.concurrent.TimeoutException;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.io.buffer.DataBuffer;
@@ -21,7 +19,7 @@ final class ReceivedBytes {
   private final long maxBytes;
   private final Duration idleTimeout;
   private final Duration timeLimit;
-  private final MessageDigest sha256 = newSha256();
+  private final MessageDigest sha256 = Sha256.newDigest();
   private final ByteArrayOutputStream firstBytes = new ByteArrayOutputStream();
 
   private long size;
@@ -67,7 +65,7 @@ final class ReceivedBytes {
 
   /** Ends the digest, so it is asked once. */
   String sha256() {
-    return HexFormat.of().formatHex(sha256.digest());
+    return Sha256.hexOf(sha256);
   }
 
   private Throwable remembered(Throwable failureOfTheBytes) {
@@ -109,13 +107,5 @@ final class ReceivedBytes {
     refusal.getBody().setProperty("maxBytes", maxBytes);
 
     return refusal;
-  }
-
-  private static MessageDigest newSha256() {
-    try {
-      return MessageDigest.getInstance("SHA-256");
-    } catch (NoSuchAlgorithmException absence) {
-      throw new IllegalStateException("every Java platform has SHA-256", absence);
-    }
   }
 }

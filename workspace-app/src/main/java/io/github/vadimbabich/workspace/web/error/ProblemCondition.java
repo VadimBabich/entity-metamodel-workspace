@@ -22,6 +22,7 @@ public enum ProblemCondition {
   PERMISSION_DENIED("permission-denied", HttpStatus.FORBIDDEN),
   ITEM_NOT_FOUND("item-not-found", HttpStatus.NOT_FOUND),
   CONTENT_MISSING("content-missing", HttpStatus.NOT_FOUND),
+  THUMBNAIL_NOT_FOUND("thumbnail-not-found", HttpStatus.NOT_FOUND),
   OPERATION_NOT_FOUND("operation-not-found", HttpStatus.NOT_FOUND),
   UPLOAD_STALLED("upload-stalled", HttpStatus.REQUEST_TIMEOUT),
   NAME_TAKEN("name-taken", HttpStatus.CONFLICT),

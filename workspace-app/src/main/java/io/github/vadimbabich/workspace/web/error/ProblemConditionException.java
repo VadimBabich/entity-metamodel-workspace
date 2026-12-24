@@ -24,6 +24,10 @@ public class ProblemConditionException extends ErrorResponseException {
     getBody().setType(condition.type());
   }
 
+  public boolean is(ProblemCondition condition) {
+    return condition.type().equals(getBody().getType());
+  }
+
   public static ProblemConditionException invalidAt(ProblemCondition condition, InvalidInput invalidPart) {
     ProblemConditionException refusal = new ProblemConditionException(condition);
 

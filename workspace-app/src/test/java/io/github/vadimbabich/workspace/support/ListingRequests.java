@@ -87,6 +87,10 @@ public final class ListingRequests {
     return "/api/v1/files/" + wireIdOf(fileId) + "/content";
   }
 
+  public static String thumbnailPath(long fileId) {
+    return "/api/v1/files/" + wireIdOf(fileId) + "/thumbnail";
+  }
+
   public static String contentPath(long fileId, long versionId) {
     return versionsPath(fileId) + "/" + wireIdOf(versionId) + "/content";
   }
