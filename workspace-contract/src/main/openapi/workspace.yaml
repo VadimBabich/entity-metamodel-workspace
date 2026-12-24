@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.32.0
+  version: 0.33.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -27,6 +27,8 @@ tags:
     description: What others have opened to the caller.
   - name: items
     description: One item, folder or file, by its id.
+  - name: policies
+    description: Who may do what with one item.
   - name: trash
     description: Trashed items, their return and their removal for good.
   - name: operations
@@ -505,6 +507,110 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/items/{itemId}/policies:
+    get:
+      tags: [policies]
+      operationId: getItemPolicies
+      security:
+        - bearerAuth: [assign]
+      x-spring-security-pre-authorize: "hasAuthority('assign')"
+      summary: Read the policies set on an item, folder or file.
+      description: >
+        Returns the policies set on this item itself, oldest first, to a caller who may set them:
+        capabilities.assign of the item tells. An item without policies of its own takes its access from the
+        nearest folder above that has some; those are not returned.
+        Requires the `assign` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item whose policies to read.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+      responses:
+        '200':
+          description: The item's own policies; none when it takes its access from a folder above.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemPolicies'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      tags: [policies]
+      operationId: replaceItemPolicies
+      security:
+        - bearerAuth: [assign]
+      x-spring-security-pre-authorize: "hasAuthority('assign')"
+      summary: Replace the policies set on an item, folder or file.
+      description: >
+        Sets the item's own policies to exactly the ones sent, in one step. A policy gives its level to the
+        callers who hold every attribute it names; a caller gets the highest level among the policies that match
+        them, and none when the item has policies and none matches. The item's policies replace the ones it took
+        from a folder above and are not merged with them; on a folder they hold for everything in it that has no
+        policies of its own. An empty list removes them, so the item takes its access from above again. No policy
+        lowers the owner of the item or of a folder above it.
+        A policy sent as it already is keeps who set it and when. The caller must still be able to set the item's
+        policies afterwards, so a caller who is not an owner keeps a policy that gives them assign.
+        Without If-Match the last replacement wins whole: one built from a list read earlier undoes what another
+        caller changed since, and gives back a policy they removed. With If-Match the replacement happens only
+        while the policies are as the caller read them. The response carries the new ETag.
+        Requires the `assign` role.
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          description: The item whose policies to replace.
+          schema:
+            $ref: '#/components/schemas/Identifier'
+        - $ref: '#/components/parameters/IfMatchPolicies'
+      requestBody:
+        required: true
+        description: All the policies the item is to have.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewItemPolicies'
+      responses:
+        '200':
+          description: The item's policies as replaced, as a read of them returns them.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemPolicies'
+        '400':
+          $ref: '#/components/responses/InvalidPolicies'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/ItemNotFound'
+        '412':
+          $ref: '#/components/responses/PoliciesChanged'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
   /api/v1/files/{fileId}/versions:
     get:
       tags: [items]
@@ -782,6 +888,16 @@ components:
       schema:
         type: string
         maxLength: 1024
+    IfMatchPolicies:
+      name: If-Match
+      in: header
+      required: false
+      description: >
+        ETags of this item's policies the caller holds; when none is current, the answer is 412 and nothing
+        changes. An asterisk asks only that the item exists.
+      schema:
+        type: string
+        maxLength: 1024
     Limit:
       name: limit
       in: query
@@ -976,6 +1092,12 @@ components:
         invalid-request: the body is missing, not JSON or off its schema, or the path's id is not an identifier; an
         unknown member is refused, and an entry of the body's errors list points at it, as a JSON pointer, in its
         pointer member. invalid-name: the name breaks a rule of ItemName the schema cannot state.
+    InvalidPolicies:
+      description: >
+        invalid-request: the body is missing, not JSON or off its schema, or the path's id is not an identifier; an
+        unknown member, such as an attribute policies cannot name, is refused, and so is a second policy for the
+        same attributes. An entry of the body's errors list points at either, as a JSON pointer, in its pointer
+        member. Nothing was changed.
     NameTaken:
       description: >
         name-taken: a live item of this name, regardless of case and Unicode form, is already there; nothing was
@@ -1014,6 +1136,10 @@ components:
       description: >
         precondition-failed: no ETag in If-Match is current, because the item or the caller's capabilities changed
         since it was read. Nothing was changed; read the item again.
+    PoliciesChanged:
+      description: >
+        precondition-failed: no ETag in If-Match is current, because the item's policies, or the name of a user
+        who set one, changed since they were read. Nothing was changed; read the policies again.
     UnsupportedMediaType:
       description: >
         The body's media type is not accepted; for a patch, the Accept-Patch header names the one that is.
@@ -1034,7 +1160,8 @@ components:
         permission-denied: the token lacks the operation's role, or the caller may see the item but not do this
         with it, or may not write at the top level or to the folder an item moves or returns to, or may not delete
         a live item inside the folder being trashed or removed for good, or any item inside the folder being moved,
-        or would no longer see the item after its move; the answer names no item.
+        or would no longer see the item after its move, or may not set the item's policies, or could no longer set
+        them once replaced; the answer names no item.
     ItemNotFound:
       description: >
         item-not-found: no item of the caller's company has this id, or it is trashed, below a trashed folder, of
@@ -1166,6 +1293,77 @@ components:
         assign:
           type: boolean
           description: The caller may set who may do what with this item.
+
+    AccessLevel:
+      type: string
+      description: >
+        What a policy gives. Each level includes the ones before it: NONE, LIST (see the item, and a folder's
+        children), READ, WRITE, DELETE, ASSIGN (delete, and set the item's policies). A caller's roles cap it.
+      enum: [NONE, LIST, READ, WRITE, DELETE, ASSIGN]
+
+    PolicyAttributes:
+      type: object
+      description: >
+        What a caller must hold for a policy to match them; every member named must match. Empty matches everyone
+        in the company. These members are all a policy can name.
+      additionalProperties: false
+      properties:
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: '^[^\u0000\uD800-\uDFFF]+$'
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonSetter(nulls = com.fasterxml.jackson.annotation.Nulls.FAIL)'
+          description: >
+            One user, by their subject at the identity provider. It is not checked against the users known here,
+            so a user who never signed in can be named. A NUL character and half a surrogate pair are refused, and
+            so is null: only a policy that leaves the member out is for everyone.
+
+    NewItemPolicy:
+      type: object
+      required: [attributes, level]
+      properties:
+        attributes:
+          $ref: '#/components/schemas/PolicyAttributes'
+        level:
+          $ref: '#/components/schemas/AccessLevel'
+
+    NewItemPolicies:
+      type: object
+      required: [policies]
+      properties:
+        policies:
+          type: array
+          maxItems: 100
+          description: At most one policy for each set of attributes.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonSetter(contentNulls = com.fasterxml.jackson.annotation.Nulls.FAIL)'
+          items:
+            $ref: '#/components/schemas/NewItemPolicy'
+
+    ItemPolicy:
+      type: object
+      required: [attributes, level, setAt]
+      properties:
+        attributes:
+          $ref: '#/components/schemas/PolicyAttributes'
+        level:
+          $ref: '#/components/schemas/AccessLevel'
+        setBy:
+          $ref: '#/components/schemas/Actor'
+          description: Who set the policy to this level; absent for one no user set.
+        setAt:
+          type: string
+          format: date-time
+          description: When the policy was set to this level.
+
+    ItemPolicies:
+      type: object
+      required: [policies]
+      properties:
+        policies:
+          type: array
+          items:
+            $ref: '#/components/schemas/ItemPolicy'
 
     Node:
       type: object

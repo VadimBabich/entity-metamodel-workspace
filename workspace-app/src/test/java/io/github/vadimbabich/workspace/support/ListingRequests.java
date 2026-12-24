@@ -46,6 +46,14 @@ public final class ListingRequests {
     return "/api/v1/items/" + wireIdOf(itemId);
   }
 
+  public static String policiesPath(long itemId) {
+    return policiesPath(wireIdOf(itemId));
+  }
+
+  public static String policiesPath(String wireItemId) {
+    return "/api/v1/items/" + wireItemId + "/policies";
+  }
+
   public static String restorationPath(long itemId) {
     return TRASH + "/" + wireIdOf(itemId) + "/restoration";
   }

@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.config;
 
+import io.github.vadimbabich.workspace.domain.RequiredAttributes;
 import io.github.vadimbabich.workspace.domain.UserMetadata;
 import io.r2dbc.postgresql.codec.Json;
 import io.r2dbc.spi.ConnectionFactory;
@@ -16,8 +17,8 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 // The application's one set of stored-value converters: Spring Boot backs off its own conversions bean for this one,
-// so a converter registered anywhere else is never used. Without the metadata converters the mapping would take the
-// metadata record for a nested entity, which R2DBC cannot read.
+// so a converter registered anywhere else is never used. Without its converters the mapping would take a record
+// stored as JSON for a nested entity, which R2DBC cannot read.
 @Configuration(proxyBeanMethods = false)
 class ConversionConfiguration {
 
@@ -33,7 +34,9 @@ class ConversionConfiguration {
     return R2dbcCustomConversions.of(
         dialect,
         JsonToUserMetadataConverter.INSTANCE,
-        UserMetadataToJsonConverter.INSTANCE);
+        UserMetadataToJsonConverter.INSTANCE,
+        JsonToRequiredAttributesConverter.INSTANCE,
+        RequiredAttributesToJsonConverter.INSTANCE);
   }
 
   @ReadingConverter
@@ -57,6 +60,30 @@ class ConversionConfiguration {
       String storedMetadata = STORED_JSON.writeValueAsString(metadata.pairs());
 
       return Json.of(storedMetadata);
+    }
+  }
+
+  @ReadingConverter
+  enum JsonToRequiredAttributesConverter implements Converter<Json, RequiredAttributes> {
+    INSTANCE;
+
+    @Override
+    public RequiredAttributes convert(Json storedAttributes) {
+      Map<String, String> pairs = STORED_JSON.readValue(storedAttributes.asString(), STRING_PAIRS);
+
+      return new RequiredAttributes(pairs);
+    }
+  }
+
+  @WritingConverter
+  enum RequiredAttributesToJsonConverter implements Converter<RequiredAttributes, Json> {
+    INSTANCE;
+
+    @Override
+    public Json convert(RequiredAttributes attributes) {
+      String storedAttributes = STORED_JSON.writeValueAsString(attributes.pairs());
+
+      return Json.of(storedAttributes);
     }
   }
 }

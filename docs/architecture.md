@@ -33,7 +33,7 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | `company` | one row per Keycloak organization; inserting one creates its root folder | the seed |
 | `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only | the seed; the application creates folders and renames, moves, trashes, restores and purges items |
 | `app_user` | one row per token `sub`, created on a caller's first request with an API role | the application |
-| `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed |
+| `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed; the application replaces an item's policies |
 | `version` | one immutable content state of a file; the newest sets the file's size and last change by trigger | the seed |
 | `blob` | one stored object's key, written once | the seed |
 | `audit.record` | one row per changed item or policy: who, in which request, which columns | triggers on `node` and `acl.access_policy` |
@@ -50,10 +50,11 @@ the company predicate every statement still carries; it cannot stop code that ru
 
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
-`node` its grants are by column: insert of what a new folder is made of, update of `name`,
-`parent_id`, `modified_by` and `deleted_at`. It cannot delete or hand over an item, nor create companies or
-versions, whose triggers write columns it may not. It holds nothing in the schema `audit`, not even
-usage.
+`node` its grants are by column: insert of what a new folder is made of, update of
+`name`, `parent_id`, `modified_by` and `deleted_at`. It cannot delete or hand over an item, nor create companies or
+versions, whose triggers write columns it may not. On `acl.access_policy` it inserts a policy without
+id or time, updates `level` and `set_by`, and deletes; a trigger refuses it any policy on a root,
+which is the company's default. It holds nothing in the schema `audit`, not even usage.
 
 ## Who sees what
 
@@ -108,6 +109,31 @@ folder to the top level.
   and cut a circle of folders off the tree. Moving a file takes no such lock. Creating a folder
   in another shares it, so that the depth it is judged by is not changed by a move meanwhile.
 
+`GET /items/{id}/policies` reads the policies set on the item itself, and `PUT` replaces them. Both
+need the role `assign` and the right to set the item's policies (`capabilities.assign`): who may
+set them may read them.
+
+- **The whole set in one request.** An item's own policies replace what it took from above and
+  are not merged with it. Set one at a time, the first would shut out everyone the next was to
+  admit.
+- **Only what differs is written.** Policies are told apart by their attributes. One sent as it
+  is keeps who set it and when; a new level is timed by trigger. So the audit trail gets one
+  record for each policy removed, changed or added.
+- **The caller is judged three times:** before anything is locked, once the item's row is held,
+  and after the replacement. The second is the one that counts when the request waited. The third
+  alone would miss a right withdrawn meanwhile, because the new policies may give the caller
+  assign. It refuses a replacement that takes the caller's own right, 403.
+- **Replacements of one item run one after the other**, each holding the item's row
+  (`for update`) and starting from what the one before left.
+- **A policy names everyone or one user**, by `subject`, stored as `sub`, the key the caller's
+  attributes carry. The subject is not checked against `app_user`: a user gets a row only with
+  their first request. `workspace.yaml` lists what a policy may name; anything else is 400. A
+  policy written by SQL with another attribute fails the read with 500: shown without it, it
+  would read as a policy for everyone.
+- **At most 100 policies on an item** through the API; SQL writers are not held to it.
+- **The company default** cannot be addressed: the root has no row in the permission view, so
+  its id is 404.
+
 `DELETE /items/{id}` moves an item to the trash, `GET /trash` lists what the caller may restore, and
 `POST /trash/{id}/restoration` returns an item to its folder under its name.
 
@@ -128,8 +154,8 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
 - **Purging by request:** an item below a trashed folder is 404 and goes with that folder. A folder
   answered 202, also one holding only trashed items, is removed by a job within seconds
   (`workspace.trash.accepted-purge-interval`, 2 s).
-- **The application deletes through one view.** It holds no delete on `node`, `version` or
-  `acl.access_policy`. Deleting a row of `purgeable_item`, which lists the items trashed by their
+- **The application deletes items through one view.** It holds no delete on `node` or `version`.
+  Deleting a row of `purgeable_item`, which lists the items trashed by their
   own mark, runs a trigger that removes the item with everything below it, its versions and its
   policies, in that one statement. The trigger locks the row and compares its mark first, so an item
   restored, or trashed anew, since the statement read it is left alone. It then locks everything
@@ -182,8 +208,10 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   one trashed with `force` at that moment takes the new item along unjudged.
 - **`If-Match` is optional.** Every update raises `node.revision` by trigger. A conditional rename
   compares the header with the current ETag, then updates only at the revision it read; a
-  conditional move compares it once it holds the item's row. A mismatch is 412
-  `precondition-failed`. Without the header, or with `*`, the change applies as is.
+  conditional move compares it once it holds the item's row. A replacement of policies compares
+  it with the tag of the policies, read once the item's row is held; that tag is not the item's. A
+  mismatch is 412 `precondition-failed`. Without the header, or with `*`, the change applies as
+  is.
 - **Times are the database's.** The `modified_at` of a rename or a move is set by trigger and never moves back; an
   application clock behind the database's would break `modified_at >= created_at`. The trash mark
   alone is the application's clock: no constraint compares it, and an update cannot send `now()`.

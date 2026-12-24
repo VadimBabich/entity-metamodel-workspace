@@ -25,6 +25,7 @@ public final class FixtureDatabase {
   public static final int LEVEL_READ = 2;
   public static final int LEVEL_WRITE = 3;
   public static final int LEVEL_DELETE = 4;
+  public static final int LEVEL_ASSIGN = 5;
 
   private static final Duration LONGEST_WAIT_FOR_AN_ANSWER = Duration.ofSeconds(30);
   private static final String RECORDED_CHANGES_FORGOTTEN = "delete from audit.record";
@@ -46,7 +47,6 @@ public final class FixtureDatabase {
     return migrationRoleClient.sql(statement);
   }
 
-  /** For a test that holds one transaction open beside another. */
   public Mono<Connection> openConnection() {
     return Mono.from(migrationRoleConnections.create());
   }

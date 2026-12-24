@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.config;
 
+import io.github.vadimbabich.workspace.contract.api.PoliciesApi;
 import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,6 +23,7 @@ class SecurityConfiguration {
 
   private static final String LOWEST_API_ROLE = "list";
   private static final String LOWEST_WRITING_ROLE = "write";
+  private static final String POLICY_SETTING_ROLE = "assign";
   private static final String API = "/api/**";
   private static final String[] API_DOCUMENTATION = {
       "/openapi/workspace.yaml", "/docs/index.html", "/docs/swagger-initializer.js",
@@ -29,9 +31,9 @@ class SecurityConfiguration {
       "/webjars/swagger-ui/swagger-ui.css"};
 
   // The chain also applies on the unpublished management port, so health, info and the scrape stay open by path.
-  // The API's lowest role is required before the caller is resolved, so a token without a role writes nothing;
-  // each operation's own role is checked on the generated interface. That check runs only after the body's media
-  // type was matched, so a changing method needs the writing role here too, or a caller without it gets 415, not 403.
+  // The API's lowest role is required before the caller is resolved, so a token without a role writes nothing.
+  // The generated interface checks each operation's role only after matching the body's media type, so the roles of
+  // changing operations are required here too: a caller without one would get 415, not 403.
   @Bean
   SecurityWebFilterChain apiSecurity(
       ServerHttpSecurity http,
@@ -69,6 +71,10 @@ class SecurityConfiguration {
     exchanges
         .pathMatchers(HttpMethod.HEAD, API)
         .hasAuthority(LOWEST_API_ROLE);
+
+    exchanges
+        .pathMatchers(HttpMethod.PUT, PoliciesApi.PATH_REPLACE_ITEM_POLICIES)
+        .hasAuthority(POLICY_SETTING_ROLE);
 
     exchanges
         .pathMatchers(API)

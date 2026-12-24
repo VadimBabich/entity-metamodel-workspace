@@ -1,13 +1,19 @@
 package io.github.vadimbabich.workspace.audit;
 
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_READ;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_WRITE;
 import static io.github.vadimbabich.workspace.support.ListingRequests.MERGE_PATCH;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.itemPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.policiesPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.wireIdOf;
 import static io.github.vadimbabich.workspace.support.RecordedChange.json;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
 import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
+import static io.github.vadimbabich.workspace.support.TestCallers.HEIDI;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
+import static io.github.vadimbabich.workspace.support.TestCallers.attributesOf;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.support.ClientTrace;
@@ -19,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.test.StepVerifier;
 import tools.jackson.databind.JsonNode;
@@ -107,6 +114,50 @@ class WrittenThroughTheApiIT {
 
     StepVerifier.create(RecordedChange.allIn(fixtures))
         .assertNext(recordedChanges -> assertThat(recordedChanges).containsExactly(move))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a replacement of policies is recorded once for each policy it removes, changes or adds, not for one kept")
+  void aReplacementOfPoliciesIsRecordedForEachPolicyItChanges() {
+    fixtures.run("update node set owner = '%s' where node_id = %d".formatted(ALICE, projects));
+    fixtures.writePolicy(projects, EVERYONE, LEVEL_READ);
+    fixtures.writePolicy(projects, attributesOf(HEIDI), LEVEL_WRITE);
+    fixtures.writePolicy(projects, attributesOf("sub-kept"), LEVEL_READ);
+    fixtures.forgetRecordedChanges();
+
+    client.mutateWith(alice()).put().uri(policiesPath(projects))
+        .header("traceparent", ClientTrace.TRACEPARENT)
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue("""
+            {"policies": [
+              {"attributes": {}, "level": "LIST"},
+              {"attributes": {"subject": "sub-kept"}, "level": "READ"},
+              {"attributes": {"subject": "sub-added"}, "level": "DELETE"}]}
+            """)
+        .exchange()
+        .expectStatus().isOk();
+
+    JsonNode heidisRemoved = json("""
+        {"attributes": {"old": {"sub": "sub-heidi"}, "new": null}, "level": {"old": 3, "new": null}}
+        """);
+    JsonNode everyonesLowered = json("{\"level\": {\"old\": 2, \"new\": 1}}");
+    JsonNode oneAdded = json("""
+        {"attributes": {"old": null, "new": {"sub": "sub-added"}}, "level": {"old": null, "new": 4}}
+        """);
+
+    StepVerifier.create(RecordedChange.allIn(fixtures))
+        .assertNext(recordedChanges -> {
+          assertThat(recordedChanges).extracting(RecordedChange::action).containsExactly("delete", "update", "create");
+          assertThat(recordedChanges).extracting(RecordedChange::changes)
+              .containsExactly(heidisRemoved, everyonesLowered, oneAdded);
+          assertThat(recordedChanges).allSatisfy(recordedChange -> {
+            assertThat(recordedChange.actor()).isEqualTo(ALICE);
+            assertThat(recordedChange.requestId()).isEqualTo(ClientTrace.TRACE_ID);
+            assertThat(recordedChange.subject()).isEqualTo("policy");
+            assertThat(recordedChange.itemId()).isEqualTo(projects);
+          });
+        })
         .verifyComplete();
   }
 }

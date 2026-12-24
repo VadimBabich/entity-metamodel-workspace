@@ -9,13 +9,13 @@ tags, permissions) built the way an adopter would build it: Spring Boot 4.2, Web
 PostgreSQL 19, an OpenAPI contract, Keycloak for identity. It is a demonstration, not a product, and
 is not published to any package registry.
 
-**Status:** the first cut's reads, and the first writes. Nine operations read the top-level
+**Status:** the first cut's reads, and the first writes. Ten operations read the top-level
 folders, a folder's children, everything below a folder, its folder tree, one item by id with an
-ETag, the items shared with the caller, a file's versions, the trash, and the state of a removal
-accepted for later. Six write: create a folder, in a folder or at the top level, rename or move an
-item, move it to the trash, restore it, and remove it for good; a job removes what was in the trash for
-30 days. A user sees and changes only their company's items
-that their role and the access policies allow. Listings filter, search and page with a signed keyset
+ETag, the policies set on an item, the items shared with the caller, a file's versions, the trash,
+and the state of a removal accepted for later. Seven write: create a folder, in a folder or at the
+top level, rename or move an item, replace an item's policies, move it to the trash,
+restore it, and remove it for good; a job removes what was in the trash for 30 days. A user
+sees and changes only their company's items that their role and the access policies allow. Listings filter, search and page with a signed keyset
 cursor.
 [What it does not do yet](#what-it-does-not-do-yet) lists the gaps.
 
@@ -105,6 +105,7 @@ What the first cut shows of the library, each backed by a test:
 | A join that also selects the joined entity | each item with its permission row |
 | One table joined twice by left outer join, read as an optional interface projection | creator and modifier from `app_user`, `NodeQueriesImpl.withActorNames`, `FolderListingIT` |
 | A schema-qualified view as an entity | `acl.node_permission` as `NodePermission` |
+| A schema-qualified table as an entity, its jsonb column a value type, listed with a left outer join | `acl.access_policy` as `AccessPolicy`, `AccessPolicyQueriesImpl`, `ItemPoliciesIT` |
 | A record as a DTO projection | a tree's folder as `FolderInTree`, `FolderTreeIT` |
 | A view over a recursive walk, read for one root through a join that binds a value | `acl.subtree_permission`, `PermissionConditions.permissionOfTheItemBelow`, `SubtreeListingIT` |
 | The raw door calling a database function as an `in` condition | the bounded tree, `TreeMembership`, `FolderTreeIT` |
@@ -143,10 +144,13 @@ docs/                 documentation and code styles
 
 ## What it does not do yet
 
-- **Few writes:** create a folder, rename, move, trash, restore and purge. No upload, download,
-  copy or policy operation; the demonstration files and policies come from the compose seed.
+- **Few writes:** create a folder, rename, move, trash, restore, purge and replace an
+  item's policies. No upload, download or copy; the demonstration files come from the compose
+  seed.
+- **A policy names everyone or one user.** No other attribute can be named yet, and the company's
+  default policy is the seed's.
 - **A purge removes a folder in one transaction**, under the database's 20 s limit for a statement:
-  a folder of 20,000 items takes under 1 s, after a check of the caller's level on every item
+  a folder of 20,000 items takes about 2 s, after a check of the caller's level on every item
   inside that takes about 20 ms. A folder too large for the limit fails and stays in the
   trash. Purging removes rows only: no bytes are stored yet, and blob rows are kept.
 - **A move of a folder checks the caller's level on every item inside, also in the trash:** 70 ms for
