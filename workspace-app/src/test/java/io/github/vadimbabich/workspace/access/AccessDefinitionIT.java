@@ -156,10 +156,13 @@ class AccessDefinitionIT {
       levelByRole.put(roleLevel, dataLevelOf(seen.get(folder.id())));
     }
 
+    Permission withRoleAssign = permissionsOf(company, caller("reader", ROLE_ASSIGN)).get(folder.id());
+    Permission withRoleDelete = permissionsOf(company, caller("reader", ROLE_DELETE)).get(folder.id());
+
     assertThat(levelByRole).containsExactly(Map.entry(0, 0), Map.entry(1, 1), Map.entry(2, 2), Map.entry(3, 3),
         Map.entry(4, 4), Map.entry(5, 4));
-    assertThat(permissionsOf(company, caller("reader", ROLE_ASSIGN)).get(folder.id()).canAssign()).isTrue();
-    assertThat(permissionsOf(company, caller("reader", ROLE_DELETE)).get(folder.id()).canAssign()).isFalse();
+    assertThat(withRoleAssign.canAssign()).isTrue();
+    assertThat(withRoleDelete.canAssign()).isFalse();
   }
 
   @Test
@@ -241,8 +244,11 @@ class AccessDefinitionIT {
 
     fixtures.run("update node set owner = 'u3' where node_id = " + folder.id());
 
-    assertThat(dataLevelOf(permissionsOf(company, caller("u1", ROLE_DELETE)).get(file.id()))).isEqualTo(4);
-    assertThat(dataLevelOf(permissionsOf(company, caller("u3", ROLE_DELETE)).get(file.id()))).isZero();
+    Permission formerOwner = permissionsOf(company, caller("u1", ROLE_DELETE)).get(file.id());
+    Permission newOwner = permissionsOf(company, caller("u3", ROLE_DELETE)).get(file.id());
+
+    assertThat(dataLevelOf(formerOwner)).isEqualTo(4);
+    assertThat(dataLevelOf(newOwner)).isZero();
   }
 
   @ParameterizedTest(name = "the owner''s row: {0}")

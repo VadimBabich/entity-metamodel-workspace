@@ -164,7 +164,9 @@ class FuzzySearchIT {
   @Test
   @DisplayName("walking the closest-first matches page by page returns each once, in order")
   void walkingTheClosestFirstMatchesReturnsEachOnceInOrder() {
-    assertThat(namesWalking(client, projectsChildren + "?q=report&limit=1", alice())).containsExactlyElementsOf(reportMatchesClosestFirst());
+    List<String> walkedMatches = namesWalking(client, projectsChildren + "?q=report&limit=1", alice());
+
+    assertThat(walkedMatches).containsExactlyElementsOf(reportMatchesClosestFirst());
   }
 
   @Test

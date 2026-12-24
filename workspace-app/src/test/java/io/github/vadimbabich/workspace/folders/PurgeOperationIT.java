@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.folders;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_DELETE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswer;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswerThat;
 import static io.github.vadimbabich.workspace.support.ListingRequests.TRASH;
 import static io.github.vadimbabich.workspace.support.ListingRequests.bodyAt;
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectProblem;
@@ -26,9 +27,10 @@ import io.github.vadimbabich.workspace.support.RecordedChange;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import io.r2dbc.spi.Connection;
 import java.net.URI;
-import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -37,6 +39,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -44,9 +47,12 @@ import reactor.test.StepVerifier;
 @DisplayName("The purge of a folder with content, accepted and done later")
 class PurgeOperationIT {
 
-  private static final int ITEMS_OF_A_LARGE_FOLDER = 20_000;
+  private static final int ITEMS_OF_A_LARGE_FOLDER = 4_000;
   private static final int SMALL_PURGES_BEFORE_THE_LARGE_ONE = 8;
-  private static final Duration A_LARGE_PURGE_IN_TIME = Duration.ofSeconds(7);
+  // Pages, not seconds: a busy machine makes a good plan slow, but it does not make it read more. A good plan reads
+  // about 32 for each item; one that reads the company for each item reads over 100 at this size.
+  private static final long MOST_PAGES_READ_PER_ITEM = 60;
+  private static final Pattern PAGES_READ = Pattern.compile("Buffers: shared hit=(\\d+)(?: read=(\\d+))?");
 
   @Autowired
   WebTestClient client;
@@ -84,6 +90,11 @@ class PurgeOperationIT {
   @AfterEach
   void letVersionsBeDeletedAgain() {
     fixtures.allowDeletingVersions();
+  }
+
+  @AfterEach
+  void letTheDatabaseAnalyzeItemsAgain() {
+    fixtures.run("alter table node reset (autovacuum_enabled)");
   }
 
   @Test
@@ -248,26 +259,25 @@ class PurgeOperationIT {
   }
 
   @Test
-  @DisplayName("a folder of 20,000 items is removed well inside the 20 seconds the database gives one statement")
-  void aLargeFolderIsRemovedInTime() {
-    fixtures.run("""
-        insert into node (company_id, parent_id, created_by, owner, kind_rank, name)
-        select 1, %d, 'seed', 'seed', 1, 'bulk-' || n || '.txt'
-        from generate_series(1, %d) n
-        """.formatted(archive, ITEMS_OF_A_LARGE_FOLDER));
-    String operationId = acceptedPurgeOf(archive);
+  @DisplayName("a large purge reads few pages per item, also on the statistics of an almost empty company")
+  void aLargePurgeReadsFewPagesPerItemOnStaleStatistics() {
+    fixtures.seedAcme();
+    keepTheStatisticsOfNow();
+    fixtures.insertChildren(fixtures.rootOf(ACME), "kind_rank, name", "(0, 'Projects')");
+    projects = fixtures.idOf(ACME, "Projects");
+    long largeFolder = trashedFolderHolding("large", ITEMS_OF_A_LARGE_FOLDER);
 
-    StepVerifier.create(schedule.purgeAcceptedItems())
-        .expectComplete()
-        .verify(Duration.ofSeconds(10));
+    Mono<Long> pagesRead = Mono.usingWhen(
+        fixtures.openConnection(), session -> pagesReadPurgingIn(session, largeFolder), FixtureDatabase::close);
 
-    assertThat(stateOf(operationId)).isEqualTo(OperationState.SUCCEEDED);
-    assertThat(fixtures.rowsOf("node where name like 'bulk-%'")).isZero();
+    expectAnswerThat(pagesRead, PurgeOperationIT::areFewForALargeFolder);
+    assertThat(fixtures.rowsOf("node where name = 'large' or name like 'file-%'")).isZero();
   }
 
   @Test
-  @DisplayName("a session that removed small folders before removes a large one in time as well")
-  void aSessionThatRemovedSmallFoldersRemovesALargeOneInTime() {
+  @DisplayName("a session that removed small folders before reads few pages per item of a large one as well")
+  void aSessionThatRemovedSmallFoldersReadsFewPagesPerItemOfALargeOne() {
+    keepTheStatisticsOfNow();
     Connection session = Objects.requireNonNull(fixtures.openConnection().block());
 
     for (int round = 0; round < SMALL_PURGES_BEFORE_THE_LARGE_ONE; round++) {
@@ -277,11 +287,10 @@ class PurgeOperationIT {
     }
 
     long largeFolder = trashedFolderHolding("large", ITEMS_OF_A_LARGE_FOLDER);
+    Mono<Long> pagesRead = pagesReadPurgingIn(session, largeFolder)
+        .flatMap(pages -> FixtureDatabase.close(session).thenReturn(pages));
 
-    StepVerifier.create(purgedIn(session, largeFolder).then(FixtureDatabase.close(session)))
-        .expectComplete()
-        .verify(A_LARGE_PURGE_IN_TIME);
-
+    expectAnswerThat(pagesRead, PurgeOperationIT::areFewForALargeFolder);
     assertThat(fixtures.rowsOf("node where node_id = " + largeFolder)).isZero();
   }
 
@@ -357,6 +366,41 @@ class PurgeOperationIT {
 
   private static Mono<Void> purgedIn(Connection session, long folder) {
     return FixtureDatabase.execute(session, "delete from purgeable_item where node_id = " + folder);
+  }
+
+  /** An automatic analysis during the test would replace the statistics the test is about. */
+  private void keepTheStatisticsOfNow() {
+    fixtures.run("alter table node set (autovacuum_enabled = false)");
+    fixtures.run("analyze node");
+  }
+
+  /** Counts the pages of the trigger's statements and of the foreign-key checks they fire too. */
+  private static Mono<Long> pagesReadPurgingIn(Connection session, long folder) {
+    String explainedPurge = """
+        explain (analyze, buffers, costs off, timing off)
+        delete from purgeable_item where node_id = %d
+        """.formatted(folder);
+
+    return Flux.from(session.createStatement(explainedPurge).execute())
+        .concatMap(result -> result.map(row -> Objects.requireNonNull(row.get(0, String.class))))
+        .collectList()
+        .map(planLines -> pagesReadIn(String.join("\n", planLines)));
+  }
+
+  private static long pagesReadIn(String plan) {
+    Matcher wholeStatement = PAGES_READ.matcher(plan);
+    assertThat(wholeStatement.find()).as(plan).isTrue();
+
+    long foundInMemory = Long.parseLong(wholeStatement.group(1));
+    String readFromDisk = Objects.requireNonNullElse(wholeStatement.group(2), "0");
+
+    return foundInMemory + Long.parseLong(readFromDisk);
+  }
+
+  private static void areFewForALargeFolder(long pagesRead) {
+    assertThat(pagesRead / ITEMS_OF_A_LARGE_FOLDER)
+        .as("pages read per item")
+        .isBetween(1L, MOST_PAGES_READ_PER_ITEM);
   }
 
   private String acceptedPurgeOf(long itemId) {

@@ -64,20 +64,25 @@ class ListingCursorsTest {
   void aCursorReusedForAnotherQueryIsRefusedAsSuch() {
     String cursor = cursors.cursorAfter(CHILDREN, ANCHOR);
 
-    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY, CALLER + 1, new ChildrenOf(7), BY_NAME, ListingFilters.NONE), cursor),
-        "cursor-of-another-query");
-    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY + 1, CALLER, new ChildrenOf(7), BY_NAME, ListingFilters.NONE), cursor),
-        "cursor-of-another-query");
-    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY, CALLER, new ChildrenOf(8), BY_NAME, ListingFilters.NONE), cursor),
-        "cursor-of-another-query");
-    expectRefusal(() -> cursors.anchorOf(new ListingQuery(COMPANY, CALLER, new TopLevel(), BY_NAME, ListingFilters.NONE), cursor),
-        "cursor-of-another-query");
-    expectRefusal(() -> cursors.anchorOf(
-            new ListingQuery(COMPANY, CALLER, new ChildrenOf(7), ListingOrder.SIZE_ASCENDING, ListingFilters.NONE), cursor),
-        "cursor-of-another-query");
-    expectRefusal(() -> cursors.anchorOf(
-            new ListingQuery(COMPANY, CALLER, new ChildrenOf(7), BY_NAME, onlyFilesOfAtLeastTenBytes()), cursor),
-        "cursor-of-another-query");
+    ListingQuery ofAnotherCaller =
+        new ListingQuery(COMPANY, CALLER + 1, new ChildrenOf(7), BY_NAME, ListingFilters.NONE);
+    ListingQuery ofAnotherCompany =
+        new ListingQuery(COMPANY + 1, CALLER, new ChildrenOf(7), BY_NAME, ListingFilters.NONE);
+    ListingQuery ofAnotherFolder =
+        new ListingQuery(COMPANY, CALLER, new ChildrenOf(8), BY_NAME, ListingFilters.NONE);
+    ListingQuery ofTheTopLevel =
+        new ListingQuery(COMPANY, CALLER, new TopLevel(), BY_NAME, ListingFilters.NONE);
+    ListingQuery inAnotherOrder =
+        new ListingQuery(COMPANY, CALLER, new ChildrenOf(7), ListingOrder.SIZE_ASCENDING, ListingFilters.NONE);
+    ListingQuery withAnotherFilter =
+        new ListingQuery(COMPANY, CALLER, new ChildrenOf(7), BY_NAME, onlyFilesOfAtLeastTenBytes());
+
+    expectRefusal(() -> cursors.anchorOf(ofAnotherCaller, cursor), "cursor-of-another-query");
+    expectRefusal(() -> cursors.anchorOf(ofAnotherCompany, cursor), "cursor-of-another-query");
+    expectRefusal(() -> cursors.anchorOf(ofAnotherFolder, cursor), "cursor-of-another-query");
+    expectRefusal(() -> cursors.anchorOf(ofTheTopLevel, cursor), "cursor-of-another-query");
+    expectRefusal(() -> cursors.anchorOf(inAnotherOrder, cursor), "cursor-of-another-query");
+    expectRefusal(() -> cursors.anchorOf(withAnotherFilter, cursor), "cursor-of-another-query");
   }
 
   @Test
