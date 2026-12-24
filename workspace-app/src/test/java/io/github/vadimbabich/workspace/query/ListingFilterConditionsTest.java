@@ -145,6 +145,47 @@ class ListingFilterConditionsTest {
     assertThat(statement.values()).containsExactly((short) 1, 100L, "image/%", "text/%");
   }
 
+  @Test
+  @DisplayName("every tag asked for is its own subquery on the item, the name bound and folded by the database")
+  void everyTagAskedForIsItsOwnSubquery() {
+    RenderedStatement statement = rendered(filteredBy(new TagFilter(List.of("Urgent", "Paid"), List.of(), false)));
+
+    assertThat(statement.sql()).containsSubsequence(
+        READABLE_SQL, "exists (", "carried.node_id = \"node\".\"node_id\"", "node_name_key($1::text)",
+        " AND ", "exists (", "node_name_key($2::text)");
+    assertThat(statement.sql()).containsOnlyOnce(READABLE_SQL);
+    assertThat(statement.values()).containsExactly("Paid", "Urgent");
+  }
+
+  @Test
+  @DisplayName("any of several tags is one condition in parentheses, so the or cannot widen past the listing's and")
+  void anyOfSeveralTagsIsOneConditionInParentheses() {
+    TagFilter keptAndUrgentOrPaid = new TagFilter(List.of("Kept"), List.of("Urgent", "Paid"), false);
+
+    RenderedStatement statement = rendered(filteredBy(keptAndUrgentOrPaid));
+
+    assertThat(statement.sql()).containsSubsequence(
+        READABLE_SQL, "node_name_key($1::text)", " AND ((", "node_name_key($2::text)", ") OR (",
+        "node_name_key($3::text)");
+    assertThat(statement.sql()).endsWith("))");
+    assertThat(statement.values()).containsExactly("Kept", "Paid", "Urgent");
+  }
+
+  @Test
+  @DisplayName("untagged asks that the item has no link at all, and that the caller may read it")
+  void untaggedAsksThatTheItemHasNoLink() {
+    RenderedStatement statement = rendered(filteredBy(new TagFilter(List.of(), List.of(), true)));
+
+    assertThat(statement.sql()).containsSubsequence(READABLE_SQL, "not exists (", "from item_tag carried");
+    assertThat(statement.sql()).doesNotContain("node_name_key");
+    assertThat(statement.values()).isEmpty();
+  }
+
+  private static ListingFilters filteredBy(TagFilter tags) {
+    return new ListingFilters(
+        null, null, null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), false, tags);
+  }
+
   private static R2dbcMappingContext mappingContextKnowingMetadata() {
     R2dbcMappingContext mappingContext = new R2dbcMappingContext();
     mappingContext.setSimpleTypeHolder(new SimpleTypeHolder(Set.of(UserMetadata.class), R2dbcSimpleTypeHolder.HOLDER));

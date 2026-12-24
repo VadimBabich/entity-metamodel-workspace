@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
 import java.util.List;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class ListingFiltersTest {
@@ -51,5 +52,45 @@ class ListingFiltersTest {
         .extracting(ListingFilters::canonicalForm)
         .doesNotContain(unfiltered)
         .doesNotHaveDuplicates();
+  }
+
+  @Test
+  void eachTagFilterChangesTheCanonicalForm() {
+    List<ListingFilters> eachTagFilterAlone = List.of(
+        ListingFilters.NONE,
+        filteredBy(new TagFilter(List.of("Urgent"), List.of(), false)),
+        filteredBy(new TagFilter(List.of(), List.of("Urgent"), false)),
+        filteredBy(new TagFilter(List.of("Urgent", "Paid"), List.of(), false)),
+        filteredBy(new TagFilter(List.of("Urgent"), List.of("Paid"), false)),
+        filteredBy(new TagFilter(List.of(), List.of(), true)));
+
+    assertThat(eachTagFilterAlone)
+        .extracting(ListingFilters::canonicalForm)
+        .doesNotHaveDuplicates();
+  }
+
+  @Test
+  void theSameTagsInAnotherOrderOrRepeatedBindTheSameCursor() {
+    ListingFilters urgentThenPaid = filteredBy(
+        new TagFilter(List.of("Urgent", "Paid", "Urgent"), List.of("b", "a"), false));
+    ListingFilters paidThenUrgent = filteredBy(
+        new TagFilter(List.of("Paid", "Urgent"), List.of("a", "b", "a"), false));
+
+    assertThat(urgentThenPaid.canonicalForm()).isEqualTo(paidThenUrgent.canonicalForm());
+  }
+
+  @Test
+  @DisplayName("filters without tags keep the canonical form they had before tags, so their cursors stay good")
+  void filtersWithoutTagsKeepTheirCanonicalForm() {
+    ListingFilters bySize = new ListingFilters(
+        1L, null, null, null, null, null, List.of(), List.of(), List.of(), null, List.of());
+
+    assertThat(bySize.canonicalForm()).isEqualTo("sizeGte:1#1;");
+    assertThat(ListingFilters.NONE.canonicalForm()).isEmpty();
+  }
+
+  private static ListingFilters filteredBy(TagFilter tags) {
+    return new ListingFilters(
+        null, null, null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), false, tags);
   }
 }

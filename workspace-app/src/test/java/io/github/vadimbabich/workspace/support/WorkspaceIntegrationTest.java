@@ -22,7 +22,9 @@ import org.springframework.context.annotation.Import;
     "spring.security.oauth2.resourceserver.jwt.audiences=" + TestTokens.AUDIENCE,
     "workspace.listing.cursor-key=workspace-cursor-key-for-integration-tests-only",
     "workspace.security-events.unauthenticated-lines-per-minute=1000000",
-    "workspace.jobs.scheduled=false"})
+    "workspace.jobs.scheduled=false",
+    "workspace.tags.per-item=5",
+    "workspace.tags.per-company=12"})
 @AutoConfigureWebTestClient
 @AutoConfigureTracing
 @Import({TestDatabase.class, TestStore.class, TestTokens.class, FailingEndpoints.class})

@@ -21,7 +21,8 @@ public record ListingFilters(
     List<String> contentTypePrefixes,
     @Nullable String searchText,
     List<MetadataPair> metadataPairs,
-    boolean withThumbnailOnly) {
+    boolean withThumbnailOnly,
+    TagFilter tags) {
 
   public static final ListingFilters NONE =
       new ListingFilters(null, null, null, null, null, null, List.of(), List.of(), List.of(), null, List.of());
@@ -40,7 +41,7 @@ public record ListingFilters(
       List<MetadataPair> metadataPairs) {
     this(
         sizeAtLeast, sizeAtMost, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKindCodes, contentTypes,
-        contentTypePrefixes, searchText, metadataPairs, false);
+        contentTypePrefixes, searchText, metadataPairs, false, TagFilter.NONE);
   }
 
   public ListingFilters {
@@ -73,6 +74,13 @@ public record ListingFilters(
 
     if (withThumbnailOnly) {
       appendField(canonical, "hasThumbnail", true);
+    }
+
+    appendList(canonical, "tag", tags.allOf());
+    appendList(canonical, "tagAny", tags.anyOf());
+
+    if (tags.untagged()) {
+      appendField(canonical, "untagged", true);
     }
 
     return canonical.toString();

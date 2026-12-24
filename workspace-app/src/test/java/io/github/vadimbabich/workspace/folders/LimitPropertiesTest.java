@@ -43,6 +43,34 @@ class LimitPropertiesTest {
   }
 
   @Test
+  @DisplayName("a tag's name, an item's tags and a company's tags each have a limit of at least one, within "
+      + "what the contract takes")
+  void theLimitsOfTagsAreAtLeastOneAndWithinTheContract() {
+    TagProperties unconfigured = new Binder(new MapConfigurationPropertySource())
+        .bindOrCreate("workspace.tags", TagProperties.class);
+
+    assertThat(unconfigured).isEqualTo(new TagProperties(64, 20, 10_000));
+    assertThat(new TagProperties(1, 1, 1)).isEqualTo(new TagProperties(1, 1, 1));
+    assertThat(new TagProperties(255, 100, Integer.MAX_VALUE).perCompany()).isEqualTo(Integer.MAX_VALUE);
+
+    assertThatThrownBy(() -> new TagProperties(0, 20, 10_000))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.tags.name-length");
+    assertThatThrownBy(() -> new TagProperties(256, 20, 10_000))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.tags.name-length");
+    assertThatThrownBy(() -> new TagProperties(64, 0, 10_000))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.tags.per-item");
+    assertThatThrownBy(() -> new TagProperties(64, 101, 10_000))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.tags.per-item");
+    assertThatThrownBy(() -> new TagProperties(64, 20, 0))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("workspace.tags.per-company");
+  }
+
+  @Test
   @DisplayName("the trash keeps an item for some time, 30 days by default, and a purge job handles at least one")
   void theTrashKeepsAnItemForSomeTimeAndAJobHandlesAtLeastOne() {
     TrashProperties unconfigured = new Binder(new MapConfigurationPropertySource())

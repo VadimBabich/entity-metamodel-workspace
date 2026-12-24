@@ -8,6 +8,10 @@ public final class ProblemTypes {
   public static final String INVALID_REQUEST = BASE + "invalid-request";
   public static final String INVALID_NAME = BASE + "invalid-name";
   public static final String FOLDER_TOO_DEEP = BASE + "folder-too-deep";
+  public static final String TAG_NAME_TOO_LONG = BASE + "tag-name-too-long";
+  public static final String TOO_MANY_TAGS_ON_ITEM = BASE + "too-many-tags-on-item";
+  public static final String TOO_MANY_TAGS_IN_COMPANY = BASE + "too-many-tags-in-company";
+  public static final String TAGS_BUSY = BASE + "tags-busy";
   public static final String FILE_AT_TOP_LEVEL = BASE + "file-at-top-level";
   public static final String COPY_OF_A_FOLDER = BASE + "copy-of-a-folder";
   public static final String NEW_OWNER_UNSUITABLE = BASE + "new-owner-unsuitable";

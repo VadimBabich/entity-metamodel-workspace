@@ -148,6 +148,8 @@ class DatabaseRolesIT {
             "public.folder_height SELECT",
             "public.inactive_user DELETE",
             "public.inactive_user SELECT",
+            "public.item_tag DELETE",
+            "public.item_tag SELECT",
             "public.node SELECT",
             "public.node_depth SELECT",
             "public.operation DELETE",
@@ -156,6 +158,7 @@ class DatabaseRolesIT {
             "public.purgeable_item SELECT",
             "public.referenced_storage_key SELECT",
             "public.rendition SELECT",
+            "public.tag SELECT",
             "public.unused_blob SELECT",
             "public.version SELECT"))
         .verifyComplete();

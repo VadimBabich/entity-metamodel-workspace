@@ -37,17 +37,19 @@ Keys take the Elastic Common Schema name where one exists, and keep one meaning 
 
 ## Server errors
 
-Every 5xx writes one line with `error.type`, `error.message`, `error.code` and a stack trace that starts at the
-root cause. The line is `ERROR`, or `WARN` when the server sheds load at capacity. A refusal made on purpose (at
-capacity, or with the identity provider unavailable) has no stack trace. Messages and paths are cut at 1,000
-characters and stack traces at 4,000, so a line stays under Docker's 16 KiB split.
+Every 5xx writes one line with `error.type`, `error.message`, `error.code` and a stack trace that
+starts at the root cause. The line is `ERROR`, or `WARN` when the server sheds load at capacity or a
+company's tags are busy. A refusal made on purpose (those two, or with the identity provider
+unavailable) has no stack trace. Messages and paths are cut at 1,000 characters and stack traces at
+4,000, so a line stays under Docker's 16 KiB split.
 
 ## Purge jobs
 
-An item a purge job cannot remove writes one `ERROR` line with `companyId`, `nodeId`, `error.type` and
-`error.message`; for a purge a caller asked for, also `operationId`. The item stays in the trash. A
-purge a caller asked for that met a deadlock or lost its connection writes the same keys at `WARN`: the next run tries it
-again. A removal that succeeds writes no line: the audit trail records it.
+An item a purge job cannot remove writes one `ERROR` line with `companyId`, `nodeId`, `error.type`
+and `error.message`; for a purge a caller asked for, also `operationId`. The item stays in the
+trash. A purge that met a deadlock, lost its connection or did not get the company's tags in time
+writes the same keys at `WARN`: the next run tries it again. A removal that succeeds writes no line:
+the audit trail records it.
 
 ## Security events
 
