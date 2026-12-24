@@ -41,12 +41,13 @@ class ContractTest {
   private static final String API_ID = "55c74d5c-1319-4efe-91fa-ecdd7d7159ba";
   private static final Set<String> SEARCH_PARAMETERS = Set.of(
       "sort", "q", "sizeGte", "sizeLte", "createdFrom", "createdBefore", "modifiedFrom", "modifiedBefore",
-      "mediaKind", "contentType", "contentTypePrefix", "metadata");
+      "mediaKind", "contentType", "contentTypePrefix", "metadata", "hasThumbnail", "tag", "tagAny", "untagged");
 
   // A purge removes at once, or accepts the work for later. Content is served whole, or the range asked for.
   private static final Map<String, Integer> SUCCESSES_OF_AN_OPERATION = Map.of(
       "purgeItem", 2, "getFileContent", 2, "getVersionContent", 2);
   private static final Set<String> READS_OF_CONTENT = Set.of("getFileContent", "getVersionContent");
+  private static final String READ_OF_A_THUMBNAIL = "getFileThumbnail";
   private static final Set<String> WRITES_OF_CONTENT = Set.of("uploadFile", "replaceFileContent");
 
   private static final Map<?, ?> CONTRACT_DOCUMENT = ContractDocument.document();
@@ -74,9 +75,15 @@ class ContractTest {
         "put /api/v1/items/{itemId}/policies",
         "put /api/v1/items/{itemId}/owner",
         "post /api/v1/items/{itemId}/copies",
+        "get /api/v1/items/{itemId}/tags",
+        "post /api/v1/items/{itemId}/tags",
+        "put /api/v1/items/{itemId}/tags",
+        "delete /api/v1/items/{itemId}/tags/{tagId}",
+        "get /api/v1/tags",
         "post /api/v1/folders/{folderId}/files",
         "get /api/v1/files/{fileId}/content",
         "put /api/v1/files/{fileId}/content",
+        "get /api/v1/files/{fileId}/thumbnail",
         "get /api/v1/files/{fileId}/versions",
         "get /api/v1/files/{fileId}/versions/{versionId}/content",
         "get /api/v1/trash",
@@ -110,8 +117,14 @@ class ContractTest {
     for (Operation operation : ContractDocument.operations()) {
       Set<Object> expectedMediaTypes = Set.of("application/json");
 
-      if (READS_OF_CONTENT.contains(textOf(operation.definition().get("operationId")))) {
+      String operationId = textOf(operation.definition().get("operationId"));
+
+      if (READS_OF_CONTENT.contains(operationId)) {
         expectedMediaTypes = Set.of("*/*");
+      }
+
+      if (READ_OF_A_THUMBNAIL.equals(operationId)) {
+        expectedMediaTypes = Set.of("image/png");
       }
 
       Map<?, ?> responses = mapOf(operation.definition().get("responses"));
@@ -214,10 +227,10 @@ class ContractTest {
 
   @Test
   void everyBodyThatNamesAUserNamesThemAsAPolicyDoes() {
-    Map<?, ?> subjectOfAPolicy = mapOf(mapOf(mapOf(schemas().get("PolicyAttributes")).get("properties")).get("subject"));
+    Map<?, ?> subjectOfAPolicy = subjectPropertyOf("PolicyAttributes");
 
     for (String bodyNamingAUser : List.of("UserStatusChange", "NewOwner")) {
-      Map<?, ?> subjectOfTheBody = mapOf(mapOf(mapOf(schemas().get(bodyNamingAUser)).get("properties")).get("subject"));
+      Map<?, ?> subjectOfTheBody = subjectPropertyOf(bodyNamingAUser);
 
       for (String bound : List.of("type", "minLength", "maxLength", "pattern")) {
         assertThat(subjectOfTheBody.get(bound))
@@ -226,6 +239,13 @@ class ContractTest {
             .isEqualTo(subjectOfAPolicy.get(bound));
       }
     }
+  }
+
+  private static Map<?, ?> subjectPropertyOf(String schemaName) {
+    Map<?, ?> schema = mapOf(schemas().get(schemaName));
+    Map<?, ?> properties = mapOf(schema.get("properties"));
+
+    return mapOf(properties.get("subject"));
   }
 
   @Test
@@ -392,7 +412,8 @@ class ContractTest {
 
   @Test
   void anItemsVersionIsAnIdentifier() {
-    Map<?, ?> itemOwnMembers = mapOf(listOf(mapOf(schemas().get("Item")).get("allOf")).get(1));
+    Map<?, ?> itemSchema = mapOf(schemas().get("Item"));
+    Map<?, ?> itemOwnMembers = mapOf(listOf(itemSchema.get("allOf")).get(1));
     Map<?, ?> version = mapOf(mapOf(itemOwnMembers.get("properties")).get("version"));
 
     assertThat(entriesOf(version)).containsEntry("$ref", IDENTIFIER_REFERENCE);
@@ -410,10 +431,12 @@ class ContractTest {
 
   @Test
   void noIdentifierDescriptionCallsItANumber() {
+    Map<?, ?> sharedResponses = mapOf(mapOf(CONTRACT_DOCUMENT.get("components")).get("responses"));
+    Map<?, ?> itemNotFound = mapOf(sharedResponses.get("ItemNotFound"));
+
     List<String> descriptions = new ArrayList<>();
     descriptions.add(textOf(identifierSchema().get("description")));
-    descriptions.add(textOf(mapOf(mapOf(mapOf(CONTRACT_DOCUMENT.get("components")).get("responses"))
-        .get("ItemNotFound")).get("description")));
+    descriptions.add(textOf(itemNotFound.get("description")));
 
     for (Operation operation : ContractDocument.operations()) {
       for (Map<?, ?> parameter : parametersOf(operation)) {
@@ -423,7 +446,7 @@ class ContractTest {
       }
     }
 
-    assertThat(descriptions).hasSize(22).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
+    assertThat(descriptions).hasSize(28).allSatisfy(description -> assertThat(description.toLowerCase(Locale.ROOT))
         .doesNotContain("number", "integer", "numeric"));
   }
 

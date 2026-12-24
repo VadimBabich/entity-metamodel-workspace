@@ -22,13 +22,16 @@ class ItemCopyService {
   private final VersionRepository versions;
   private final ItemService items;
   private final WritableFolders writableFolders;
+  private final TagService tags;
 
   ItemCopyService(
-      NodeRepository nodes, VersionRepository versions, ItemService items, WritableFolders writableFolders) {
+      NodeRepository nodes, VersionRepository versions, ItemService items, WritableFolders writableFolders,
+      TagService tags) {
     this.nodes = nodes;
     this.versions = versions;
     this.items = items;
     this.writableFolders = writableFolders;
+    this.tags = tags;
   }
 
   // The folder's row is held as a creation holds it, so a trash of that folder and the copy never miss each other.
@@ -81,7 +84,8 @@ class ItemCopyService {
     Mono<Long> insertedCopyId = nodes.insertCopyOf(sourceFile, requested.folderId(), name, caller.sub());
 
     return NameRefusals.translated(insertedCopyId, requested.folderId(), name)
-        .delayUntil(copyId -> givenTheCurrentContentOf(sourceFile, copyId, caller));
+        .delayUntil(copyId -> givenTheCurrentContentOf(sourceFile, copyId, caller))
+        .delayUntil(copyId -> tags.carryOver(caller, idOf(sourceFile), copyId));
   }
 
   // Nothing for a file without a version, which only a writer in SQL leaves behind.

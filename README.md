@@ -9,9 +9,9 @@ PostgreSQL 19 and Keycloak, built contract first from an OpenAPI document. It is
 a product, and is not published to any package registry.
 
 **Status:** folders and files can be listed, searched, created, uploaded, downloaded, versioned,
-copied, moved, renamed, trashed, restored and purged, under access policies set per item. An
+tagged, copied, moved, renamed, trashed, restored and purged, under access policies set per item. An
 administrator can mark a user who left as inactive, and a stand-in can then hand that user's items to
-someone else. Tags are not there yet; see [What it does not do yet](#what-it-does-not-do-yet).
+someone else. See [What it does not do yet](#what-it-does-not-do-yet).
 
 ## Run it
 
@@ -135,8 +135,17 @@ Reasons and measurements not given here are in [docs/architecture.md](docs/archi
 - Nothing scans contents. There are no quotas and no general rate limit: one user can take all 16
   upload or 32 download slots of an instance.
 - A download slower than about 30 KB/s can break off; the client fetches the rest with a range.
-- Contents are served sandboxed, but from the API's own origin. There are no thumbnails.
-- An upload interrupted between storing and recording can leave bytes behind; nothing looks for them.
+- Contents are served sandboxed, but from the API's own origin.
+- Only PNG, JPEG and GIF images get a thumbnail, in one size, some seconds after the upload. A photo
+  is not turned by its EXIF orientation. An image over 50 million pixels,
+  65,535 pixels on a side or 25 MB gets none, nor a progressive JPEG over 16 million pixels.
+- An upload interrupted between storing and recording can leave bytes behind; a daily sweep deletes
+  them after seven days. After the database was restored from a backup, start with
+  `workspace.sweep.enabled=false` until store and database agree, or the sweep deletes what the
+  backup does not know.
+- A bucket belongs to one database. A second deployment on the same bucket, such as a staging copy
+  with its own database, must run with `workspace.sweep.enabled=false`: its sweep takes the first
+  one's files for bytes nobody names and deletes them.
 - The seeded files have no bytes: their download answers 404 `content-missing`.
 
 **Access**
@@ -165,7 +174,10 @@ Reasons and measurements not given here are in [docs/architecture.md](docs/archi
 
 **Other**
 
-- No tags, no copy of a folder, no export or import, and no browser UI beyond Swagger UI.
+- No copy of a folder, no export or import, and no browser UI beyond Swagger UI.
+- Every user of a company sees the names of all its tags, also of tags on items they may not see.
+  Nobody renames a tag: it is removed from each item and set anew.
+- A tag filter reads every child of its folder when few of them match.
 - Paging takes no snapshot: an item renamed or moved between pages may be skipped or listed twice.
 - Names that differ only in look-alike letters, such as a Latin and a Cyrillic `A`, are different.
 

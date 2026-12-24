@@ -42,8 +42,8 @@ class FoldersController implements FoldersApi {
     this.representations = representations;
   }
 
-  @InitBinder("metadata")
-  void bindEachMetadataPairWhole(WebDataBinder binder) {
+  @InitBinder({"metadata", "tag", "tagAny"})
+  void bindEachValueWhole(WebDataBinder binder) {
     binder.registerCustomEditor(List.class, new WholeQueryValues());
   }
 
@@ -55,11 +55,12 @@ class FoldersController implements FoldersApi {
       @Nullable OffsetDateTime modifiedFrom, @Nullable OffsetDateTime modifiedBefore,
       @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
       @Nullable List<@Nullable String> contentTypePrefix, @Nullable List<@Nullable String> metadata,
-      Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+      @Nullable Boolean hasThumbnail, @Nullable List<@Nullable String> tag, @Nullable List<@Nullable String> tagAny,
+      @Nullable Boolean untagged, Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
     ListingOrder order = RequestedOrders.orderOf(sort, q);
     ListingFilters filters = new RequestedFilters(
         q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
-        contentTypePrefix, metadata)
+        contentTypePrefix, metadata, hasThumbnail, tag, tagAny, untagged)
         .toListingFilters();
 
     return Caller.current()
@@ -76,12 +77,13 @@ class FoldersController implements FoldersApi {
       @Nullable OffsetDateTime modifiedFrom, @Nullable OffsetDateTime modifiedBefore,
       @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
       @Nullable List<@Nullable String> contentTypePrefix, @Nullable List<@Nullable String> metadata,
-      Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+      @Nullable Boolean hasThumbnail, @Nullable List<@Nullable String> tag, @Nullable List<@Nullable String> tagAny,
+      @Nullable Boolean untagged, Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
     long storedFolderId = WireIdentifiers.storedIdOf(folderId);
     ListingOrder order = RequestedOrders.orderOf(sort, q);
     ListingFilters filters = new RequestedFilters(
         q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
-        contentTypePrefix, metadata)
+        contentTypePrefix, metadata, hasThumbnail, tag, tagAny, untagged)
         .toListingFilters();
 
     return Caller.current()
@@ -98,12 +100,13 @@ class FoldersController implements FoldersApi {
       @Nullable OffsetDateTime modifiedFrom, @Nullable OffsetDateTime modifiedBefore,
       @Nullable List<@Nullable MediaKind> mediaKind, @Nullable List<@Nullable String> contentType,
       @Nullable List<@Nullable String> contentTypePrefix, @Nullable List<@Nullable String> metadata,
-      Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
+      @Nullable Boolean hasThumbnail, @Nullable List<@Nullable String> tag, @Nullable List<@Nullable String> tagAny,
+      @Nullable Boolean untagged, Integer limit, @Nullable String cursor, ServerWebExchange exchange) {
     long storedFolderId = WireIdentifiers.storedIdOf(folderId);
     ListingOrder order = RequestedOrders.orderOf(sort, q);
     ListingFilters filters = new RequestedFilters(
         q, sizeGte, sizeLte, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKind, contentType,
-        contentTypePrefix, metadata)
+        contentTypePrefix, metadata, hasThumbnail, tag, tagAny, untagged)
         .toListingFilters();
 
     return Caller.current()
@@ -162,8 +165,7 @@ class FoldersController implements FoldersApi {
     return new FolderTree(folders, boundedTree.truncated());
   }
 
-  // Spring splits a lone query value on commas when it binds a list. A metadata value may hold commas, so each value
-  // stays whole; repeating the parameter is how a request names several pairs.
+  // Spring splits a lone query value on commas when it binds a list; a metadata value or a tag's name may hold one.
   private static final class WholeQueryValues extends PropertyEditorSupport {
 
     @Override

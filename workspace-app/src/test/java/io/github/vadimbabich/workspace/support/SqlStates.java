@@ -14,6 +14,7 @@ public final class SqlStates {
   public static final String UNIQUE_VIOLATION = "23505";
   public static final String CHECK_VIOLATION = "23514";
   public static final String DEADLOCK_DETECTED = "40P01";
+  public static final String LOCK_NOT_AVAILABLE = "55P03";
   public static final String RAISED_EXCEPTION = "P0001";
   public static final String CHANGE_WITHOUT_AN_ACTOR = "AU001";
 

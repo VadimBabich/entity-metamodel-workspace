@@ -89,6 +89,15 @@ class ContentController implements ContentApi {
         .flatMap(content -> downloads.sent(content, exchange));
   }
 
+  @Override
+  public Mono<Void> getFileThumbnail(String fileId, @Nullable String ifNoneMatch, ServerWebExchange exchange) {
+    long storedFileId = WireIdentifiers.storedIdOf(fileId);
+
+    return Caller.current()
+        .flatMap(caller -> items.thumbnailOf(caller, storedFileId))
+        .flatMap(thumbnail -> downloads.sent(thumbnail, exchange));
+  }
+
   private static FileVersion withItsTag(VersionEntry newVersion, ServerWebExchange exchange) {
     FileVersion fileVersion = VersionPages.fileVersionOf(newVersion);
 

@@ -22,6 +22,7 @@ public enum ProblemCondition {
   PERMISSION_DENIED("permission-denied", HttpStatus.FORBIDDEN),
   ITEM_NOT_FOUND("item-not-found", HttpStatus.NOT_FOUND),
   CONTENT_MISSING("content-missing", HttpStatus.NOT_FOUND),
+  THUMBNAIL_NOT_FOUND("thumbnail-not-found", HttpStatus.NOT_FOUND),
   OPERATION_NOT_FOUND("operation-not-found", HttpStatus.NOT_FOUND),
   UPLOAD_STALLED("upload-stalled", HttpStatus.REQUEST_TIMEOUT),
   NAME_TAKEN("name-taken", HttpStatus.CONFLICT),
@@ -35,10 +36,14 @@ public enum ProblemCondition {
   FILE_AT_TOP_LEVEL("file-at-top-level", HttpStatus.UNPROCESSABLE_CONTENT),
   COPY_OF_A_FOLDER("copy-of-a-folder", HttpStatus.UNPROCESSABLE_CONTENT),
   NEW_OWNER_UNSUITABLE("new-owner-unsuitable", HttpStatus.UNPROCESSABLE_CONTENT),
+  TAG_NAME_TOO_LONG("tag-name-too-long", HttpStatus.UNPROCESSABLE_CONTENT),
+  TOO_MANY_TAGS_ON_ITEM("too-many-tags-on-item", HttpStatus.UNPROCESSABLE_CONTENT),
+  TOO_MANY_TAGS_IN_COMPANY("too-many-tags-in-company", HttpStatus.UNPROCESSABLE_CONTENT),
   TOO_MANY_SUBTREE_READS("too-many-subtree-reads", HttpStatus.TOO_MANY_REQUESTS),
   SUBTREE_READS_AT_CAPACITY("subtree-reads-at-capacity", HttpStatus.SERVICE_UNAVAILABLE),
   TOO_MANY_SHARED_ITEM_READS("too-many-shared-item-reads", HttpStatus.TOO_MANY_REQUESTS),
   SHARED_ITEM_READS_AT_CAPACITY("shared-item-reads-at-capacity", HttpStatus.SERVICE_UNAVAILABLE),
+  TAGS_BUSY("tags-busy", HttpStatus.SERVICE_UNAVAILABLE),
   CONTENT_STORE_UNAVAILABLE("content-store-unavailable", HttpStatus.SERVICE_UNAVAILABLE),
   IDENTITY_PROVIDER_UNAVAILABLE("identity-provider-unavailable", HttpStatus.SERVICE_UNAVAILABLE);
 
@@ -83,7 +88,7 @@ public enum ProblemCondition {
   }
 
   boolean shedsLoad() {
-    return this == SUBTREE_READS_AT_CAPACITY || this == SHARED_ITEM_READS_AT_CAPACITY;
+    return this == SUBTREE_READS_AT_CAPACITY || this == SHARED_ITEM_READS_AT_CAPACITY || this == TAGS_BUSY;
   }
 
   boolean omitsStackTrace() {

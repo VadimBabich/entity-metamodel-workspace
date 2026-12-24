@@ -156,7 +156,8 @@ public final class FixtureDatabase {
   /** The audit records go last: the truncation of an audited table writes one. */
   public Mono<Void> deleteAllRows() {
     Mono<Void> tablesEmptied = migrationRoleClient.sql("""
-            truncate operation, version, blob, acl.access_policy, inactive_user, app_user, node, company restart identity
+            truncate operation, item_tag, tag, rendition, version, blob, acl.access_policy, inactive_user, app_user, node,
+              company restart identity
             """)
         .then();
     Mono<Void> recordsForgotten = migrationRoleClient.sql(RECORDED_CHANGES_FORGOTTEN).then();

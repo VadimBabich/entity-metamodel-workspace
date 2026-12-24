@@ -20,11 +20,14 @@ class ItemService {
 
   private final NodeRepository nodes;
   private final VersionRepository versions;
+  private final RenditionRepository renditions;
   private final LiveItems liveItems;
 
-  ItemService(NodeRepository nodes, VersionRepository versions, LiveItems liveItems) {
+  ItemService(
+      NodeRepository nodes, VersionRepository versions, RenditionRepository renditions, LiveItems liveItems) {
     this.nodes = nodes;
     this.versions = versions;
+    this.renditions = renditions;
     this.liveItems = liveItems;
   }
 
@@ -53,6 +56,14 @@ class ItemService {
     return liveItems.visibleItemOrNotFound(caller, fileId)
         .flatMap(ItemService::readableFileOrRefused)
         .flatMap(file -> served(file, versions.contentOf(caller.companyId(), fileId, versionId)));
+  }
+
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  Mono<ServedThumbnail> thumbnailOf(Caller caller, long fileId) {
+    return liveItems.visibleItemOrNotFound(caller, fileId)
+        .flatMap(ItemService::readableFileOrRefused)
+        .flatMap(_ -> renditions.currentThumbnailOf(caller.companyId(), fileId))
+        .switchIfEmpty(refused(ProblemCondition.THUMBNAIL_NOT_FOUND));
   }
 
   private static Mono<ServedContent> served(Node file, Mono<VersionContent> versionContent) {

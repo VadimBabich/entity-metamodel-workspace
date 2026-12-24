@@ -57,6 +57,6 @@ class ItemWriteServiceTest {
     CallerCapabilities mayWrite = mock(CallerCapabilities.class);
     when(mayWrite.canWrite()).thenReturn(true);
 
-    return new VisibleNode(folder, mayWrite, Optional.empty(), Optional.empty());
+    return new VisibleNode(folder, mayWrite, Optional.empty(), Optional.empty(), Optional.empty());
   }
 }

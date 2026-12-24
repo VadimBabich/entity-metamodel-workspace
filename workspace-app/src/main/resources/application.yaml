@@ -6,6 +6,12 @@ spring:
     context-propagation: auto
   messages:
     fallback-to-system-locale: false
+  # One for each @Scheduled method: a job waits on its thread until its run ends, so with fewer a long run of one
+  # job holds up the others (ScheduledJobsTest).
+  task:
+    scheduling:
+      pool:
+        size: 5
   # Refused, not ignored: a misspelt member would silently ask for less than the client meant.
   jackson:
     deserialization:

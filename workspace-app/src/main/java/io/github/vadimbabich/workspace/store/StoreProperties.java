@@ -23,13 +23,15 @@ record StoreProperties(
     @DefaultValue("50") int connections,
     @DefaultValue("16") int uploadsAtOnce,
     @DefaultValue("32") int downloadsAtOnce,
-    @DefaultValue("5s") Duration retryAfter) {
+    @DefaultValue("5s") Duration retryAfter,
+    @DefaultValue("1000") int listingPageSize) {
 
   static final String PREFIX = "workspace.store";
 
   StoreProperties {
     requirePositive("uploads-at-once", uploadsAtOnce);
     requirePositive("downloads-at-once", downloadsAtOnce);
+    requirePositive("listing-page-size", listingPageSize);
 
     if (connections <= uploadsAtOnce + downloadsAtOnce) {
       throw new IllegalStateException(PREFIX + ".connections must be more than uploads-at-once and downloads-at-once"

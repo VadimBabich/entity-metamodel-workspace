@@ -5,5 +5,9 @@ import io.github.vadimbabich.workspace.domain.Node;
 import java.util.Optional;
 
 record VisibleNode(
-    Node node, CallerCapabilities capabilities, Optional<ActorName> creator, Optional<ActorName> modifier) {
+    Node node,
+    CallerCapabilities capabilities,
+    Optional<ActorName> creator,
+    Optional<ActorName> modifier,
+    Optional<ThumbnailDimensions> thumbnail) {
 }

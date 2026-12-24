@@ -36,7 +36,8 @@ public final class QueryPreviewLog implements AutoCloseable {
 
     for (ILoggingEvent event : previews.events()) {
       if (event.getLoggerName().endsWith(FRAGMENT_LOGGER_SUFFIX)) {
-        recordedPreviews.add(QueryPreview.parse(LogCapture.keyValueOf(event, "sqlPreview")));
+        String sqlPreview = LogCapture.keyValueOf(event, "sqlPreview");
+        recordedPreviews.add(QueryPreview.parse(sqlPreview));
       }
     }
 
@@ -58,7 +59,9 @@ public final class QueryPreviewLog implements AutoCloseable {
         throw new AssertionError("no SELECT statement in the preview: " + preview);
       }
 
-      return new QueryPreview(statement, List.copyOf(lines.subList(1, lines.size())));
+      List<String> bindingLines = List.copyOf(lines.subList(1, lines.size()));
+
+      return new QueryPreview(statement, bindingLines);
     }
 
     public List<String> bindingLinesShowingAValue() {

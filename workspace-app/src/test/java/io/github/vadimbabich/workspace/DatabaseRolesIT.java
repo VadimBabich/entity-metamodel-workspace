@@ -142,16 +142,23 @@ class DatabaseRolesIT {
             "public.company SELECT",
             "public.company_trash_age SELECT",
             "public.company_with_pending_operation SELECT",
+            "public.company_with_pending_rendition SELECT",
             "public.company_with_unused_blob SELECT",
+            "public.current_rendition SELECT",
             "public.folder_height SELECT",
             "public.inactive_user DELETE",
             "public.inactive_user SELECT",
+            "public.item_tag DELETE",
+            "public.item_tag SELECT",
             "public.node SELECT",
             "public.node_depth SELECT",
             "public.operation DELETE",
             "public.operation SELECT",
             "public.purgeable_item DELETE",
             "public.purgeable_item SELECT",
+            "public.referenced_storage_key SELECT",
+            "public.rendition SELECT",
+            "public.tag SELECT",
             "public.unused_blob SELECT",
             "public.version SELECT"))
         .verifyComplete();
@@ -245,6 +252,27 @@ class DatabaseRolesIT {
             "INSERT sha256",
             "INSERT storage_key",
             "INSERT stored_etag"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("the application reports how a rendition came out, and neither adds nor removes one")
+  void theApplicationRoleWritesOnlyTheOutcomeOfARendition() {
+    Mono<List<String>> columnPrivileges = relationNamesOf("""
+        select privilege_type || ' ' || column_name
+        from information_schema.column_privileges
+        where grantee = '%s' and table_schema = 'public' and table_name = 'rendition' and privilege_type <> 'SELECT'
+        order by 1
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(columnPrivileges)
+        .assertNext(privileges -> assertThat(privileges).containsExactly(
+            "UPDATE attempts",
+            "UPDATE blob_id",
+            "UPDATE height",
+            "UPDATE queued_at",
+            "UPDATE status",
+            "UPDATE width"))
         .verifyComplete();
   }
 

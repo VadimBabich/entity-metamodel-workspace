@@ -37,17 +37,19 @@ Keys take the Elastic Common Schema name where one exists, and keep one meaning 
 
 ## Server errors
 
-Every 5xx writes one line with `error.type`, `error.message`, `error.code` and a stack trace that starts at the
-root cause. The line is `ERROR`, or `WARN` when the server sheds load at capacity. A refusal made on purpose (at
-capacity, or with the identity provider unavailable) has no stack trace. Messages and paths are cut at 1,000
-characters and stack traces at 4,000, so a line stays under Docker's 16 KiB split.
+Every 5xx writes one line with `error.type`, `error.message`, `error.code` and a stack trace that
+starts at the root cause. The line is `ERROR`, or `WARN` when the server sheds load at capacity or a
+company's tags are busy. A refusal made on purpose (those two, or with the identity provider
+unavailable) has no stack trace. Messages and paths are cut at 1,000 characters and stack traces at
+4,000, so a line stays under Docker's 16 KiB split.
 
 ## Purge jobs
 
-An item a purge job cannot remove writes one `ERROR` line with `companyId`, `nodeId`, `error.type` and
-`error.message`; for a purge a caller asked for, also `operationId`. The item stays in the trash. A
-purge a caller asked for that met a deadlock or lost its connection writes the same keys at `WARN`: the next run tries it
-again. A removal that succeeds writes no line: the audit trail records it.
+An item a purge job cannot remove writes one `ERROR` line with `companyId`, `nodeId`, `error.type`
+and `error.message`; for a purge a caller asked for, also `operationId`. The item stays in the
+trash. A purge that met a deadlock, lost its connection or did not get the company's tags in time
+writes the same keys at `WARN`: the next run tries it again. A removal that succeeds writes no line:
+the audit trail records it.
 
 ## Security events
 
@@ -74,11 +76,16 @@ framework is named by one word, never by the framework's message.
 |---|---|
 | `queryName` | the repository query a `query` line belongs to |
 | `sqlPreview` | the statement with every bound value redacted, then one line per binding |
-| `companyId` | the company a query reads for, or whose item a purge job could not remove |
+| `companyId` | the company a query reads for, or whose item or image a job could not handle |
 | `nodeId` | the item read by id, or the one a purge job could not remove |
+| `versionId` | the version of an image that gets no thumbnail, or whose thumbnail could not be recorded |
 | `operationId` | the operation read by id, or the accepted purge that failed |
 | `folderId` | the folder a query reads below, or checks the caller may list |
 | `storageKey` | the store's key of a file's bytes that are missing, left behind, or could not be deleted |
+| `deletedObjects` | how many objects no row names a sweep deleted |
+| `foreignObjects` | how many objects a sweep left because the application did not make them |
+| `abortedUploads` | how many unfinished uploads in parts a sweep aborted |
+| `rowsWithoutTheirBytes` | how many rows a sweep found whose bytes are missing from the store or were changed there |
 | `depth` | how many levels below that folder are read |
 | `scope` | the listing a page belongs to: top level, a folder's children, a subtree, or shared items |
 | `limit` | the most rows a listing page asks for |
@@ -89,7 +96,7 @@ framework is named by one word, never by the framework's message.
 | `http.response.status_code` | the status of a server error response |
 | `event.action` | the security event, see the table above |
 | `event.outcome` | always `failure` |
-| `event.reason` | `no bearer token`, `expired`, `claims`, `invalid`, or the application's own reason (such as `the user is disabled`); on a `heldBackLines` line, the share: `no bearer token` or `refused token` |
+| `event.reason` | `no bearer token`, `expired`, `claims`, `invalid`, or the application's own reason (such as `the user is disabled`); on a thumbnail line, why the image gets none: `too-many-pixels`, `side-too-long`, `too-many-scans`, `unreadable`, `source-too-large`, `content-missing` or `attempts-used-up`; on a sweep's line about a row, `content-missing`, `content-changed` or `content-refused`; on a `heldBackLines` line, the share: `no bearer token` or `refused token` |
 | `heldBackLines` | lines of one share that an earlier minute dropped |
 | `user.id` | the token's subject when the request carried a valid token; absent when a web filter raises the 400 or 403, which the application does not do |
 | `url.path` | the path of a refused authorization, without its query string |

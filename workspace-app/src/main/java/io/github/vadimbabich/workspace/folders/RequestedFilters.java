@@ -3,6 +3,7 @@ package io.github.vadimbabich.workspace.folders;
 import io.github.vadimbabich.workspace.contract.model.MediaKind;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.MetadataPair;
+import io.github.vadimbabich.workspace.query.TagFilter;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.time.Instant;
@@ -24,7 +25,13 @@ record RequestedFilters(
     @Nullable List<@Nullable MediaKind> mediaKinds,
     @Nullable List<@Nullable String> contentTypes,
     @Nullable List<@Nullable String> contentTypePrefixes,
-    @Nullable List<@Nullable String> metadata) {
+    @Nullable List<@Nullable String> metadata,
+    @Nullable Boolean hasThumbnail,
+    @Nullable List<@Nullable String> tagsAllOf,
+    @Nullable List<@Nullable String> tagsAnyOf,
+    @Nullable Boolean untagged) {
+
+  private static final int ANY_LENGTH = Integer.MAX_VALUE;
 
   ListingFilters toListingFilters() {
     return new ListingFilters(
@@ -38,7 +45,50 @@ record RequestedFilters(
         lowerCased(contentTypes),
         lowerCased(contentTypePrefixes),
         searchText,
-        metadataPairs());
+        metadataPairs(),
+        withThumbnailOnly(),
+        tagFilter());
+  }
+
+  // Untagged beside a tag would match nothing, so it is refused.
+  private TagFilter tagFilter() {
+    List<String> allOf = tagNames(tagsAllOf);
+    List<String> anyOf = tagNames(tagsAnyOf);
+    boolean withoutTags = isAskedFor(untagged);
+
+    if (withoutTags && !(allOf.isEmpty() && anyOf.isEmpty())) {
+      throw new ProblemConditionException(ProblemCondition.INVALID_REQUEST);
+    }
+
+    return new TagFilter(allOf, anyOf, withoutTags);
+  }
+
+  // A name longer than a tag's may be is no mistake here: it matches nothing.
+  private static List<String> tagNames(@Nullable List<@Nullable String> requestedNames) {
+    List<String> names = new ArrayList<>();
+
+    for (String requestedName : givenElementsOf(requestedNames)) {
+      names.add(TagName.typed(requestedName, ANY_LENGTH).text());
+    }
+
+    return List.copyOf(names);
+  }
+
+  private boolean withThumbnailOnly() {
+    return isAskedFor(hasThumbnail);
+  }
+
+  // "false" would read as the opposite filter, which does not exist.
+  private static boolean isAskedFor(@Nullable Boolean flag) {
+    if (flag == null) {
+      return false;
+    }
+
+    if (!flag) {
+      throw new ProblemConditionException(ProblemCondition.INVALID_REQUEST);
+    }
+
+    return true;
   }
 
   // A filter that was not given stays null: that is how ListingFilters tells an absent filter from a given one.

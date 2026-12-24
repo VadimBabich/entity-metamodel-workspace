@@ -47,7 +47,7 @@ class PurgeService {
     Mono<Boolean> purged = nodes.purgeIfTrashedAt(
         caller.companyId(), trashedItem.nodeId(), trashedItem.trashedAt());
 
-    return confirmedOr(purged, ProblemCondition.ITEM_NOT_FOUND)
+    return confirmedOr(BusyTags.refusedWhileBusy(purged), ProblemCondition.ITEM_NOT_FOUND)
         .then(Mono.empty());
   }
 }

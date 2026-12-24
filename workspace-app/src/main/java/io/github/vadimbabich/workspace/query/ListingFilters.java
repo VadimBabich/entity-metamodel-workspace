@@ -20,10 +20,29 @@ public record ListingFilters(
     List<String> contentTypes,
     List<String> contentTypePrefixes,
     @Nullable String searchText,
-    List<MetadataPair> metadataPairs) {
+    List<MetadataPair> metadataPairs,
+    boolean withThumbnailOnly,
+    TagFilter tags) {
 
   public static final ListingFilters NONE =
       new ListingFilters(null, null, null, null, null, null, List.of(), List.of(), List.of(), null, List.of());
+
+  public ListingFilters(
+      @Nullable Long sizeAtLeast,
+      @Nullable Long sizeAtMost,
+      @Nullable Instant createdFrom,
+      @Nullable Instant createdBefore,
+      @Nullable Instant modifiedFrom,
+      @Nullable Instant modifiedBefore,
+      List<Short> mediaKindCodes,
+      List<String> contentTypes,
+      List<String> contentTypePrefixes,
+      @Nullable String searchText,
+      List<MetadataPair> metadataPairs) {
+    this(
+        sizeAtLeast, sizeAtMost, createdFrom, createdBefore, modifiedFrom, modifiedBefore, mediaKindCodes, contentTypes,
+        contentTypePrefixes, searchText, metadataPairs, false, TagFilter.NONE);
+  }
 
   public ListingFilters {
     mediaKindCodes = distinctAndSorted(mediaKindCodes);
@@ -52,6 +71,17 @@ public record ListingFilters(
     appendList(canonical, "contentTypePrefix", contentTypePrefixes);
     appendField(canonical, "q", searchText);
     appendList(canonical, "metadata", metadataKeysThenValues());
+
+    if (withThumbnailOnly) {
+      appendField(canonical, "hasThumbnail", true);
+    }
+
+    appendList(canonical, "tag", tags.allOf());
+    appendList(canonical, "tagAny", tags.anyOf());
+
+    if (tags.untagged()) {
+      appendField(canonical, "untagged", true);
+    }
 
     return canonical.toString();
   }

@@ -1,14 +1,20 @@
 package io.github.vadimbabich.workspace.folders;
 
 import static io.github.vadimbabich.workspace.support.SqlStates.DEADLOCK_DETECTED;
+import static io.github.vadimbabich.workspace.support.SqlStates.LOCK_NOT_AVAILABLE;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
 import io.github.vadimbabich.workspace.domain.Operation;
+import io.github.vadimbabich.workspace.domain.PurgeableItem;
 import io.github.vadimbabich.workspace.operations.OperationService;
+import io.github.vadimbabich.workspace.support.LogCapture;
 import io.r2dbc.postgresql.api.ErrorDetails;
 import io.r2dbc.postgresql.api.PostgresqlException;
 import io.r2dbc.postgresql.message.backend.Field;
@@ -19,6 +25,8 @@ import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.transaction.TransactionSystemException;
 import reactor.core.publisher.Mono;
@@ -53,12 +61,13 @@ class TrashPurgeScheduleTest {
     verify(sweep).companiesHoldingTrashOlderThan(SECOND_RUN.minus(RETENTION));
   }
 
-  @Test
-  @DisplayName("an accepted purge stays pending when the deadlock lies below more than one wrapping exception")
-  void anAcceptedPurgeStaysPendingWhenTheDeadlockIsWrappedTwice() {
+  @ParameterizedTest
+  @ValueSource(strings = {DEADLOCK_DETECTED, LOCK_NOT_AVAILABLE})
+  @DisplayName("an accepted purge stays pending when a deadlock or a lock not had in time lies below two wrappers")
+  void anAcceptedPurgeStaysPendingWhenTheInterruptionIsWrappedTwice(String sqlState) {
     Operation pendingPurge = new Operation(
         7L, COMPANY, Operation.PURGE, Operation.PENDING, 42L, FIRST_RUN, "alice", FIRST_RUN, null, null);
-    CannotAcquireLockException lockRefused = new CannotAcquireLockException("lock", new Deadlock());
+    CannotAcquireLockException lockRefused = new CannotAcquireLockException("lock", new DatabaseFailure(sqlState));
     TransactionSystemException wrappedTwice = new TransactionSystemException("commit", lockRefused);
 
     when(operations.companiesWithPendingOperations()).thenReturn(Mono.just(List.of(COMPANY)));
@@ -70,13 +79,41 @@ class TrashPurgeScheduleTest {
     verify(operations, never()).brokeDown(any());
   }
 
-  private static final class Deadlock extends RuntimeException implements PostgresqlException {
+  @Test
+  @DisplayName("an expired item whose purge did not get the company's tags in time is named in a warning, not an "
+      + "error")
+  void anExpiredItemWhosePurgeWasInterruptedIsAWarning() {
+    PurgeableItem expiredItem = new PurgeableItem(42L, COMPANY, FIRST_RUN.minus(RETENTION), false);
+    CannotAcquireLockException lockRefused =
+        new CannotAcquireLockException("lock", new DatabaseFailure(LOCK_NOT_AVAILABLE));
+
+    when(clock.instant()).thenReturn(FIRST_RUN);
+    when(sweep.companiesHoldingTrashOlderThan(any())).thenReturn(Mono.just(List.of(COMPANY)));
+    when(sweep.longestTrashedIn(eq(COMPANY), any())).thenReturn(Mono.just(List.of(expiredItem)));
+    when(sweep.purgeExpired(eq(expiredItem), any())).thenReturn(Mono.error(lockRefused));
+
+    try (LogCapture log = LogCapture.open(TrashPurgeSchedule.class.getName(), Level.WARN)) {
+      StepVerifier.create(schedule.purgeExpiredItems()).verifyComplete();
+
+      assertThat(log.events())
+          .singleElement()
+          .satisfies(line -> assertThat(line.getLevel()).isEqualTo(Level.WARN));
+    }
+  }
+
+  private static final class DatabaseFailure extends RuntimeException implements PostgresqlException {
+
+    private final String sqlState;
+
+    private DatabaseFailure(String sqlState) {
+      this.sqlState = sqlState;
+    }
 
     @Override
     public ErrorDetails getErrorDetails() {
       return new ErrorDetails(List.of(
-          new Field(FieldType.CODE, DEADLOCK_DETECTED),
-          new Field(FieldType.MESSAGE, "deadlock detected"),
+          new Field(FieldType.CODE, sqlState),
+          new Field(FieldType.MESSAGE, "the statement was stopped"),
           new Field(FieldType.SEVERITY_LOCALIZED, "ERROR")));
     }
   }

@@ -37,17 +37,21 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed; the application replaces an item's policies |
 | `version` | one immutable content state of a file, with the type detected in it; the newest sets the file's size, type and last change by trigger | the seed; the application adds one per upload and per copy |
 | `blob` | one stored object's key, SHA-256 and store tag, written once; several versions may share it | the seed; the application adds and deletes them |
-| `audit.record` | one row per changed item or policy: who, in which request, which columns | triggers on `node` and `acl.access_policy` |
+| `rendition` | a thumbnail of one version: pending, ready with a blob of its own, or failed for good | a trigger on `version` adds it; the application reports how it came out |
+| `tag` | a label of one company: the name as first typed and its folded key, unique in the company | the application adds one with its first use; a trigger or the purge deletes it with its last link |
+| `item_tag` | one tag on one item | the application; the purge deletes an item's |
+| `audit.record` | one row per changed item, policy or tag link: who, in which request, which columns | triggers on `node`, `acl.access_policy` and `item_tag` |
 | `operation` | a purge accepted with 202: who asked, for which item, and how it ended | the application |
 
 Every table and foreign key carries `company_id`, so no row can point into another company. Trashing
 sets `deleted_at` and deletes nothing; items under a trashed folder get no access. Only a purge
 deletes rows.
 
-**Row security** on `node`, `acl.access_policy`, `version`, `blob` and `operation` shows the
-application role only the company its transaction sets, and nothing when none is set. It backs up
-the company predicate every statement still carries; it cannot stop code that runs arbitrary SQL.
-`company` and `app_user` are read before the company is known, so they have none.
+**Row security** on `node`, `acl.access_policy`, `version`, `blob`, `rendition`, `tag`, `item_tag`
+and `operation` shows the application role only the company its transaction sets, and nothing when
+none is set. It backs up the company predicate every statement still carries; it cannot stop code
+that runs arbitrary SQL. `company` and `app_user` are read before the company is known, so they have
+none.
 
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
@@ -58,7 +62,8 @@ the version's size and type runs as its owner, because the application may not u
 adds a blob, never changes one, and may delete one that no version points at; the foreign key refuses the
 rest. On `acl.access_policy` it inserts a policy without
 id or time, updates `level` and `set_by`, and deletes; a trigger refuses it any policy on a root,
-which is the company's default. It holds nothing in the schema `audit`, not even usage.
+which is the company's default. It adds a tag and a link without id or time and deletes
+links; it changes neither and deletes no tag. It holds nothing in the schema `audit`, not even usage.
 
 ## Who sees what
 
@@ -144,16 +149,17 @@ folder to the top level.
 - **A copy** needs the level read on the file and write on the folder, checked before the insert
   and again after it, as for a creation. The folder's row is held; the file's is not, since
   nothing of it changes.
-- **What comes along:** the size, the content type, the media kind and the metadata, and one
-  version row for the blob row of the file's current version. No bytes are stored again. The
-  copying user is its creator, its owner and the author of that version.
+- **What comes along:** the size, the content type, the media kind, the metadata and the tags, and
+  one version row for the blob row of the file's current version. No bytes are stored again. The
+  copying user is its creator, its owner, the author of that version and the setter of its tags.
 - **What stays behind:** the earlier versions, the times, and the policies. The copy has no policy
   of its own, so its folder decides who sees it; a caller who could read the file only by the
   file's own policy does not pass that on.
 - **A folder is refused**, 422 `copy-of-a-folder`.
 
 `POST /folders/{id}/files?name=` uploads a new file, `PUT /files/{id}/content` a new version, and
-`GET /files/{id}/content` or `GET /files/{id}/versions/{versionId}/content` downloads one.
+`GET /files/{id}/content` or `GET /files/{id}/versions/{versionId}/content` downloads one;
+`GET /files/{id}/thumbnail` reads an image's thumbnail.
 
 - **The body is the file, in one request.** It passes to the store as it arrives and is never held
   whole: the store's client keeps at most 15 MiB of an upload, and an instance admits 16 uploads at once
@@ -163,8 +169,9 @@ folder to the top level.
   refusals come before the first byte. After the last one everything is checked again, with the
   folder's or the file's row held, and the rows are written.
 - **Bytes first, rows second.** A refusal after the bytes arrived deletes them. A database failure
-  or a client that goes away meanwhile does not, since the rows may have been committed all the same: that
-  can leave bytes no row names, never a row without bytes. Nothing looks for such bytes yet; a warning names their key.
+  or a client that goes away meanwhile does not, since the rows may have been committed all the
+  same: that can leave bytes no row names, never a row without bytes. A warning names their key, and
+  the sweep deletes them.
 - **A file holds 1 byte to 100 MB** (`workspace.uploads.max-size`). A declared length over it is refused at
   once, an undeclared one where it passes the limit. A sender silent for 30 s
   (`workspace.uploads.idle-timeout`) is given up; the store's own idle timeout, 20 s, must stay shorter.
@@ -188,6 +195,43 @@ folder to the top level.
 - **A client too slow for the store's idle timeout is cut off.** The store is read in steps of about 500 KB, and
   20 s without one end the download: measured, 25 KB/s was cut and 30 KB/s was not. The limit frees
   the slot of a client that stands still; the rest can be fetched with a range.
+- **A thumbnail is asked for by a row and made by a job.** A trigger adds a pending `rendition` for every
+  PNG, JPEG or GIF version, so an upload, a new version and a copy cannot differ. `ThumbnailSchedule`
+  (every `workspace.thumbnails.interval`, 10 s) draws the pending ones, one image at a time on an
+  instance and never in a request: decoding blocks and burns CPU, so `JdkThumbnails` does it on
+  `boundedElastic`. The PNG fits 256 by 256 and gets a blob of its own; a purge removes a file's
+  renditions before its versions, and their bytes go as any unused bytes do.
+- **A thumbnail read takes no download slot.** It is read whole from the store, then sent, so the store's
+  connection is held for milliseconds whatever the client does; a page of thumbnails cannot refuse a
+  download, nor standing downloads a thumbnail.
+- **The header decides before anything is decoded.** An image that declares more than
+  `workspace.thumbnails.max-pixels` (50 million) or a side over 65,535 pixels, a JPEG of more than
+  100 scans, one over `workspace.thumbnails.max-source-size` (25 MB) and one the JDK cannot read get
+  no thumbnail, for good. The side matters because a reader holds whole rows: a PNG of 257 KB and 33
+  million by 1 pixels took 796 MB of heap. The scans matter because each is a pass over the image
+  and costs a file ten bytes: 800 more took 15 s. They are counted segment by segment up to the
+  image's end, so neither metadata nor a film a phone appends is taken for scans. An attempt is
+  counted once the image is read and before it is drawn, so a drawing that kills the process is
+  begun three times and not for ever; so is one that ran out of heap, or whose thumbnail the
+  database did not take. A making that did not end within two minutes goes behind the others; a
+  decode cannot be stopped, so while it still goes on the instance begins no other. An image that
+  fails in a way not foreseen is logged at `ERROR` and goes behind the others too. A thumbnail the
+  store does not take, when it is away or every upload slot is taken, gives its attempt back. One
+  the store fails for or refuses is passed over, uncounted, and moved behind the company's other
+  pending images, so it is tried again without holding them up: expired keys look the same for every
+  image. Two such failures in a row end the company's turn, as the store is then taken to be away.
+  The others are decoded at reduced resolution: at the limit a JPEG took 0.1 s and 6 MB of heap, a
+  progressive one 1.2 s and about 150 MB outside the heap (one machine, one run); one without chroma
+  subsampling holds twice the coefficients. A progressive JPEG keeps them all whatever size it is
+  decoded to, up to six bytes a pixel, so it has a limit of its own,
+  `workspace.thumbnails.max-progressive-pixels` (16 million): at most about 100 MB beside the heap,
+  which a container must have.
+- **A listing joins the thumbnail of the newest version**, `current_rendition`, by a left outer join
+  with the kind and the status in the join, and reads it as an optional projection;
+  `hasThumbnail=true` makes the same join an inner one. The thumbnail is part of an item's ETag, so
+  a read shows it; an `If-Match` also takes the tag the item had without it, since a job added it
+  and no caller. It gives one row for an item, so nothing is made `distinct`: PostgreSQL refuses
+  that beside the name search's order, which sorts by an expression.
 - **The store** is reached only by the package `store`. A failure is 503 `content-store-unavailable`; the
   keys are the company's id and a random part, written only if new.
 
@@ -215,6 +259,40 @@ set them may read them.
 - **At most 100 policies on an item** through the API; SQL writers are not held to it.
 - **The company default** cannot be addressed: the root has no row in the permission view, so
   its id is 404.
+
+`GET /items/{id}/tags` reads an item's tags, `POST` sets one by name, `PUT` replaces them all and
+`DELETE /items/{id}/tags/{tagId}` removes one. `GET /tags` lists the company's, all or by a prefix.
+
+- **A tag is a row of the company**, created by its first use and deleted with its last link, by a
+  trigger. No operation creates, renames or deletes one by itself: each acts on one item and needs
+  the level write on it; reading an item's tags needs read. The names are the company's: every
+  user sees them all.
+- **`Invoice` and `invoice` are one tag**, shown as first typed: `tag.name_key` folds the name as
+  `node.name_key` does. A name is trimmed, then held to the rules of an item's name, so it holds
+  no slash, control or direction-changing character.
+- **Three limits, each a property under `workspace.tags`:** `name-length` 64 characters, `per-item`
+  20, `per-company` 10,000. Over one is 422. Both counts are exact under concurrency.
+- **Every change holds the item's row, then the company's tags** (`CompanyLocks`, a transaction
+  advisory lock of its own, `company_tags_lock`). The row makes a change wait for a trash or a
+  purge of the item. The lock makes the counts exact and keeps a tag that was found from being
+  removed, with its last link elsewhere, before it is linked. So the tag changes of one company
+  run one after the other. The trigger that removes an unused tag takes the same lock, then the
+  tag's row, and looks for links only then: a link written by SQL at the same moment is seen.
+- **The lock is waited for at most 2 s** (`lock_timeout` on `company_tags_lock`). A request that
+  does not get it answers 503 `tags-busy` with `Retry-After: 1`, and a purge by the job stays
+  pending. A request queued for longer would keep its database connection from every company.
+- **A purge removes its items' unused tags last**, after the items, so it holds the lock for its
+  commit only. The removal of 20,000 items takes seconds, and held through it the lock delayed
+  the tag changes of the company for as long: measured, 2.5 s before and 40 ms after.
+- **The tag list has its own ETag**, the hash of its ids and names. The item's representation and
+  ETag do not hold tags, so a tag change is no change of the item. `If-Match` on a replacement is
+  optional; without it the last one wins whole.
+- **Tags stay with the item** through a rename, a move, the trash and a restore. A copy gets its
+  source's, and takes the company's tag lock only when the source has tags; a purge deletes the
+  links. Each link set or removed is one audit record of subject `tag` for its item, with the tag's
+  name.
+- **The foreign keys restrict**, as everywhere: the purge function deletes an item's links before
+  the item.
 
 `DELETE /items/{id}` moves an item to the trash, `GET /trash` lists what the caller may restore, and
 `POST /trash/{id}/restoration` returns an item to its folder under its name.
@@ -266,6 +344,30 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   holds back a copy being made, which then answers 404, and a store that fails keeps the row for the
   next run. A store that is away ends the run; one that refuses a single object does not, and a warning
   names the key.
+- **A sweep deletes what no row names** (`OrphanSweepSchedule`, every `workspace.sweep.interval`, 24
+  h). It lists the bucket and deletes the objects that have the application's key form, are older
+  than `workspace.sweep.grace-period` (7 days) and that no blob names, at most 1,000 a run. The
+  grace period covers an upload whose rows are not written yet, so it must be longer than the
+  longest upload, which is checked at start, and than the time between two backups. Any other key is
+  counted and left. Uploads in parts that a crash left unfinished are aborted at the same age, under
+  the application's keys only. Then the blobs' objects are asked for by `HEAD`, at most
+  `workspace.sweep.rows-checked-per-run` (50,000) a run: a missing or changed one is logged, unless
+  its row was purged meanwhile, and nothing is removed for it. A run goes on behind the last row the
+  run before checked and then from the first row, so a table larger than the limit is checked over
+  several runs. The place is kept in memory: after a restart the check begins at the first row. An
+  abort or a `HEAD` the store refuses for one key is logged with the key, and the sweep goes on. A
+  store that goes away during the check ends the check, not the run's report; the next run begins
+  with the row it ended at.
+- **Each scheduled job has a thread of its own** (`spring.task.scheduling.pool.size`). A job waits on its
+  thread until its run ends, and the sweep's `HEAD` for each blob takes long: on one thread it would hold
+  up the purges and the thumbnails meanwhile.
+- **The sweep takes the bucket for its database's alone.** Every deployment writes keys of the same form,
+  so the files of another database on the same bucket look like bytes no row names and are deleted once
+  older than the grace period, 1,000 a run. Nothing detects a shared bucket: a deployment that shares one
+  sets `workspace.sweep.enabled=false`.
+- **The sweep reads every company's keys** through `referenced_storage_key`, a view that runs as its
+  owner. Under row security the bytes of all companies but one would look unnamed. An advisory lock
+  lets one instance sweep at a time; its transaction, and one connection, last as long as the sweep.
 - **No check follows a purge**, as one follows a trash or a restore: nothing is left to judge, and
   while an item is in the trash nothing it is judged by can change but a policy.
 
@@ -313,7 +415,7 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   member such as `id` is refused too.
 - **Every change is recorded** in `audit.record`, in the transaction that makes it, so a change
   rolled back leaves no record and a record that cannot be written fails the change. Statement
-  triggers on `node` and `acl.access_policy` write one row per changed row: the company, the
+  triggers on `node`, `acl.access_policy` and `item_tag` write one row per changed row: the company, the
   actor, the request, the action and, for each recorded column that changed, its old and new
   value. Columns the database derives (size, media kind, modifier, revision, name key) are not
   recorded, and an update that changes only those writes no row.
@@ -360,9 +462,9 @@ never acts as no filter. The actuator keeps its own parameters.
 ### Filters
 
 Named filters joined by `and`: `sizeGte`, `sizeLte`, `createdFrom`/`modifiedFrom` (inclusive),
-`createdBefore`/`modifiedBefore` (exclusive), `mediaKind`, `contentType`, `contentTypePrefix`.
-Values of one list filter match any; `metadata` pairs must all hold. A folder has times but no size,
-kind or content type, so only the date filters match it.
+`createdBefore`/`modifiedBefore` (exclusive), `mediaKind`, `contentType`, `contentTypePrefix`,
+`hasThumbnail`. Values of one list filter match any; `metadata` pairs must all hold. A folder has
+times but no size, kind or content type, so only the date filters match it.
 
 Content types follow RFC 6838, are stored lower case and compare in either case. A filtered page
 seeks on its order's index, except under a content-type prefix, which scans and sorts the folder
@@ -383,6 +485,18 @@ Up to 20 string pairs per item, keys of 1–128 characters without a colon, valu
 by the database. `metadata=key:value`, up to five times, lists items holding every pair, matched by
 jsonb containment without an index. Pairs travel in the URL, so metadata is not for confidential
 data. Metadata needs `read`; creator and modifier need only `list`.
+
+### Tags
+
+`tag=name`, up to ten times, lists the items carrying every one of the tags; `tagAny=name` those
+carrying at least one; `untagged=true` those carrying none. A name matches in any case, and one
+the company has no tag for matches nothing. Like a metadata pair, a tag filter lists only items the
+caller may read: an item's tags are not told to someone who may only list it.
+
+Each tag is an `exists` subquery on the item, not a join: an item carrying two of the tags asked
+for is listed once, and a join would need `distinct`, which PostgreSQL refuses beside the order of
+the closest name. The listing still walks its order's index and probes the links for each child,
+so a filter that matches few children of a large folder reads them all.
 
 ## The subtree and the tree
 

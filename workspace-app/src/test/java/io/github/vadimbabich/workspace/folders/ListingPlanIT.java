@@ -224,7 +224,7 @@ class ListingPlanIT {
           JsonNode listedRows = scanAliased(plan, "node");
           String rowConditions = listedRows.path("Index Cond").asString("") + listedRows.path("Filter").asString("");
 
-          assertThat(rowConditions).as("plan %s", plan).contains("parent_id = $2");
+          assertThat(rowConditions).as("plan %s", plan).containsPattern("parent_id = \\$\\d+");
           assertThat(listedRows.path("Filter").asString("")).as("plan %s", plan).contains("<% name");
           assertThat(ListingOrder.CLOSEST_MATCH.indexName()).isEmpty();
         })
@@ -236,7 +236,11 @@ class ListingPlanIT {
   @DisplayName("keyset: each offered order's second page seeks on its own index, unsorted")
   Stream<DynamicTest> eachOfferedOrdersSecondPageSeeksOnItsOwnIndex() {
     return EVERY_ORDER_BESIDES_THE_DEFAULT.stream()
-        .map(offered -> DynamicTest.dynamicTest("sort=" + offered.sort(), () -> secondPageSeeksOnItsOwnIndex(offered)));
+        .map(this::secondPageTestOf);
+  }
+
+  private DynamicTest secondPageTestOf(OfferedOrder offered) {
+    return DynamicTest.dynamicTest("sort=" + offered.sort(), () -> secondPageSeeksOnItsOwnIndex(offered));
   }
 
   private void secondPageSeeksOnItsOwnIndex(OfferedOrder offered) {

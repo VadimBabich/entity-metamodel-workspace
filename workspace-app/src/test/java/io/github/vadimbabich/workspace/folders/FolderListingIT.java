@@ -220,10 +220,11 @@ class FolderListingIT {
 
   @Test
   void aRealmRoleAddsNothingToTheListRole() {
-    JwtMutator realmRoleHolder = holdingOnly(mockJwt().jwt(token -> token
+    JwtMutator heidiWithRealmRole = mockJwt().jwt(token -> token
         .subject(HEIDI)
         .claim("organization", List.of(ACME))
-        .claim("realm_access", Map.of("roles", List.of("realm-manager")))), "list");
+        .claim("realm_access", Map.of("roles", List.of("realm-manager"))));
+    JwtMutator realmRoleHolder = holdingOnly(heidiWithRealmRole, "list");
 
     expectNotFound(hidden, realmRoleHolder);
     assertThat(topLevelFolders(realmRoleHolder)).extracting(Node::getName).containsExactly("Projects");
@@ -255,10 +256,13 @@ class FolderListingIT {
 
     assertThat(children).hasSize(2);
     for (Node child : children) {
-      Capabilities ownRow = callers.readAs(heidisSettings, """
-              select can_list, can_read, can_write, can_delete, can_assign from acl.node_permission
-              where node_id = %d
-              """.formatted(WireIdentifiers.storedIdOf(child.getId())), FolderListingIT::capabilitiesOf)
+      long childId = WireIdentifiers.storedIdOf(child.getId());
+      String permissionRowQuery = """
+          select can_list, can_read, can_write, can_delete, can_assign from acl.node_permission
+          where node_id = %d
+          """.formatted(childId);
+
+      Capabilities ownRow = callers.readAs(heidisSettings, permissionRowQuery, FolderListingIT::capabilitiesOf)
           .single()
           .block();
 

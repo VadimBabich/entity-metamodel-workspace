@@ -16,6 +16,7 @@ public final class ListingRequests {
   public static final String TOP_LEVEL = "/api/v1/top-level-folders";
   public static final String SHARED_ITEMS = "/api/v1/me/shared-items";
   public static final String TRASH = "/api/v1/trash";
+  public static final String TAGS = "/api/v1/tags";
   public static final String USER_STATUS_CHANGES = "/api/v1/user-status-changes";
   public static final MediaType MERGE_PATCH = MediaType.valueOf("application/merge-patch+json");
   public static final String A_TAG_OF_NO_ITEM = "\"0000000000000000000000\"";
@@ -55,6 +56,10 @@ public final class ListingRequests {
     return "/api/v1/items/" + wireItemId + "/policies";
   }
 
+  public static String tagsPath(long itemId) {
+    return itemPath(itemId) + "/tags";
+  }
+
   public static String ownerPath(long itemId) {
     return "/api/v1/items/" + wireIdOf(itemId) + "/owner";
   }
@@ -85,6 +90,10 @@ public final class ListingRequests {
 
   public static String contentPath(long fileId) {
     return "/api/v1/files/" + wireIdOf(fileId) + "/content";
+  }
+
+  public static String thumbnailPath(long fileId) {
+    return "/api/v1/files/" + wireIdOf(fileId) + "/thumbnail";
   }
 
   public static String contentPath(long fileId, long versionId) {
