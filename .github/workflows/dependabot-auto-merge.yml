@@ -1,0 +1,52 @@
+name: Merge Dependabot updates
+
+# main has no required checks, so GitHub's own auto-merge would not wait for any. This runs after each of the
+# workflows below instead, and the last one to pass leads to the merge.
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - Guards
+      - CodeQL
+      - Dependency review
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  merge:
+    name: Merge a minor or patch update whose checks passed
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+      && github.event.workflow_run.pull_requests[0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Merging the pull request.
+      contents: write
+      pull-requests: write
+      # Reading the results of the checks.
+      checks: read
+      # Starting CI on main: a merge made with this token starts no workflow.
+      actions: write
+    steps:
+      # The default branch, never the pull request: this job's token can write.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Merge the pull request if it qualifies
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          CHECKED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: .github/scripts/merge-dependabot-update.sh "${PR_NUMBER}" "${CHECKED_SHA}"

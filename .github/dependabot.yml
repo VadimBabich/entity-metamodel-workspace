@@ -1,12 +1,10 @@
 # Modest limits: a solo-maintained sample. Cooldown keeps a fresh release from landing on day one.
+# This file cannot merge: workflows/dependabot-auto-merge.yml merges minor and patch updates once their checks pass.
 version: 2
 updates:
   - package-ecosystem: "maven"
-    directories:
-      - "/"
-      - "/workspace-contract"
-      - "/workspace-domain"
-      - "/workspace-app"
+    # The root only: its modules are read from there, and listing them opens each update once per folder.
+    directory: "/"
     schedule:
       interval: "weekly"
     cooldown:
