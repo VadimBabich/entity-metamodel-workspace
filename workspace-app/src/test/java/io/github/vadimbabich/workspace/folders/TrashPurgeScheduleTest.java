@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.folders;
 
 import static io.github.vadimbabich.workspace.support.SqlStates.DEADLOCK_DETECTED;
+import static io.github.vadimbabich.workspace.support.SqlStates.FOREIGN_KEY_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.LOCK_NOT_AVAILABLE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -41,6 +42,13 @@ class TrashPurgeScheduleTest {
   private static final Instant FIRST_RUN = Instant.parse("2026-01-31T00:00:00Z");
   private static final Instant SECOND_RUN = Instant.parse("2026-01-31T01:00:00Z");
 
+  private static final String CONNECTION_FAILURE = "08006";
+  private static final String CONNECTION_NOT_OPENED = "08003";
+  private static final String SERVER_SHUTTING_DOWN = "57P01";
+  private static final String SERVER_CRASHED = "57P02";
+  private static final String SERVER_NOT_READY = "57P03";
+  private static final String QUERY_CANCELED = "57014";
+
   private final TrashSweepService sweep = mock(TrashSweepService.class);
   private final OperationService operations = mock(OperationService.class);
   private final Clock clock = mock(Clock.class);
@@ -62,21 +70,29 @@ class TrashPurgeScheduleTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {DEADLOCK_DETECTED, LOCK_NOT_AVAILABLE})
-  @DisplayName("an accepted purge stays pending when a deadlock or a lock not had in time lies below two wrappers")
+  @ValueSource(strings = {
+      DEADLOCK_DETECTED, LOCK_NOT_AVAILABLE, CONNECTION_FAILURE, CONNECTION_NOT_OPENED, SERVER_SHUTTING_DOWN,
+      SERVER_CRASHED, SERVER_NOT_READY})
+  @DisplayName("an accepted purge stays pending when a deadlock, a lock not had in time or a lost connection lies "
+      + "below two wrappers")
   void anAcceptedPurgeStaysPendingWhenTheInterruptionIsWrappedTwice(String sqlState) {
-    Operation pendingPurge = new Operation(
-        7L, COMPANY, Operation.PURGE, Operation.PENDING, 42L, FIRST_RUN, "alice", FIRST_RUN, null, null);
-    CannotAcquireLockException lockRefused = new CannotAcquireLockException("lock", new DatabaseFailure(sqlState));
-    TransactionSystemException wrappedTwice = new TransactionSystemException("commit", lockRefused);
-
-    when(operations.companiesWithPendingOperations()).thenReturn(Mono.just(List.of(COMPANY)));
-    when(operations.oldestPendingIn(COMPANY, PURGES_PER_RUN)).thenReturn(Mono.just(List.of(pendingPurge)));
-    when(sweep.purgeAccepted(pendingPurge)).thenReturn(Mono.error(wrappedTwice));
+    acceptedPurgeFailingWith(sqlState);
 
     StepVerifier.create(schedule.purgeAcceptedItems()).verifyComplete();
 
     verify(operations, never()).brokeDown(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {FOREIGN_KEY_VIOLATION, QUERY_CANCELED})
+  @DisplayName("an accepted purge is marked failed when the database refused or cancelled it on a live connection")
+  void anAcceptedPurgeIsMarkedFailedWhenTheConnectionWasNotLost(String sqlState) {
+    Operation pendingPurge = acceptedPurgeFailingWith(sqlState);
+    when(operations.brokeDown(pendingPurge)).thenReturn(Mono.empty());
+
+    StepVerifier.create(schedule.purgeAcceptedItems()).verifyComplete();
+
+    verify(operations).brokeDown(pendingPurge);
   }
 
   @Test
@@ -99,6 +115,19 @@ class TrashPurgeScheduleTest {
           .singleElement()
           .satisfies(line -> assertThat(line.getLevel()).isEqualTo(Level.WARN));
     }
+  }
+
+  private Operation acceptedPurgeFailingWith(String sqlState) {
+    Operation pendingPurge = new Operation(
+        7L, COMPANY, Operation.PURGE, Operation.PENDING, 42L, FIRST_RUN, "alice", FIRST_RUN, null, null);
+    CannotAcquireLockException lockRefused = new CannotAcquireLockException("lock", new DatabaseFailure(sqlState));
+    TransactionSystemException wrappedTwice = new TransactionSystemException("commit", lockRefused);
+
+    when(operations.companiesWithPendingOperations()).thenReturn(Mono.just(List.of(COMPANY)));
+    when(operations.oldestPendingIn(COMPANY, PURGES_PER_RUN)).thenReturn(Mono.just(List.of(pendingPurge)));
+    when(sweep.purgeAccepted(pendingPurge)).thenReturn(Mono.error(wrappedTwice));
+
+    return pendingPurge;
   }
 
   private static final class DatabaseFailure extends RuntimeException implements PostgresqlException {

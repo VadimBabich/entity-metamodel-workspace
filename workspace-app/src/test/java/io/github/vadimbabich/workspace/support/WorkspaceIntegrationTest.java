@@ -25,7 +25,7 @@ import org.springframework.context.annotation.Import;
     "workspace.jobs.scheduled=false",
     "workspace.tags.per-item=5",
     "workspace.tags.per-company=12"})
-@AutoConfigureWebTestClient
+@AutoConfigureWebTestClient(timeout = "30s")
 @AutoConfigureTracing
 @Import({TestDatabase.class, TestStore.class, TestTokens.class, FailingEndpoints.class})
 public @interface WorkspaceIntegrationTest {

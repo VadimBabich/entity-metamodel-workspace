@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.core.async.AsyncResponseTransformer;
@@ -100,8 +101,7 @@ public class ContentStore {
         .flatMap(bytes -> gathered(bytes, count))
         .onErrorMap(NoSuchKeyException.class, absence -> missing(storageKey, absence))
         .onErrorMap(ContentStore::isRefusalOfOneObject, ReadRefusedException::new)
-        .onErrorMap(TimeoutException.class, this::unavailable)
-        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
+        .onErrorMap(ContentStore::isFailureOfARead, this::unavailable);
   }
 
   public Mono<byte[]> wholeOf(String storageKey) {
@@ -112,8 +112,7 @@ public class ContentStore {
         .timeout(properties.callTimeout())
         .map(ResponseBytes::asByteArray)
         .onErrorMap(NoSuchKeyException.class, absence -> missing(storageKey, absence))
-        .onErrorMap(TimeoutException.class, this::unavailable)
-        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
+        .onErrorMap(ContentStore::isFailureOfARead, this::unavailable);
   }
 
   /** Succeeds for a key that holds nothing. */
@@ -121,7 +120,7 @@ public class ContentStore {
     DeleteObjectRequest deletion = DeleteObjectRequest.builder()
         .bucket(properties.bucket())
         .key(storageKey)
-        .overrideConfiguration(call -> call.apiCallTimeout(properties.callTimeout()))
+        .overrideConfiguration(this::limitedInTime)
         .build();
 
     return Mono.fromFuture(() -> client.deleteObject(deletion))
@@ -135,7 +134,7 @@ public class ContentStore {
     HeadObjectRequest description = HeadObjectRequest.builder()
         .bucket(properties.bucket())
         .key(storageKey)
-        .overrideConfiguration(call -> call.apiCallTimeout(properties.callTimeout()))
+        .overrideConfiguration(this::limitedInTime)
         .build();
 
     return Mono.fromFuture(() -> client.headObject(description))
@@ -149,7 +148,7 @@ public class ContentStore {
     ListObjectsV2Request listing = ListObjectsV2Request.builder()
         .bucket(properties.bucket())
         .maxKeys(properties.listingPageSize())
-        .overrideConfiguration(call -> call.apiCallTimeout(properties.callTimeout()))
+        .overrideConfiguration(this::limitedInTime)
         .build();
 
     return Flux.from(client.listObjectsV2Paginator(listing).contents())
@@ -163,7 +162,7 @@ public class ContentStore {
     ListMultipartUploadsRequest listing = ListMultipartUploadsRequest.builder()
         .bucket(properties.bucket())
         .maxUploads(properties.listingPageSize())
-        .overrideConfiguration(call -> call.apiCallTimeout(properties.callTimeout()))
+        .overrideConfiguration(this::limitedInTime)
         .build();
 
     return Flux.from(client.listMultipartUploadsPaginator(listing).uploads())
@@ -177,7 +176,7 @@ public class ContentStore {
         .bucket(properties.bucket())
         .key(upload.storageKey())
         .uploadId(upload.uploadId())
-        .overrideConfiguration(call -> call.apiCallTimeout(properties.callTimeout()))
+        .overrideConfiguration(this::limitedInTime)
         .build();
 
     return Mono.fromFuture(() -> client.abortMultipartUpload(abortion))
@@ -206,6 +205,10 @@ public class ContentStore {
         .map(PutObjectResponse::eTag);
   }
 
+  private void limitedInTime(AwsRequestOverrideConfiguration.Builder call) {
+    call.apiCallTimeout(properties.callTimeout());
+  }
+
   private <T> Mono<T> inASlotOf(Semaphore slots, Mono<T> transfer) {
     return Mono.defer(() -> {
       if (!slots.tryAcquire()) {
@@ -231,8 +234,7 @@ public class ContentStore {
   private Mono<Flux<ByteBuffer>> opened(GetObjectRequest request) {
     return received(request)
         .onErrorMap(NoSuchKeyException.class, absence -> missing(request.key(), absence))
-        .onErrorMap(TimeoutException.class, this::unavailable)
-        .onErrorMap(ContentStore::isFailureOfTheStore, this::unavailable);
+        .onErrorMap(ContentStore::isFailureOfARead, this::unavailable);
   }
 
   private Mono<Flux<ByteBuffer>> received(GetObjectRequest request) {
@@ -272,6 +274,11 @@ public class ContentStore {
   // A connection that cannot be opened reaches a read as the bare IOException.
   private static boolean isFailureOfTheStore(Throwable failure) {
     return failure instanceof SdkException || failure instanceof IOException;
+  }
+
+  // A read is limited by timeout(), whose exception is not one of the SDK's.
+  private static boolean isFailureOfARead(Throwable failure) {
+    return failure instanceof TimeoutException || isFailureOfTheStore(failure);
   }
 
   private static boolean isRefusalOfOneObject(Throwable failure) {

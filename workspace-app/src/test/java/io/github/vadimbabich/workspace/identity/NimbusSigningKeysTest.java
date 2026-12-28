@@ -29,6 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
@@ -99,6 +101,13 @@ class NimbusSigningKeysTest {
     assertThat(fetches.get()).isLessThanOrEqualTo(3);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"ES256", "HS256", "unrecognised"})
+  void aTokenOfAnotherAlgorithmGetsNoKey(String algorithm) {
+    StepVerifier.create(signingKeys.keysFor(tokenSignedBy("current", new JWSAlgorithm(algorithm))))
+        .verifyComplete();
+  }
+
   @Test
   void anUnreachableProviderMakesTheKeysUnavailableAndNamesTheRateLimitAsRetryAfter() {
     keyEndpointStatus = 503;
@@ -167,7 +176,11 @@ class NimbusSigningKeysTest {
   }
 
   private static SignedJWT tokenSignedBy(String keyId) {
-    JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(keyId).build();
+    return tokenSignedBy(keyId, JWSAlgorithm.RS256);
+  }
+
+  private static SignedJWT tokenSignedBy(String keyId, JWSAlgorithm algorithm) {
+    JWSHeader header = new JWSHeader.Builder(algorithm).keyID(keyId).build();
 
     return new SignedJWT(header, new JWTClaimsSet.Builder().subject("sub").build());
   }

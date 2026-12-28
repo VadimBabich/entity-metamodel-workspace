@@ -10,6 +10,7 @@ import io.github.vadimbabich.workspace.domain.AccessPolicy;
 import io.github.vadimbabich.workspace.domain.AccessPolicy__;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.AppUser__;
+import io.github.vadimbabich.workspace.query.ActorConditions;
 import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -50,7 +51,7 @@ class AccessPolicyQueriesImpl implements AccessPolicyQueries {
     Condition onTheItem = AccessPolicy__.COMPANY_ID.is(companyId)
         .and(AccessPolicy__.NODE_ID.is(nodeId));
     FluentSelect<AccessPolicy> oldestFirstWithSetters = FluentSelect.from(AccessPolicy__.ENTITY)
-        .leftOuterJoin(SETTER).on(isTheSetter())
+        .leftOuterJoin(SETTER).on(ActorConditions.isTheUser(SETTER, AccessPolicy__.GIVEN_BY, AccessPolicy__.COMPANY_ID))
         .alsoSelect(SETTER)
         .where(onTheItem)
         .orderBy(AccessPolicy__.ID.asc());
@@ -62,13 +63,6 @@ class AccessPolicyQueriesImpl implements AccessPolicyQueries {
         .log("query");
 
     return executor.list(oldestFirstWithSetters, AccessPolicyQueriesImpl::setPolicyOf);
-  }
-
-  private static Condition isTheSetter() {
-    Condition sameSubject = AppUser__.SUB.of(SETTER).eq(AccessPolicy__.GIVEN_BY);
-    Condition sameCompany = AppUser__.COMPANY_ID.of(SETTER).eq(AccessPolicy__.COMPANY_ID);
-
-    return sameSubject.and(sameCompany);
   }
 
   private static SetPolicy setPolicyOf(ProjectedRow row) {

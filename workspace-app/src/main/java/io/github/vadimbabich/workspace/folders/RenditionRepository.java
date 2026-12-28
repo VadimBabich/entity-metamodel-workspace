@@ -16,6 +16,7 @@ import io.github.vadimbabich.workspace.domain.Rendition;
 import io.github.vadimbabich.workspace.domain.Rendition__;
 import io.github.vadimbabich.workspace.domain.Version;
 import io.github.vadimbabich.workspace.domain.Version__;
+import io.github.vadimbabich.workspace.query.BlobConditions;
 import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
@@ -75,7 +76,7 @@ class RenditionQueriesImpl implements RenditionQueries {
         .and(Rendition__.STATUS.is(Rendition.PENDING));
     FluentSelect<Rendition> longestQueuedFirst = FluentSelect.from(Rendition__.ENTITY)
         .join(Version__.ENTITY).on(isTheVersionOfTheRendition())
-        .join(SOURCE).on(holdsTheBytesOfTheVersion())
+        .join(SOURCE).on(BlobConditions.isTheBlob(SOURCE, Version__.BLOB_ID, Version__.COMPANY_ID))
         .alsoSelect(Version__.ENTITY)
         .alsoSelect(SOURCE)
         .where(pendingThumbnail)
@@ -99,7 +100,8 @@ class RenditionQueriesImpl implements RenditionQueries {
         .and(CurrentRendition__.KIND.is(Rendition.THUMBNAIL))
         .and(CurrentRendition__.STATUS.is(Rendition.READY));
     FluentSelect<CurrentRendition> thumbnailWithItsBytes = FluentSelect.from(CurrentRendition__.ENTITY)
-        .join(THUMBNAIL_BYTES).on(holdsTheBytesOfTheThumbnail())
+        .join(THUMBNAIL_BYTES)
+        .on(BlobConditions.isTheBlob(THUMBNAIL_BYTES, CurrentRendition__.BLOB_ID, CurrentRendition__.COMPANY_ID))
         .alsoSelect(THUMBNAIL_BYTES)
         .where(readyThumbnailOfTheFile);
 
@@ -110,13 +112,6 @@ class RenditionQueriesImpl implements RenditionQueries {
         .log("query");
 
     return executor.one(thumbnailWithItsBytes, RenditionQueriesImpl::servedThumbnailOf);
-  }
-
-  private static Condition holdsTheBytesOfTheThumbnail() {
-    Condition sameBlob = Blob__.ID.of(THUMBNAIL_BYTES).eq(CurrentRendition__.BLOB_ID);
-    Condition sameCompany = Blob__.COMPANY_ID.of(THUMBNAIL_BYTES).eq(CurrentRendition__.COMPANY_ID);
-
-    return sameBlob.and(sameCompany);
   }
 
   private static ServedThumbnail servedThumbnailOf(ProjectedRow row) {
@@ -130,13 +125,6 @@ class RenditionQueriesImpl implements RenditionQueries {
     Condition sameCompany = Version__.COMPANY_ID.eq(Rendition__.COMPANY_ID);
 
     return sameVersion.and(sameCompany);
-  }
-
-  private static Condition holdsTheBytesOfTheVersion() {
-    Condition sameBlob = Blob__.ID.of(SOURCE).eq(Version__.BLOB_ID);
-    Condition sameCompany = Blob__.COMPANY_ID.of(SOURCE).eq(Version__.COMPANY_ID);
-
-    return sameBlob.and(sameCompany);
   }
 
   private static PendingThumbnail pendingThumbnailOf(ProjectedRow row) {

@@ -5,6 +5,7 @@ import java.util.Set;
 record JpegScans(int count, boolean progressive) {
 
   private static final int MARKER_PREFIX = 0xFF;
+  private static final int FIRST_FRAME = 0xC0;
   private static final int START_OF_SCAN = 0xDA;
   private static final int START_OF_IMAGE = 0xD8;
   private static final int END_OF_IMAGE = 0xD9;
@@ -22,7 +23,8 @@ record JpegScans(int count, boolean progressive) {
     while (position + 1 < jpegBytes.length) {
       int marker = markerAt(jpegBytes, position);
 
-      if (marker == END_OF_IMAGE) {
+      // The decoder steps over a stream of tables alone, or of nothing, and draws the image behind it.
+      if (marker == END_OF_IMAGE && scans > 0) {
         break;
       }
 
@@ -63,11 +65,11 @@ record JpegScans(int count, boolean progressive) {
   }
 
   private static boolean isFollowedByALength(int marker) {
-    boolean stuffedByte = marker == 0x00;
+    // The decoder steps over a reserved marker in scan data without reading a length, on to the scans after it.
+    boolean stuffedOrReserved = marker < FIRST_FRAME;
     boolean restart = marker >= FIRST_RESTART && marker <= LAST_RESTART;
-    boolean startOfImage = marker == START_OF_IMAGE;
-    boolean temporary = marker == 0x01;
+    boolean startOrEndOfImage = marker == START_OF_IMAGE || marker == END_OF_IMAGE;
 
-    return !stuffedByte && !restart && !startOfImage && !temporary;
+    return !stuffedOrReserved && !restart && !startOrEndOfImage;
   }
 }

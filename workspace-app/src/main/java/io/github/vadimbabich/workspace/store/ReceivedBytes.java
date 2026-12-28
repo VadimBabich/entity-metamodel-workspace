@@ -3,10 +3,12 @@ package io.github.vadimbabich.workspace.store;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
@@ -21,6 +23,7 @@ final class ReceivedBytes {
   private final Duration timeLimit;
   private final MessageDigest sha256 = Sha256.newDigest();
   private final ByteArrayOutputStream firstBytes = new ByteArrayOutputStream();
+  private final AtomicBoolean bodyTaken = new AtomicBoolean();
 
   private long size;
   private volatile @Nullable Throwable failure;
@@ -32,6 +35,18 @@ final class ReceivedBytes {
   }
 
   Flux<ByteBuffer> passing(Flux<DataBuffer> body) {
+    return Flux.defer(() -> passingOnce(body));
+  }
+
+  // The store's client reads the bytes again to repeat a failed request. The error it gets here is not remembered:
+  // causeOf would answer it in place of the store's failure.
+  private Flux<ByteBuffer> passingOnce(Flux<DataBuffer> body) {
+    boolean firstReading = bodyTaken.compareAndSet(false, true);
+
+    if (!firstReading) {
+      return Flux.error(() -> new IOException("The bytes of an upload can be read only once"));
+    }
+
     Mono<Void> endOfTime = Mono.delay(timeLimit)
         .then(Mono.error(TimeoutException::new));
 

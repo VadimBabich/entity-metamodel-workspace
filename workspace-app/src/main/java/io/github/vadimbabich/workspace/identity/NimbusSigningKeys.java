@@ -52,7 +52,14 @@ class NimbusSigningKeys implements SigningKeys {
   }
 
   private List<JWK> keysMatching(SignedJWT token) {
-    JWKSelector selector = new JWKSelector(JWKMatcher.forJWSHeader(token.getHeader()));
+    JWKMatcher keyMatcher = JWKMatcher.forJWSHeader(token.getHeader());
+
+    // Nimbus has no matcher for an algorithm it does not know; without a key the decoder refuses the token.
+    if (keyMatcher == null) {
+      return List.of();
+    }
+
+    JWKSelector selector = new JWKSelector(keyMatcher);
 
     try {
       return keySource.get(selector, null);

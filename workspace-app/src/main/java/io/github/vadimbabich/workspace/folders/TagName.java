@@ -23,18 +23,14 @@ record TagName(String text) {
     int start = 0;
     int end = typedName.length();
 
-    while (start < end && isWhiteSpace(typedName.codePointAt(start))) {
+    while (start < end && ItemName.isWhiteSpace(typedName.codePointAt(start))) {
       start += Character.charCount(typedName.codePointAt(start));
     }
 
-    while (end > start && isWhiteSpace(typedName.codePointBefore(end))) {
+    while (end > start && ItemName.isWhiteSpace(typedName.codePointBefore(end))) {
       end -= Character.charCount(typedName.codePointBefore(end));
     }
 
     return typedName.substring(start, end);
-  }
-
-  private static boolean isWhiteSpace(int character) {
-    return Character.isWhitespace(character) || Character.isSpaceChar(character);
   }
 }

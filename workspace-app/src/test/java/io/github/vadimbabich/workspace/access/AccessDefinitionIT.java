@@ -25,6 +25,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
 @WorkspaceIntegrationTest
@@ -38,6 +40,7 @@ class AccessDefinitionIT {
   private static final int ROLE_DELETE = 4;
   private static final int ROLE_ASSIGN = 5;
   private static final int SEEDS_PER_SHAPE = 3;
+  private static final int READS_AT_ONCE = 8;
   private static final Permission HIDDEN = Permission.of(0, false, false);
 
   @Autowired
@@ -310,30 +313,39 @@ class AccessDefinitionIT {
   }
 
   private void agreeForEveryCaller(AccessTree company) {
+    List<Caller> readers = RandomPolicies.callers();
+    Map<Caller, Map<Long, Permission>> seenByCaller = permissionsOfEach(company, readers);
     ReferenceAccess reference = new ReferenceAccess(company);
 
-    for (Caller caller : RandomPolicies.callers()) {
+    for (Caller caller : readers) {
       Map<Long, Permission> expected = new LinkedHashMap<>();
       for (AccessTree.Item item : company.itemsBelowRoot()) {
         expected.put(item.id(), reference.of(caller, item));
       }
 
-      assertThat(permissionsOf(company, caller)).as("permissions of %s", caller).isEqualTo(expected);
+      assertThat(seenByCaller.get(caller)).as("permissions of %s", caller).isEqualTo(expected);
     }
   }
 
-  private Map<Long, Permission> permissionsOf(AccessTree company, Caller caller) {
-    CallerSettings settings = new CallerSettings(caller.sub(), company.companyId(),
-        JSON.writeValueAsString(caller.attributes()), caller.roleLevel(), caller.standsIn());
-    List<Map.Entry<Long, Permission>> rows = callers.readAs(settings, ALL_PERMISSIONS, AccessDefinitionIT::permissionRow)
-        .collectList()
+  private Map<Caller, Map<Long, Permission>> permissionsOfEach(AccessTree company, List<Caller> readers) {
+    Map<Caller, Map<Long, Permission>> seenByCaller = Flux.fromIterable(readers)
+        .flatMap(caller -> permissionsRead(company, caller).map(seen -> Map.entry(caller, seen)), READS_AT_ONCE)
+        .collectMap(Map.Entry::getKey, Map.Entry::getValue)
         .block();
 
-    Map<Long, Permission> permissionsById = new HashMap<>();
-    for (Map.Entry<Long, Permission> row : Objects.requireNonNull(rows)) {
-      permissionsById.put(row.getKey(), row.getValue());
-    }
-    return permissionsById;
+    return Objects.requireNonNull(seenByCaller);
+  }
+
+  private Map<Long, Permission> permissionsOf(AccessTree company, Caller caller) {
+    return Objects.requireNonNull(permissionsRead(company, caller).block());
+  }
+
+  private Mono<Map<Long, Permission>> permissionsRead(AccessTree company, Caller caller) {
+    CallerSettings settings = new CallerSettings(caller.sub(), company.companyId(),
+        JSON.writeValueAsString(caller.attributes()), caller.roleLevel(), caller.standsIn());
+
+    return callers.readAs(settings, ALL_PERMISSIONS, AccessDefinitionIT::permissionRow)
+        .collectMap(Map.Entry::getKey, Map.Entry::getValue);
   }
 
   private static Map<String, String> ownerSettings(AccessTree company, String roleLevel) {

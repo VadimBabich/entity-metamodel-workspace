@@ -46,14 +46,9 @@ class ContentDownloads {
     ServerHttpResponse response = exchange.getResponse();
     String tag = ContentTags.tagOf(content.version());
 
-    if (exchange.checkNotModified(tag)) {
-      response.getHeaders().setCacheControl(REVALIDATED_BY_THE_CALLER_ALONE);
-
+    if (isHeldByTheCaller(tag, exchange)) {
       return response.setComplete();
     }
-
-    // The check has set it already, and a failure of the store must not carry it.
-    response.getHeaders().remove(HttpHeaders.ETAG);
 
     if (HttpMethod.HEAD.equals(request.getMethod())) {
       describe(content, response);
@@ -75,13 +70,9 @@ class ContentDownloads {
     ServerHttpResponse response = exchange.getResponse();
     String tag = ContentTags.tagOf(thumbnail.versionId());
 
-    if (exchange.checkNotModified(tag)) {
-      response.getHeaders().setCacheControl(REVALIDATED_BY_THE_CALLER_ALONE);
-
+    if (isHeldByTheCaller(tag, exchange)) {
       return response.setComplete();
     }
-
-    response.getHeaders().remove(HttpHeaders.ETAG);
 
     if (HttpMethod.HEAD.equals(exchange.getRequest().getMethod())) {
       describe(thumbnail, response);
@@ -91,6 +82,21 @@ class ContentDownloads {
 
     return store.wholeOf(thumbnail.blob().storageKey())
         .flatMap(png -> sentFromMemory(thumbnail, png, response));
+  }
+
+  private static boolean isHeldByTheCaller(String tag, ServerWebExchange exchange) {
+    HttpHeaders headers = exchange.getResponse().getHeaders();
+
+    if (exchange.checkNotModified(tag)) {
+      headers.setCacheControl(REVALIDATED_BY_THE_CALLER_ALONE);
+
+      return true;
+    }
+
+    // The check has set it already, and a failure of the store must not carry it.
+    headers.remove(HttpHeaders.ETAG);
+
+    return false;
   }
 
   private static Mono<Void> sentFromMemory(ServedThumbnail thumbnail, byte[] png, ServerHttpResponse response) {

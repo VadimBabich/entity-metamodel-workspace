@@ -20,9 +20,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.core.async.AsyncRequestBody;
 import software.amazon.awssdk.core.async.AsyncResponseTransformer;
 import software.amazon.awssdk.core.async.ResponsePublisher;
@@ -139,6 +141,41 @@ class ContentStoreTest {
     assertThat(unanswered).isCancelled();
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {403, 503})
+  @DisplayName("a whole object the store refuses is unavailable: only a read of the first bytes tells a refusal apart")
+  void aWholeObjectTheStoreDoesNotServeIsUnavailable(int status) {
+    when(client.getObject(any(GetObjectRequest.class), anyBytesTransformer()))
+        .thenReturn(CompletableFuture.failedFuture(answerOf(status)));
+
+    StepVerifier.create(store.wholeOf(KEY))
+        .expectErrorSatisfies(ContentStoreTest::isUnavailable)
+        .verify(Duration.ofSeconds(5));
+  }
+
+  @Test
+  void aWholeObjectTheStoreDoesNotSendInTimeIsUnavailable() {
+    when(client.getObject(any(GetObjectRequest.class), anyBytesTransformer())).thenReturn(new CompletableFuture<>());
+
+    StepVerifier.withVirtualTime(() -> store.wholeOf(KEY))
+        .thenAwait(CALL_TIMEOUT)
+        .expectErrorSatisfies(ContentStoreTest::isUnavailable)
+        .verify(Duration.ofSeconds(5));
+  }
+
+  @Test
+  void aCallThatTransfersNoContentIsLimitedInTime() {
+    when(client.deleteObject(any(DeleteObjectRequest.class)))
+        .thenReturn(CompletableFuture.completedFuture(DeleteObjectResponse.builder().build()));
+
+    StepVerifier.create(store.delete(KEY)).verifyComplete();
+
+    ArgumentCaptor<DeleteObjectRequest> deletion = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+    verify(client).deleteObject(deletion.capture());
+    assertThat(deletion.getValue().overrideConfiguration())
+        .hasValueSatisfying(call -> assertThat(call.apiCallTimeout()).contains(CALL_TIMEOUT));
+  }
+
   @Test
   void anObjectTheStoreWillNotDeleteIsToldApartFromAStoreThatIsAway() {
     expectDeletionToFailWith(403, failure -> assertThat(failure).isInstanceOf(DeletionRefusedException.class));
@@ -184,6 +221,10 @@ class ContentStoreTest {
   private static void isUnavailable(Throwable failure) {
     assertThat(failure).isInstanceOfSatisfying(ProblemConditionException.class, refusal ->
         assertThat(refusal.getBody().getType()).hasToString(ProblemTypes.CONTENT_STORE_UNAVAILABLE));
+  }
+
+  private static AsyncResponseTransformer<GetObjectResponse, ResponseBytes<GetObjectResponse>> anyBytesTransformer() {
+    return any();
   }
 
   private static AsyncResponseTransformer<GetObjectResponse, ResponsePublisher<GetObjectResponse>> anyTransformer() {

@@ -20,17 +20,8 @@ public final class TagNames {
     return SqlExpr.raw(KEY_IS_THE_FOLD_OF_THE_NAME, Tag__.NAME_KEY, name);
   }
 
+  // The database folds the pattern after it is escaped: the fold leaves the backslashes, % and _ as they are.
   public static Condition beginsWith(String prefix) {
-    return SqlExpr.raw(KEY_IS_LIKE_THE_FOLD_OF_THE_PATTERN, Tag__.NAME_KEY, likePrefixOf(prefix));
-  }
-
-  // The backslash goes first, or the ones put before % and _ would be doubled. The fold leaves all of them as they are.
-  private static String likePrefixOf(String literalPrefix) {
-    String escapedPrefix = literalPrefix
-        .replace("\\", "\\\\")
-        .replace("%", "\\%")
-        .replace("_", "\\_");
-
-    return escapedPrefix + "%";
+    return SqlExpr.raw(KEY_IS_LIKE_THE_FOLD_OF_THE_PATTERN, Tag__.NAME_KEY, LikePatterns.prefixOf(prefix));
   }
 }

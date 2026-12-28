@@ -19,6 +19,8 @@ import java.util.OptionalLong;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
+import org.slf4j.spi.LoggingEventBuilder;
 import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -154,9 +156,7 @@ class ThumbnailSchedule {
   }
 
   private Mono<Void> givenUp(PendingThumbnail pending, String reason) {
-    LOG.atInfo()
-        .addKeyValue("companyId", pending.rendition().companyId())
-        .addKeyValue("versionId", pending.rendition().versionId())
+    thumbnailLine(Level.INFO, pending)
         .addKeyValue("event.reason", reason)
         .log("An image gets no thumbnail");
 
@@ -164,22 +164,14 @@ class ThumbnailSchedule {
   }
 
   private static Mono<Void> leftForALaterRun(PendingThumbnail pending, DataAccessException failure) {
-    LOG.atWarn()
-        .addKeyValue("companyId", pending.rendition().companyId())
-        .addKeyValue("versionId", pending.rendition().versionId())
-        .addKeyValue("error.type", () -> failure.getClass().getName())
-        .addKeyValue("error.message", failure::toString)
+    failureLine(Level.WARN, pending, failure)
         .log("A thumbnail was stored but its record failed; a later run makes it again");
 
     return Mono.empty();
   }
 
   private static Mono<Void> notMadeThisTime(PendingThumbnail pending, Exception failure) {
-    LOG.atWarn()
-        .addKeyValue("companyId", pending.rendition().companyId())
-        .addKeyValue("versionId", pending.rendition().versionId())
-        .addKeyValue("error.type", () -> failure.getClass().getName())
-        .addKeyValue("error.message", failure::toString)
+    failureLine(Level.WARN, pending, failure)
         .log("A thumbnail could not be made; a later run tries again");
 
     return Mono.empty();
@@ -194,9 +186,7 @@ class ThumbnailSchedule {
   }
 
   private Mono<StoreAnswer> passedOver(PendingThumbnail pending, RuntimeException failure) {
-    LOG.atWarn()
-        .addKeyValue("companyId", pending.rendition().companyId())
-        .addKeyValue("versionId", pending.rendition().versionId())
+    thumbnailLine(Level.WARN, pending)
         .addKeyValue("error.type", () -> failure.getClass().getName())
         .addKeyValue("error.message", () -> String.valueOf(failure.getCause()))
         .log("The content store did not serve the making of a thumbnail; the image waits behind the others");
@@ -207,15 +197,23 @@ class ThumbnailSchedule {
 
   // Otherwise one image would end the run for every company, and come first again in the next.
   private Mono<StoreAnswer> failedUnforeseen(PendingThumbnail pending, Exception failure) {
-    LOG.atError()
-        .addKeyValue("companyId", pending.rendition().companyId())
-        .addKeyValue("versionId", pending.rendition().versionId())
-        .addKeyValue("error.type", () -> failure.getClass().getName())
-        .addKeyValue("error.message", failure::toString)
+    failureLine(Level.ERROR, pending, failure)
         .log("The making of a thumbnail failed in a way not foreseen; the image waits behind the others");
 
     return thumbnails.moveToTheBack(pending)
         .thenReturn(StoreAnswer.MISSED);
+  }
+
+  private static LoggingEventBuilder failureLine(Level level, PendingThumbnail pending, Exception failure) {
+    return thumbnailLine(level, pending)
+        .addKeyValue("error.type", () -> failure.getClass().getName())
+        .addKeyValue("error.message", failure::toString);
+  }
+
+  private static LoggingEventBuilder thumbnailLine(Level level, PendingThumbnail pending) {
+    return LOG.atLevel(level)
+        .addKeyValue("companyId", pending.rendition().companyId())
+        .addKeyValue("versionId", pending.rendition().versionId());
   }
 
   private static int storeFailuresInARow(int failuresSoFar, StoreAnswer answer) {

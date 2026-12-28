@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.web.error;
 
+import java.io.IOException;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -8,7 +9,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebExceptionHandler;
+import org.springframework.web.util.DisconnectedClientHelper;
 import reactor.core.publisher.Mono;
+import reactor.netty.channel.AbortedException;
 
 @Component
 @Order(ProblemWebExceptionHandler.BEFORE_BOOTS_ERROR_HANDLER)
@@ -42,7 +45,19 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
       return writeErrorResponse(exchange, failure, errorResponse);
     }
 
+    if (isLostClientConnection(failure)) {
+      return Mono.error(failure);
+    }
+
     return writeUnexpectedFailure(exchange, failure);
+  }
+
+  // The helper alone also accepts a database connection's reset inside a transaction failure, which is a server error;
+  // the client's own connection fails unwrapped.
+  private static boolean isLostClientConnection(Throwable failure) {
+    boolean unwrappedConnectionFailure = failure instanceof AbortedException || failure instanceof IOException;
+
+    return unwrappedConnectionFailure && DisconnectedClientHelper.isClientDisconnectedException(failure);
   }
 
   private Mono<Void> writeErrorResponse(ServerWebExchange exchange, Throwable failure, ErrorResponse errorResponse) {

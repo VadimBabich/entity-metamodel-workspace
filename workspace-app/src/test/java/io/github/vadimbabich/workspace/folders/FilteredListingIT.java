@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.folders;
 
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.expectProblem;
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectRefusal;
 import static io.github.vadimbabich.workspace.support.ListingRequests.namesOf;
 import static io.github.vadimbabich.workspace.support.ListingRequests.namesWalking;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -106,6 +108,44 @@ class FilteredListingIT {
 
     assertThat(filteredPage).isNotNull();
     assertThat(namesOf(filteredPage)).containsExactly("drafts", "odd.bin", "report.pdf", "scan.jpg");
+  }
+
+  static Stream<Arguments> timesAtTheEdgesOfWhatTheDatabaseHolds() {
+    List<String> everyItem = List.of("drafts", "notes.txt", "odd.bin", "photo.png", "report.pdf", "scan.jpg");
+
+    return Stream.of(
+        Arguments.of("createdFrom=%2B294276-12-31T23:59:59.999999Z", List.of()),
+        Arguments.of("modifiedBefore=%2B294276-12-31T23:59:59.999999Z", everyItem),
+        Arguments.of("createdFrom=-5000-01-01T00:00:00Z", everyItem),
+        Arguments.of("modifiedBefore=-5000-01-01T00:00:00Z", List.of()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("timesAtTheEdgesOfWhatTheDatabaseHolds")
+  @DisplayName("the latest time the database holds, and a time before its earliest, still filter")
+  void aTimeAtTheEdgesOfWhatTheDatabaseHoldsStillFilters(String encodedFilter, List<String> expectedNames) {
+    URI encodedQuery = URI.create(projectsChildren + "?" + encodedFilter);
+
+    NodePage filteredPage = client.mutateWith(alice()).get().uri(encodedQuery).exchange()
+        .expectStatus().isOk()
+        .expectBody(NodePage.class)
+        .returnResult().getResponseBody();
+
+    assertThat(filteredPage).isNotNull();
+    assertThat(namesOf(filteredPage)).containsExactlyElementsOf(expectedNames);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {
+      "createdFrom=%2B300000-01-01T00:00:00Z", "createdBefore=%2B294277-01-01T00:00:00Z",
+      "modifiedFrom=%2B294276-12-31T23:59:59.9999999Z", "modifiedBefore=%2B294276-12-31T23:59:59-01:00"})
+  @DisplayName("a time later than the database holds answers invalid-request")
+  void aTimeLaterThanTheDatabaseHoldsAnswersInvalidRequest(String encodedFilter) {
+    URI encodedQuery = URI.create(projectsChildren + "?" + encodedFilter);
+
+    WebTestClient.ResponseSpec response = client.mutateWith(alice()).get().uri(encodedQuery).exchange();
+
+    expectProblem(response, HttpStatus.BAD_REQUEST, INVALID_REQUEST);
   }
 
   @Test

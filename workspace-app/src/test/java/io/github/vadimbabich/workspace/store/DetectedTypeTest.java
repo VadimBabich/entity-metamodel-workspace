@@ -8,6 +8,7 @@ import java.util.HexFormat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DetectedTypeTest {
 
@@ -23,10 +24,17 @@ class DetectedTypeTest {
         .isNotEqualTo("text/plain");
   }
 
-  @Test
-  void theNameTellsContainersApart() {
-    assertThat(DetectedType.of(ZIP, "report.docx")).isEqualTo(new DetectedType(
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "report.docx", "report#1.docx", "what?.docx", "a:b.docx", "v1.2#3.docx", "report #1.docx", "100%.docx",
+      "report.docx#1", "report.docx?"})
+  void theNameTellsAnOfficeFileFromAZip(String fileName) {
+    assertThat(DetectedType.of(ZIP, fileName)).isEqualTo(new DetectedType(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document", MediaKind.DOCUMENT));
+  }
+
+  @Test
+  void aZipNamedAsOneStaysAZip() {
     assertThat(DetectedType.of(ZIP, "archive.zip")).isEqualTo(new DetectedType("application/zip", MediaKind.OTHER));
   }
 

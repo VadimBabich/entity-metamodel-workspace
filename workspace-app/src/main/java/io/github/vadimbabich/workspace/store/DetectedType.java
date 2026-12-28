@@ -2,6 +2,7 @@ package io.github.vadimbabich.workspace.store;
 
 import io.github.vadimbabich.workspace.contract.model.MediaKind;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.apache.tika.Tika;
 import org.apache.tika.mime.MediaType;
 
@@ -11,6 +12,9 @@ public record DetectedType(String contentType, MediaKind mediaKind) {
   static final int BYTES_LOOKED_AT = 8 * 1024;
 
   private static final Tika DETECTOR = new Tika();
+
+  // Tika reads a name as a URI and would lose an extension that follows one of these characters.
+  private static final Pattern URI_DELIMITER_BEFORE_EXTENSION = Pattern.compile("[#?:](?=.*\\.)");
 
   private static final List<String> DOCUMENT_TYPES = List.of(
       "application/pdf",
@@ -23,7 +27,8 @@ public record DetectedType(String contentType, MediaKind mediaKind) {
       "application/vnd.openxmlformats-officedocument.");
 
   static DetectedType of(byte[] firstBytes, String fileName) {
-    MediaType detectedType = MediaType.parse(DETECTOR.detect(firstBytes, fileName));
+    String nameKeepingExtension = URI_DELIMITER_BEFORE_EXTENSION.matcher(fileName).replaceAll("_");
+    MediaType detectedType = MediaType.parse(DETECTOR.detect(firstBytes, nameKeepingExtension));
     String contentType = detectedType.getBaseType().toString();
 
     return new DetectedType(contentType, kindOf(contentType));

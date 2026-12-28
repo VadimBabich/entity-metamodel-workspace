@@ -11,6 +11,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
+import org.slf4j.spi.LoggingEventBuilder;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -27,8 +29,13 @@ class TrashPurgeSchedule {
 
   private static final String DEADLOCK_DETECTED = "40P01";
   private static final String CONNECTION_FAILURE = "08006";
+  private static final String CONNECTION_NOT_OPENED = "08003";
+  private static final String SERVER_SHUTTING_DOWN = "57P01";
+  private static final String SERVER_CRASHED = "57P02";
+  private static final String SERVER_NOT_READY = "57P03";
   private static final Set<String> INTERRUPTIONS = Set.of(
-      DEADLOCK_DETECTED, CONNECTION_FAILURE, BusyTags.LOCK_NOT_AVAILABLE);
+      DEADLOCK_DETECTED, CONNECTION_FAILURE, CONNECTION_NOT_OPENED, SERVER_SHUTTING_DOWN, SERVER_CRASHED,
+      SERVER_NOT_READY, BusyTags.LOCK_NOT_AVAILABLE);
 
   private static final Logger LOG = LoggerFactory.getLogger(TrashPurgeSchedule.class);
 
@@ -117,27 +124,26 @@ class TrashPurgeSchedule {
   }
 
   private static Mono<Void> leftPending(Operation pendingPurge, Throwable interruption) {
-    LOG.atWarn()
-        .addKeyValue("companyId", pendingPurge.companyId())
-        .addKeyValue("operationId", pendingPurge.id())
-        .addKeyValue("nodeId", pendingPurge.itemId())
-        .addKeyValue("error.type", () -> interruption.getClass().getName())
-        .addKeyValue("error.message", interruption::toString)
+    acceptedPurgeLine(Level.WARN, pendingPurge, interruption)
         .log("An accepted purge was interrupted; it stays pending until the next run");
 
     return Mono.empty();
   }
 
   private Mono<Void> brokenDown(Operation pendingPurge, Throwable failure) {
-    LOG.atError()
+    acceptedPurgeLine(Level.ERROR, pendingPurge, failure)
+        .log("An accepted purge failed; its operation is marked failed and the item stays in the trash");
+
+    return operations.brokeDown(pendingPurge);
+  }
+
+  private static LoggingEventBuilder acceptedPurgeLine(Level level, Operation pendingPurge, Throwable failure) {
+    return LOG.atLevel(level)
         .addKeyValue("companyId", pendingPurge.companyId())
         .addKeyValue("operationId", pendingPurge.id())
         .addKeyValue("nodeId", pendingPurge.itemId())
         .addKeyValue("error.type", () -> failure.getClass().getName())
-        .addKeyValue("error.message", failure::toString)
-        .log("An accepted purge failed; its operation is marked failed and the item stays in the trash");
-
-    return operations.brokeDown(pendingPurge);
+        .addKeyValue("error.message", failure::toString);
   }
 
   private Mono<Void> purgeExpiredItemsOf(long companyId, Instant trashedBefore) {
@@ -157,24 +163,24 @@ class TrashPurgeSchedule {
   }
 
   private static Mono<Boolean> leftForTheNextRun(PurgeableItem expiredItem, Throwable interruption) {
-    LOG.atWarn()
-        .addKeyValue("companyId", expiredItem.companyId())
-        .addKeyValue("nodeId", expiredItem.nodeId())
-        .addKeyValue("error.type", () -> interruption.getClass().getName())
-        .addKeyValue("error.message", interruption::toString)
+    expiredItemLine(Level.WARN, expiredItem, interruption)
         .log("The purge of an expired item was interrupted; it stays in the trash until the next run");
 
     return Mono.just(false);
   }
 
   private static Mono<Boolean> leftInTheTrash(PurgeableItem expiredItem, Throwable failure) {
-    LOG.atError()
-        .addKeyValue("companyId", expiredItem.companyId())
-        .addKeyValue("nodeId", expiredItem.nodeId())
-        .addKeyValue("error.type", () -> failure.getClass().getName())
-        .addKeyValue("error.message", failure::toString)
+    expiredItemLine(Level.ERROR, expiredItem, failure)
         .log("An expired item could not be purged; it stays in the trash until the next run");
 
     return Mono.just(false);
+  }
+
+  private static LoggingEventBuilder expiredItemLine(Level level, PurgeableItem expiredItem, Throwable failure) {
+    return LOG.atLevel(level)
+        .addKeyValue("companyId", expiredItem.companyId())
+        .addKeyValue("nodeId", expiredItem.nodeId())
+        .addKeyValue("error.type", () -> failure.getClass().getName())
+        .addKeyValue("error.message", failure::toString);
   }
 }
