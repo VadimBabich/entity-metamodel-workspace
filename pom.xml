@@ -52,7 +52,7 @@
     <tika.version>4.3.0</tika.version>
     <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
     <jacoco.version>0.8.16</jacoco.version>
-    <pitest.version>1.30.2</pitest.version>
+    <pitest.version>1.31.1</pitest.version>
     <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
     <mockito.agent>-javaagent:${org.mockito:mockito-core:jar}</mockito.agent>
     <jacoco.generated.exclude>io/github/vadimbabich/workspace/contract/**</jacoco.generated.exclude>
