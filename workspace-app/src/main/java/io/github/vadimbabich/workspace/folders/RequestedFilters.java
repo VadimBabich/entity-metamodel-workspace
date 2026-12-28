@@ -33,6 +33,10 @@ record RequestedFilters(
 
   private static final int ANY_LENGTH = Integer.MAX_VALUE;
 
+  // PostgreSQL refuses a later timestamptz with an error. A time before its range needs no check: the driver sends it
+  // as -infinity.
+  private static final Instant LATEST_STORABLE_TIME = Instant.parse("+294276-12-31T23:59:59.999999Z");
+
   ListingFilters toListingFilters() {
     return new ListingFilters(
         sizeGte,
@@ -67,7 +71,7 @@ record RequestedFilters(
   private static List<String> tagNames(@Nullable List<@Nullable String> requestedNames) {
     List<String> names = new ArrayList<>();
 
-    for (String requestedName : givenElementsOf(requestedNames)) {
+    for (String requestedName : givenElementsOf(requestedNames, ProblemCondition.INVALID_REQUEST)) {
       names.add(TagName.typed(requestedName, ANY_LENGTH).text());
     }
 
@@ -97,13 +101,19 @@ record RequestedFilters(
       return null;
     }
 
-    return requestedTime.toInstant();
+    Instant requestedInstant = requestedTime.toInstant();
+
+    if (requestedInstant.isAfter(LATEST_STORABLE_TIME)) {
+      throw new ProblemConditionException(ProblemCondition.INVALID_REQUEST);
+    }
+
+    return requestedInstant;
   }
 
   private List<Short> mediaKindCodes() {
     List<Short> storedCodes = new ArrayList<>();
 
-    for (MediaKind mediaKind : givenElementsOf(mediaKinds)) {
+    for (MediaKind mediaKind : givenElementsOf(mediaKinds, ProblemCondition.INVALID_REQUEST)) {
       storedCodes.add(StoredMediaKinds.codeOf(mediaKind));
     }
 
@@ -113,7 +123,7 @@ record RequestedFilters(
   private static List<String> lowerCased(@Nullable List<@Nullable String> requestedTexts) {
     List<String> lowerCaseTexts = new ArrayList<>();
 
-    for (String requestedText : givenElementsOf(requestedTexts)) {
+    for (String requestedText : givenElementsOf(requestedTexts, ProblemCondition.INVALID_REQUEST)) {
       lowerCaseTexts.add(requestedText.toLowerCase(Locale.ROOT));
     }
 
@@ -123,7 +133,7 @@ record RequestedFilters(
   private List<MetadataPair> metadataPairs() {
     List<MetadataPair> pairs = new ArrayList<>();
 
-    for (String keyThenValue : givenElementsOf(metadata)) {
+    for (String keyThenValue : givenElementsOf(metadata, ProblemCondition.INVALID_REQUEST)) {
       pairs.add(MetadataPair.parsed(keyThenValue));
     }
 
@@ -132,7 +142,7 @@ record RequestedFilters(
 
   // A list parameter with an empty element, as in "mediaKind=IMAGE," or a repeated "mediaKind=", binds that element
   // as null.
-  private static <T> List<T> givenElementsOf(@Nullable List<@Nullable T> requestedElements) {
+  static <T> List<T> givenElementsOf(@Nullable List<@Nullable T> requestedElements, ProblemCondition refusal) {
     if (requestedElements == null) {
       return List.of();
     }
@@ -141,7 +151,7 @@ record RequestedFilters(
 
     for (T element : requestedElements) {
       if (element == null) {
-        throw new ProblemConditionException(ProblemCondition.INVALID_REQUEST);
+        throw new ProblemConditionException(refusal);
       }
 
       givenElements.add(element);

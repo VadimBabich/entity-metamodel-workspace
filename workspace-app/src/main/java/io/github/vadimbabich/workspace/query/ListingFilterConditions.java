@@ -111,17 +111,7 @@ public final class ListingFilterConditions {
   }
 
   private static Condition contentTypeStartsWith(String contentTypePrefix) {
-    return Node__.CONTENT_TYPE.like(likePrefixOf(contentTypePrefix));
-  }
-
-  // The backslash is escaped first: escaped after them, the backslashes just put before % and _ would be doubled.
-  private static String likePrefixOf(String literalPrefix) {
-    String escapedPrefix = literalPrefix
-        .replace("\\", "\\\\")
-        .replace("%", "\\%")
-        .replace("_", "\\_");
-
-    return escapedPrefix + "%";
+    return Node__.CONTENT_TYPE.like(LikePatterns.prefixOf(contentTypePrefix));
   }
 
   private static List<Condition> nameConditions(ListingFilters filters) {

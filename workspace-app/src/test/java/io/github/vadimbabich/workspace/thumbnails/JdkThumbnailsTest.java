@@ -13,13 +13,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.vadimbabich.workspace.thumbnails.ImageRefusedException.Reason;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,6 +39,11 @@ class JdkThumbnailsTest {
 
   private static final int EDGE = 256;
   private static final long MAX_PIXELS = 4_000_000;
+
+  /** One quantization table whose 64 entries are all 1. */
+  private static final String TABLES_ONLY_STREAM = "FFD8" + "FFDB004300"
+      + "01010101010101010101010101010101" + "01010101010101010101010101010101"
+      + "01010101010101010101010101010101" + "01010101010101010101010101010101" + "FFD9";
 
   private final JdkThumbnails thumbnails = new JdkThumbnails(propertiesWith(MAX_PIXELS));
 
@@ -133,6 +141,36 @@ class JdkThumbnailsTest {
   }
 
   @Test
+  @DisplayName("a reserved marker in a JPEG's scan data hides no scan after it: the decoder reads no length there")
+  void aReservedMarkerHidesNoScans() {
+    byte[] hundredAndOneScans = jpegWithAReservedMarkerBeforeRepeatedScans(95);
+
+    assertThatThrownBy(() -> thumbnails.drawnFrom(hundredAndOneScans))
+        .isInstanceOfSatisfying(ImageRefusedException.class, refusal ->
+            assertThat(refusal.reason()).isEqualTo(Reason.TOO_MANY_SCANS));
+  }
+
+  @Test
+  void aJpegOfAHundredScansWithAReservedMarkerIsDrawn() {
+    Thumbnail thumbnail = thumbnails.drawnFrom(jpegWithAReservedMarkerBeforeRepeatedScans(94));
+
+    assertThat(thumbnail.width()).isEqualTo(64);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"FFD8FFD9", TABLES_ONLY_STREAM})
+  @DisplayName("a stream without an image before a JPEG hides none of its scans: the decoder steps over it")
+  void aStreamWithoutAnImageHidesNoScans(String imagelessStream) {
+    byte[] hundredScans = jpegBehind(imagelessStream, progressiveJpegRepeatingItsLastScan(94));
+    byte[] hundredAndOneScans = jpegBehind(imagelessStream, progressiveJpegRepeatingItsLastScan(95));
+
+    assertThat(thumbnails.drawnFrom(hundredScans).width()).isEqualTo(64);
+    assertThatThrownBy(() -> thumbnails.drawnFrom(hundredAndOneScans))
+        .isInstanceOfSatisfying(ImageRefusedException.class, refusal ->
+            assertThat(refusal.reason()).isEqualTo(Reason.TOO_MANY_SCANS));
+  }
+
+  @Test
   @DisplayName("a progressive JPEG has a lower pixel limit of its own: its decoder keeps every coefficient in "
       + "memory outside the heap, whatever size it is decoded to")
   void aProgressiveJpegHasALowerLimitOfItsOwn() {
@@ -143,6 +181,12 @@ class JdkThumbnailsTest {
     assertThat(strictWithProgressive.drawnFrom(progressiveGreyJpeg(60, 60)).width()).isEqualTo(60);
     assertThat(strictWithProgressive.drawnFrom(imageOf("jpeg", 61, 60)).width()).isEqualTo(61);
     assertThatThrownBy(() -> strictWithProgressive.drawnFrom(progressiveGreyJpeg(61, 60)))
+        .isInstanceOfSatisfying(ImageRefusedException.class, refusal ->
+            assertThat(refusal.reason()).isEqualTo(Reason.TOO_MANY_PIXELS));
+
+    byte[] behindTables = jpegBehind(TABLES_ONLY_STREAM, progressiveGreyJpeg(61, 60));
+
+    assertThatThrownBy(() -> strictWithProgressive.drawnFrom(behindTables))
         .isInstanceOfSatisfying(ImageRefusedException.class, refusal ->
             assertThat(refusal.reason()).isEqualTo(Reason.TOO_MANY_PIXELS));
   }
@@ -216,7 +260,7 @@ class JdkThumbnailsTest {
   @Test
   @DisplayName("is drawn on a thread that may block, never on the subscriber's")
   void isDrawnOnAThreadThatMayBlock() {
-    AtomicReference<String> drawingThread = new AtomicReference<>();
+    AtomicReference<@Nullable String> drawingThread = new AtomicReference<>();
     Mono<Thumbnail> drawing = thumbnails.of(imageOf("png", 40, 30))
         .doOnNext(_ -> drawingThread.set(Thread.currentThread().getName()));
 
@@ -305,6 +349,35 @@ class JdkThumbnailsTest {
         .verifyComplete();
 
     assertThat(thumbnails.isDrawing()).isFalse();
+  }
+
+  /** The restart interval makes the decoder skip the reserved marker instead of failing on it. */
+  private static byte[] jpegWithAReservedMarkerBeforeRepeatedScans(int repeats) {
+    byte[] jpeg = progressiveJpegRepeatingItsLastScan(repeats);
+    byte[] restartIntervalOfOneBlock = {(byte) 0xFF, (byte) 0xDD, 0, 4, 0, 1};
+    byte[] reservedMarkerBeforeALargeLength = {(byte) 0xFF, 0x02, (byte) 0xFF, (byte) 0xFF};
+    int startMarkerLength = 2;
+    int endMarkerLength = 2;
+    int scanHeaderLength = 10;
+    int firstRepeatedScan = jpeg.length - endMarkerLength - repeats * scanHeaderLength;
+    ByteArrayOutputStream withReservedMarker = new ByteArrayOutputStream();
+
+    withReservedMarker.write(jpeg, 0, startMarkerLength);
+    withReservedMarker.writeBytes(restartIntervalOfOneBlock);
+    withReservedMarker.write(jpeg, startMarkerLength, firstRepeatedScan - startMarkerLength);
+    withReservedMarker.writeBytes(reservedMarkerBeforeALargeLength);
+    withReservedMarker.write(jpeg, firstRepeatedScan, jpeg.length - firstRepeatedScan);
+
+    return withReservedMarker.toByteArray();
+  }
+
+  private static byte[] jpegBehind(String imagelessStream, byte[] jpeg) {
+    ByteArrayOutputStream bothStreams = new ByteArrayOutputStream();
+
+    bothStreams.writeBytes(HexFormat.of().parseHex(imagelessStream));
+    bothStreams.writeBytes(jpeg);
+
+    return bothStreams.toByteArray();
   }
 
   private static void awaitUninterruptibly(CountDownLatch latch) {

@@ -2,7 +2,6 @@ package io.github.vadimbabich.workspace.folders;
 
 import io.github.vadimbabich.entitymetamodel.runtime.Condition;
 import io.github.vadimbabich.entitymetamodel.runtime.EntityRef;
-import io.github.vadimbabich.entitymetamodel.runtime.PropertyRef;
 import io.github.vadimbabich.entitymetamodel.runtime.SortOrder;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.FluentSelect;
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.MetamodelQueryExecutor;
@@ -47,6 +46,7 @@ import io.github.vadimbabich.workspace.folders.ListingScope.SharedWithTheCaller;
 import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.folders.ListingScope.TrashOfTheCaller;
+import io.github.vadimbabich.workspace.query.ActorConditions;
 import io.github.vadimbabich.workspace.query.ListingFilterConditions;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.ListingKeyset;
@@ -562,8 +562,8 @@ class NodeQueriesImpl implements NodeQueries {
 
   private static FluentSelect<Node> withActorNames(FluentSelect<Node> nodes) {
     return nodes
-        .leftOuterJoin(CREATOR).on(isTheUserIn(CREATOR, Node__.CREATED_BY))
-        .leftOuterJoin(MODIFIER).on(isTheUserIn(MODIFIER, Node__.MODIFIED_BY))
+        .leftOuterJoin(CREATOR).on(ActorConditions.isTheUser(CREATOR, Node__.CREATED_BY, Node__.COMPANY_ID))
+        .leftOuterJoin(MODIFIER).on(ActorConditions.isTheUser(MODIFIER, Node__.MODIFIED_BY, Node__.COMPANY_ID))
         .alsoSelect(CREATOR)
         .alsoSelect(MODIFIER);
   }
@@ -616,13 +616,6 @@ class NodeQueriesImpl implements NodeQueries {
     return liveIn(companyId)
         .and(Node__.ID.is(nodeId))
         .and(NodePermission__.VISIBLE.is(true));
-  }
-
-  private static Condition isTheUserIn(EntityRef<AppUser> user, PropertyRef<Node, String> actor) {
-    Condition sameSubject = AppUser__.SUB.of(user).eq(actor);
-    Condition sameCompany = AppUser__.COMPANY_ID.of(user).eq(Node__.COMPANY_ID);
-
-    return sameSubject.and(sameCompany);
   }
 
   private static VisibleNode visibleNodeOf(ProjectedRow row, ListingScope scope) {

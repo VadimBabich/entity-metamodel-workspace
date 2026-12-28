@@ -10,6 +10,7 @@ import static io.github.vadimbabich.workspace.support.FailingEndpoints.LONG_ROOT
 import static io.github.vadimbabich.workspace.support.FailingEndpoints.ROOT_CAUSE_DETAIL;
 import static io.github.vadimbabich.workspace.support.FailingEndpoints.UNEXPECTED_FAILURE;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
+import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static io.github.vadimbabich.workspace.support.TestTokens.signedTokenWithEmail;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,15 +21,18 @@ import io.github.vadimbabich.workspace.support.ClientTrace;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.TestCallers;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,7 +42,15 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.server.reactive.HttpHandler;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.http.server.reactive.MockServerHttpResponse;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.transaction.CannotCreateTransactionException;
+import reactor.core.publisher.Flux;
+import reactor.netty.channel.AbortedException;
+import reactor.test.StepVerifier;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -64,6 +76,9 @@ class LogLinesIT {
 
   @Autowired
   WebTestClient client;
+
+  @Autowired
+  HttpHandler application;
 
   @Autowired
   FixtureDatabase fixtures;
@@ -186,6 +201,35 @@ class LogLinesIT {
     assertThat(output.getOut()).doesNotContain("stack_trace");
   }
 
+  @ParameterizedTest
+  @MethodSource("lostClientConnections")
+  @DisplayName("a client that goes away while it sends a body writes no server error")
+  void aClientThatGoesAwayWritesNoServerError(Exception lostConnection, CapturedOutput output) {
+    sendBodyFailingWith(lostConnection);
+
+    assertThat(output.getOut()).doesNotContain("stack_trace");
+  }
+
+  static Stream<Exception> lostClientConnections() {
+    return Stream.of(
+        new AbortedException("Connection has been closed"),
+        new IOException("Connection reset by peer"));
+  }
+
+  @Test
+  @DisplayName("a database connection that is reset stays a server error, though its cause reads like a lost client")
+  void aResetDatabaseConnectionStaysAServerError(CapturedOutput output) {
+    IOException reset = new IOException("Connection reset by peer");
+
+    MockServerHttpResponse response = sendBodyFailingWith(
+        new CannotCreateTransactionException("Could not open a transaction", reset));
+
+    JsonNode error = jsonMapper.readTree(onlyRenderedErrorLineIn(output)).path("error");
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+    assertThat(error.path("type").asString()).isEqualTo(CannotCreateTransactionException.class.getName());
+  }
+
   @Test
   @DisplayName("an unexpected failure's error line carries the request id as a member, not in its message")
   void anUnexpectedFailureLineCarriesTheRequestIdAsAMember(CapturedOutput output) {
@@ -300,6 +344,20 @@ class LogLinesIT {
 
     assertThat(forgingLine.path("message").asString()).isEqualTo("message\r\n" + FORGED_LINE);
     assertThat(output.getAll().lines()).noneMatch(physicalLine -> physicalLine.startsWith(FORGED_LINE));
+  }
+
+  private MockServerHttpResponse sendBodyFailingWith(Exception failure) {
+    fixtures.seedAcme();
+
+    MockServerHttpRequest request = MockServerHttpRequest.post("/api/v1/top-level-folders")
+        .header(HttpHeaders.AUTHORIZATION, "Bearer " + signedTokenWithEmail(ALICE, PROBE_EMAIL))
+        .contentType(MediaType.APPLICATION_JSON)
+        .body(Flux.error(failure));
+    MockServerHttpResponse response = new MockServerHttpResponse();
+
+    StepVerifier.create(application.handle(request, response)).verifyComplete();
+
+    return response;
   }
 
   private static void atDebug(String loggerName, Runnable request) {

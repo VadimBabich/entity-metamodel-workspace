@@ -13,6 +13,8 @@ import io.github.vadimbabich.workspace.domain.Blob;
 import io.github.vadimbabich.workspace.domain.Blob__;
 import io.github.vadimbabich.workspace.domain.Version;
 import io.github.vadimbabich.workspace.domain.Version__;
+import io.github.vadimbabich.workspace.query.ActorConditions;
+import io.github.vadimbabich.workspace.query.BlobConditions;
 import java.util.Objects;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -108,7 +110,7 @@ class VersionQueriesImpl implements VersionQueries {
   @Override
   public Mono<Page<VersionEntry>> newestFirst(long companyId, long fileId, Pageable pageRequest) {
     FluentSelect<Version> newestFirstWithAuthors = FluentSelect.from(Version__.ENTITY)
-        .leftOuterJoin(AUTHOR).on(isTheAuthor())
+        .leftOuterJoin(AUTHOR).on(ActorConditions.isTheUser(AUTHOR, Version__.AUTHOR, Version__.COMPANY_ID))
         .alsoSelect(AUTHOR)
         .where(versionsOf(companyId, fileId))
         .orderBy(newestFirstOrder());
@@ -125,11 +127,8 @@ class VersionQueriesImpl implements VersionQueries {
   }
 
   private static FluentSelect<Version> withTheirBlobs() {
-    Condition sameBlob = Blob__.ID.of(BLOB).eq(Version__.BLOB_ID);
-    Condition sameCompany = Blob__.COMPANY_ID.of(BLOB).eq(Version__.COMPANY_ID);
-
     return FluentSelect.from(Version__.ENTITY)
-        .join(BLOB).on(sameBlob.and(sameCompany))
+        .join(BLOB).on(BlobConditions.isTheBlob(BLOB, Version__.BLOB_ID, Version__.COMPANY_ID))
         .alsoSelect(BLOB);
   }
 
@@ -140,13 +139,6 @@ class VersionQueriesImpl implements VersionQueries {
 
   private static SortOrder[] newestFirstOrder() {
     return new SortOrder[] {Version__.CREATED_AT.desc(), Version__.ID.desc()};
-  }
-
-  private static Condition isTheAuthor() {
-    Condition sameSubject = AppUser__.SUB.of(AUTHOR).eq(Version__.AUTHOR);
-    Condition sameCompany = AppUser__.COMPANY_ID.of(AUTHOR).eq(Version__.COMPANY_ID);
-
-    return sameSubject.and(sameCompany);
   }
 
   private static VersionContent versionContentOf(ProjectedRow row) {

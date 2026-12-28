@@ -4,7 +4,6 @@ import io.github.vadimbabich.workspace.contract.model.ListingSortKey;
 import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
-import java.util.ArrayList;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -14,7 +13,8 @@ final class RequestedOrders {
   }
 
   static ListingOrder orderOf(@Nullable List<@Nullable ListingSortKey> requestedKeys, @Nullable String searchText) {
-    List<ListingSortKey> sortKeys = givenKeysOf(requestedKeys);
+    List<ListingSortKey> sortKeys =
+        RequestedFilters.givenElementsOf(requestedKeys, ProblemCondition.UNSUPPORTED_SORT);
 
     if (sortKeys.isEmpty()) {
       return orderWithoutASort(searchText);
@@ -71,25 +71,6 @@ final class RequestedOrders {
       case _TYPE -> ListingOrder.TYPE_DESCENDING_NAME_DESCENDING;
       case NAME, _NAME -> throw unsupportedSort();
     };
-  }
-
-  // An empty key, as in "sort=," or a repeated "sort=", binds as null: it names no key this listing offers.
-  private static List<ListingSortKey> givenKeysOf(@Nullable List<@Nullable ListingSortKey> requestedKeys) {
-    if (requestedKeys == null) {
-      return List.of();
-    }
-
-    List<ListingSortKey> givenKeys = new ArrayList<>();
-
-    for (ListingSortKey requestedKey : requestedKeys) {
-      if (requestedKey == null) {
-        throw unsupportedSort();
-      }
-
-      givenKeys.add(requestedKey);
-    }
-
-    return List.copyOf(givenKeys);
   }
 
   private static ProblemConditionException unsupportedSort() {

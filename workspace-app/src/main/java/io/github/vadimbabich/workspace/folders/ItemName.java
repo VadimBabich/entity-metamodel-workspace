@@ -123,7 +123,7 @@ record ItemName(String text) {
     return isWhiteSpace(firstCharacter) || isWhiteSpace(lastCharacter);
   }
 
-  private static boolean isWhiteSpace(int character) {
+  static boolean isWhiteSpace(int character) {
     return Character.isWhitespace(character) || Character.isSpaceChar(character);
   }
 

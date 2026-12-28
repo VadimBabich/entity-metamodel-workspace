@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import io.netty.buffer.PooledByteBufAllocator;
+import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,6 +16,7 @@ import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.NettyDataBuffer;
 import org.springframework.core.io.buffer.NettyDataBufferFactory;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 class ReceivedBytesTest {
@@ -90,6 +93,31 @@ class ReceivedBytesTest {
     StepVerifier.create(receivedBytes.passing(Flux.just(bufferOf(LIMIT + 1)))).verifyError();
 
     expectProblem(receivedBytes.causeOf(ofTheStore), ProblemTypes.FILE_TOO_LARGE);
+  }
+
+  @Test
+  @DisplayName("a second reading by the store's client does not hide the failure of the store that led to it")
+  void aSecondReadingDoesNotHideTheFailureOfTheStore() {
+    IllegalStateException ofTheStore = new IllegalStateException("unavailable");
+    Sinks.Many<DataBuffer> readableOnce = Sinks.many().unicast().onBackpressureBuffer();
+    Flux<ByteBuffer> passing = receivedBytes.passing(readableOnce.asFlux());
+
+    readableOnce.tryEmitNext(bufferOf(1)).orThrow();
+
+    StepVerifier.create(passing).expectNextCount(1).thenCancel().verify();
+    StepVerifier.create(passing).verifyError(IOException.class);
+
+    assertThat(receivedBytes.causeOf(ofTheStore)).isSameAs(ofTheStore);
+  }
+
+  @Test
+  void aSecondReadingKeepsTheFailureOfTheFirst() {
+    Flux<ByteBuffer> passing = receivedBytes.passing(Flux.just(bufferOf(LIMIT + 1)));
+
+    StepVerifier.create(passing).verifyError(ProblemConditionException.class);
+    StepVerifier.create(passing).verifyError();
+
+    expectProblem(receivedBytes.causeOf(new IllegalStateException("wrapping")), ProblemTypes.FILE_TOO_LARGE);
   }
 
   // Called inside the virtual time, which an interval made before it would not follow.

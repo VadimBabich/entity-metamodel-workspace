@@ -41,15 +41,26 @@ public final class FixtureDatabase {
         .build();
 
     this.migrationRoleConnections = ConnectionFactories.get(migrationRoleOptions);
-    this.migrationRoleClient = DatabaseClient.create(migrationRoleConnections);
+    this.migrationRoleClient = DatabaseClient.create(pooled(migrationRoleOptions));
   }
 
   public GenericExecuteSpec sql(String statement) {
     return migrationRoleClient.sql(statement);
   }
 
+  /** A session of its own, outside the pool: what the test leaves in it reaches no other test. */
   public Mono<Connection> openConnection() {
     return Mono.from(migrationRoleConnections.create());
+  }
+
+  // Almost every test seeds through several statements, and a login for each would take longer than the statements.
+  private static ConnectionFactory pooled(ConnectionFactoryOptions connectionOptions) {
+    ConnectionFactoryOptions pooledOptions = connectionOptions.mutate()
+        .option(ConnectionFactoryOptions.DRIVER, "pool")
+        .option(ConnectionFactoryOptions.PROTOCOL, "postgresql")
+        .build();
+
+    return ConnectionFactories.get(pooledOptions);
   }
 
   public static Mono<Void> execute(Connection connection, String statement) {

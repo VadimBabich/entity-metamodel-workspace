@@ -88,12 +88,8 @@ class PurgeOperationIT {
   }
 
   @AfterEach
-  void letVersionsBeDeletedAgain() {
+  void letVersionsBeDeletedAndItemsBeAnalyzedAgain() {
     fixtures.allowDeletingVersions();
-  }
-
-  @AfterEach
-  void letTheDatabaseAnalyzeItemsAgain() {
     fixtures.run("alter table node reset (autovacuum_enabled)");
   }
 
