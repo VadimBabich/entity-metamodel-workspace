@@ -48,12 +48,12 @@ public final class FixtureDatabase {
     return migrationRoleClient.sql(statement);
   }
 
-  /** A session of its own, outside the pool: what the test leaves in it reaches no other test. */
+  /** Not pooled, so session state cannot leak into another test. */
   public Mono<Connection> openConnection() {
     return Mono.from(migrationRoleConnections.create());
   }
 
-  // Almost every test seeds through several statements, and a login for each would take longer than the statements.
+  // Pooled, because a login for each seed statement would take longer than the statement.
   private static ConnectionFactory pooled(ConnectionFactoryOptions connectionOptions) {
     ConnectionFactoryOptions pooledOptions = connectionOptions.mutate()
         .option(ConnectionFactoryOptions.DRIVER, "pool")
@@ -74,8 +74,8 @@ public final class FixtureDatabase {
   }
 
   /**
-   * Runs the request against a transaction that holds the statement open, takes the step once the request waits for a
-   * lock, then rolls back.
+   * Runs the request while another transaction holds the statement open. Once the request waits for a lock, takes the
+   * step and rolls the other back.
    */
   public <T> Mono<T> answeredOnceTheOtherRolledBack(
       String heldStatement, Mono<Void> stepWhileTheRequestWaits, Callable<T> blockingRequest) {
@@ -86,7 +86,7 @@ public final class FixtureDatabase {
         FixtureDatabase::close);
   }
 
-  /** As {@link #answeredOnceTheOtherRolledBack}, but the other transaction commits. */
+  /** Like {@link #answeredOnceTheOtherRolledBack}, but the other transaction commits. */
   public <T> Mono<T> answeredOnceTheOtherCommitted(String heldStatement, Callable<T> blockingRequest) {
     return Mono.usingWhen(
         openConnection(),
@@ -125,7 +125,7 @@ public final class FixtureDatabase {
         .verify(LONGEST_WAIT_FOR_AN_ANSWER);
   }
 
-  /** The lock an update of the row takes. A stronger one would also hold back a policy's foreign-key check. */
+  /** The lock an update takes: a stronger one would also block a policy's foreign-key check. */
   public static String rowHeldAsAnUpdateHoldsIt(long itemId) {
     return "select 1 from node where node_id = %d for no key update".formatted(itemId);
   }
@@ -146,9 +146,9 @@ public final class FixtureDatabase {
         .formatted(subject, administrator);
   }
 
-  /** Reads pg_locks, because this role sees no other session's wait elsewhere. */
+  /** Polls pg_locks, the only place where this role sees another session wait. */
   public Mono<Void> aLockWaitedFor() {
-    // A poll slower than the interval would leave a tick unrequested, which interval answers with an error.
+    // Without the drop, a poll slower than a tick fails the interval.
     return Flux.interval(Duration.ofMillis(20))
         .onBackpressureDrop()
         .concatMap(_ -> locksWaitedFor())
@@ -164,7 +164,7 @@ public final class FixtureDatabase {
         .one();
   }
 
-  /** The audit records go last: the truncation of an audited table writes one. */
+  /** The audit records go last, because truncating an audited table writes one. */
   public Mono<Void> deleteAllRows() {
     Mono<Void> tablesEmptied = migrationRoleClient.sql("""
             truncate operation, item_tag, tag, rendition, version, blob, acl.access_policy, inactive_user, app_user, node,
@@ -229,7 +229,7 @@ public final class FixtureDatabase {
     writeDefaultPolicy(TestCallers.ACME);
   }
 
-  /** Without the default policy, which only some tests want. */
+  /** Writes no default policy: only some tests want one. */
   public void insertGlobex() {
     run("insert into company (alias, name) values ('globex', 'Globex')");
   }
@@ -242,7 +242,7 @@ public final class FixtureDatabase {
     return idOf(TestCallers.ACME, folderName);
   }
 
-  /** The folder must belong to the first company. Columns and rows start at the kind. */
+  /** Only for a folder of the first company. Columns and rows start at {@code kind_rank}. */
   public void insertChildren(long parentId, String columnsFromKindRank, String rowsFromKindRank) {
     String rows = rowsFromKindRank.strip()
         .replaceAll("\\((?=[01],)", "(1, %d, 'seed', 'seed', ".formatted(parentId));
@@ -262,7 +262,7 @@ public final class FixtureDatabase {
         .then();
   }
 
-  /** The file must belong to the first company; each version gets a blob of its own. */
+  /** Only for a file of the first company. */
   public long writeVersion(long fileId, String storageKey, long sizeBytes, String createdAt) {
     run("""
         with stored as (insert into blob (company_id, storage_key) values (1, '%s') returning blob_id)
@@ -273,7 +273,7 @@ public final class FixtureDatabase {
     return longSelectedBy("select max(version_id) from version", Map.of());
   }
 
-  /** Undo it with {@link #allowDeletingVersions()}: the trigger outlives the rows. */
+  /** The trigger outlives the rows: undo it with {@link #allowDeletingVersions()}. */
   public void refuseDeletingVersions() {
     refuseDeletingVersions(SqlStates.RAISED_EXCEPTION);
   }
@@ -297,8 +297,11 @@ public final class FixtureDatabase {
     run("drop function if exists refused_by_the_test()");
   }
 
-  public long appUserIdOf(String subject) {
-    return longSelectedBy("select app_user_id from app_user where sub = :sub", Map.of("sub", subject));
+  public long appUserIdOf(String companyAlias, String subject) {
+    return longSelectedBy("""
+        select app_user.app_user_id from app_user join company using (company_id)
+        where company.alias = :alias and app_user.sub = :sub
+        """, Map.of("alias", companyAlias, "sub", subject));
   }
 
   public void run(String statement) {

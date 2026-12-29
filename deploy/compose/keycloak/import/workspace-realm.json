@@ -398,6 +398,18 @@
             "jsonType.label": "String",
             "multivalued": "true"
           }
+        },
+        {
+          "name": "organization group roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-organization-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "addGroupRoleMappings": "true"
+          }
         }
       ]
     }
@@ -550,13 +562,7 @@
           "value": "alice",
           "temporary": false
         }
-      ],
-      "clientRoles": {
-        "workspace-api": [
-          "assign",
-          "stand-in"
-        ]
-      }
+      ]
     },
     {
       "id": "00000000-0000-4000-8000-000000090001",
@@ -572,14 +578,6 @@
           "value": "ivan",
           "temporary": false
         }
-      ],
-      "clientRoles": {
-        "workspace-api": [
-          "list"
-        ]
-      },
-      "realmRoles": [
-        "company-admin"
       ]
     },
     {
@@ -596,12 +594,7 @@
           "value": "carol",
           "temporary": false
         }
-      ],
-      "clientRoles": {
-        "workspace-api": [
-          "list"
-        ]
-      }
+      ]
     },
     {
       "id": "00000000-0000-4000-8000-0000000d0001",
@@ -617,12 +610,7 @@
           "value": "dave",
           "temporary": false
         }
-      ],
-      "clientRoles": {
-        "workspace-api": [
-          "read"
-        ]
-      }
+      ]
     },
     {
       "id": "00000000-0000-4000-8000-0000000e0001",
@@ -638,12 +626,7 @@
           "value": "erin",
           "temporary": false
         }
-      ],
-      "clientRoles": {
-        "workspace-api": [
-          "write"
-        ]
-      }
+      ]
     },
     {
       "id": "00000000-0000-4000-8000-0000000f0001",
@@ -659,12 +642,7 @@
           "value": "frank",
           "temporary": false
         }
-      ],
-      "clientRoles": {
-        "workspace-api": [
-          "delete"
-        ]
-      }
+      ]
     },
     {
       "id": "00000000-0000-4000-8000-000000080001",
@@ -696,12 +674,23 @@
           "value": "bob",
           "temporary": false
         }
-      ],
-      "clientRoles": {
-        "workspace-api": [
-          "write"
-        ]
-      }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000060001",
+      "username": "grace",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Grace",
+      "lastName": "Example",
+      "email": "grace@example.org",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "grace",
+          "temporary": false
+        }
+      ]
     }
   ],
   "organizations": [
@@ -717,31 +706,128 @@
       "members": [
         {
           "username": "alice",
-          "membershipType": "UNMANAGED"
+          "membershipType": "UNMANAGED",
+          "groups": [
+            "00000000-0000-4000-8000-000000000a05",
+            "00000000-0000-4000-8000-000000000a06"
+          ]
         },
         {
           "username": "ivan",
-          "membershipType": "UNMANAGED"
+          "membershipType": "UNMANAGED",
+          "groups": [
+            "00000000-0000-4000-8000-000000000a01",
+            "00000000-0000-4000-8000-000000000a07"
+          ]
         },
         {
           "username": "carol",
-          "membershipType": "UNMANAGED"
+          "membershipType": "UNMANAGED",
+          "groups": [
+            "00000000-0000-4000-8000-000000000a01"
+          ]
         },
         {
           "username": "dave",
-          "membershipType": "UNMANAGED"
+          "membershipType": "UNMANAGED",
+          "groups": [
+            "00000000-0000-4000-8000-000000000a02"
+          ]
         },
         {
           "username": "erin",
-          "membershipType": "UNMANAGED"
+          "membershipType": "UNMANAGED",
+          "groups": [
+            "00000000-0000-4000-8000-000000000a03"
+          ]
         },
         {
           "username": "frank",
-          "membershipType": "UNMANAGED"
+          "membershipType": "UNMANAGED",
+          "groups": [
+            "00000000-0000-4000-8000-000000000a04"
+          ]
         },
         {
           "username": "heidi",
           "membershipType": "UNMANAGED"
+        },
+        {
+          "username": "grace",
+          "membershipType": "UNMANAGED",
+          "groups": [
+            "00000000-0000-4000-8000-000000000a03"
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "id": "00000000-0000-4000-8000-000000000a01",
+          "name": "list",
+          "path": "/list",
+          "clientRoles": {
+            "workspace-api": [
+              "list"
+            ]
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000a02",
+          "name": "read",
+          "path": "/read",
+          "clientRoles": {
+            "workspace-api": [
+              "read"
+            ]
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000a03",
+          "name": "write",
+          "path": "/write",
+          "clientRoles": {
+            "workspace-api": [
+              "write"
+            ]
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000a04",
+          "name": "delete",
+          "path": "/delete",
+          "clientRoles": {
+            "workspace-api": [
+              "delete"
+            ]
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000a05",
+          "name": "assign",
+          "path": "/assign",
+          "clientRoles": {
+            "workspace-api": [
+              "assign"
+            ]
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000a06",
+          "name": "stand-in",
+          "path": "/stand-in",
+          "clientRoles": {
+            "workspace-api": [
+              "stand-in"
+            ]
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000a07",
+          "name": "company-admin",
+          "path": "/company-admin",
+          "realmRoles": [
+            "company-admin"
+          ]
         }
       ]
     },
@@ -757,7 +843,39 @@
       "members": [
         {
           "username": "bob",
-          "membershipType": "UNMANAGED"
+          "membershipType": "UNMANAGED",
+          "groups": [
+            "00000000-0000-4000-8000-000000000b03"
+          ]
+        },
+        {
+          "username": "grace",
+          "membershipType": "UNMANAGED",
+          "groups": [
+            "00000000-0000-4000-8000-000000000b01"
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "id": "00000000-0000-4000-8000-000000000b01",
+          "name": "list",
+          "path": "/list",
+          "clientRoles": {
+            "workspace-api": [
+              "list"
+            ]
+          }
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000b03",
+          "name": "write",
+          "path": "/write",
+          "clientRoles": {
+            "workspace-api": [
+              "write"
+            ]
+          }
         }
       ]
     }

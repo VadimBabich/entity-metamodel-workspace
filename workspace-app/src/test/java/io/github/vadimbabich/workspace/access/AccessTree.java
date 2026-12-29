@@ -11,7 +11,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.json.JsonMapper;
 
-// Written to the database as items are added, and kept in memory for the reference.
+// Every item goes to the database and into memory, where ReferenceAccess reads it.
 final class AccessTree {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -112,7 +112,7 @@ final class AccessTree {
     return trashedIds.contains(item.id());
   }
 
-  /** Deletes the user's row first, so a tree can follow another that recorded the same user. */
+  /** Replaces what an earlier tree recorded for the same user. */
   void recordUser(String sub, UserRow userRow) {
     fixtures.sql("delete from app_user where sub = :sub")
         .bind("sub", sub)
@@ -142,9 +142,6 @@ final class AccessTree {
 
     if (userRow == UserRow.MARKED_INACTIVE) {
       mark(sub);
-    }
-
-    if (userRow != UserRow.ACTIVE) {
       inactiveOwners.add(sub);
     }
   }

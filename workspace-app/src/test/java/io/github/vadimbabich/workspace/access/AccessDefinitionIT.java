@@ -256,7 +256,7 @@ class AccessDefinitionIT {
 
   @ParameterizedTest(name = "the owner''s row: {0}")
   @MethodSource("ownersRows")
-  @DisplayName("a stand-in has an owner's place while the owner is marked inactive or is a user of another company")
+  @DisplayName("a stand-in has an owner's place while the owner is marked inactive")
   void aStandInHasThePlaceOfAnInactiveOwner(AccessTree.UserRow ownersRow, Permission expectedOfTheStandIn) {
     AccessTree company = AccessTree.createdIn(fixtures, "acme");
     company.addPolicy(company.root(), Map.of(), 4);
@@ -277,7 +277,7 @@ class AccessDefinitionIT {
 
     return Stream.of(
         Arguments.of(AccessTree.UserRow.MARKED_INACTIVE, theOwnersPlace),
-        Arguments.of(AccessTree.UserRow.IN_ANOTHER_COMPANY, theOwnersPlace),
+        Arguments.of(AccessTree.UserRow.IN_ANOTHER_COMPANY, HIDDEN),
         Arguments.of(AccessTree.UserRow.ACTIVE, HIDDEN),
         Arguments.of(AccessTree.UserRow.NONE, HIDDEN));
   }

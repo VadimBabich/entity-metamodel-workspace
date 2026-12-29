@@ -56,8 +56,8 @@ class CallerResolver {
   }
 
   private Mono<AppUser> userRowOf(TokenIdentity identity, long tokenCompanyId) {
-    return users.withSub(identity.sub())
-        .flatMap(existingUser -> synchronised(existingUser, identity, tokenCompanyId))
+    return users.withSub(tokenCompanyId, identity.sub())
+        .flatMap(existingUser -> synchronised(existingUser, identity))
         .switchIfEmpty(Mono.defer(() -> insertedUser(identity, tokenCompanyId)));
   }
 
@@ -80,16 +80,10 @@ class CallerResolver {
         null);
 
     return users.save(newUser)
-        .onErrorResume(DuplicateKeyException.class, _ -> users.withSub(identity.sub()));
+        .onErrorResume(DuplicateKeyException.class, _ -> users.withSub(tokenCompanyId, identity.sub()));
   }
 
-  private Mono<AppUser> synchronised(AppUser existingUser, TokenIdentity identity, long tokenCompanyId) {
-    boolean movedToAnotherCompany = existingUser.companyId() != tokenCompanyId;
-
-    if (movedToAnotherCompany) {
-      return movedToTokenCompany(existingUser, identity, tokenCompanyId);
-    }
-
+  private Mono<AppUser> synchronised(AppUser existingUser, TokenIdentity identity) {
     boolean profileChanged = !identity.profile().equals(UserProfile.of(existingUser));
 
     if (profileChanged) {
@@ -106,14 +100,7 @@ class CallerResolver {
         .then(reread(existingUser));
   }
 
-  private Mono<AppUser> movedToTokenCompany(AppUser existingUser, TokenIdentity identity, long tokenCompanyId) {
-    long appUserId = Objects.requireNonNull(existingUser.id());
-
-    return users.moveToCompany(appUserId, tokenCompanyId, identity.profile(), clock.instant())
-        .then(reread(existingUser));
-  }
-
   private Mono<AppUser> reread(AppUser existingUser) {
-    return Mono.defer(() -> users.withSub(existingUser.sub()));
+    return Mono.defer(() -> users.withSub(existingUser.companyId(), existingUser.sub()));
   }
 }

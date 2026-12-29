@@ -20,8 +20,7 @@ readonly REMOVED_CLIENT='workspace-sync'
 readonly START_KEYCLOAK_HINT='start it with: docker compose -f deploy/compose/compose.yaml up -d --wait keycloak'
 readonly STALE_REALM_HINT='the realm in Keycloak may predate the realm file: Keycloak imports it only when the realm does not exist yet; see "Applying an edit to the realm file" in deploy/compose/README.md'
 
-# username, organization alias, then the roles given to the user, each - for none: the API role, the
-# administrator's realm role, the stand-in's role.
+# username, organization alias, API role, administrator role, stand-in role (each -|name).
 readonly IDENTITIES=(
   'alice acme assign - stand-in'
   'ivan acme list company-admin -'
@@ -33,11 +32,29 @@ readonly IDENTITIES=(
   'bob globex write - -'
 )
 
+readonly MEMBER_OF_BOTH_COMPANIES='grace'
+# organization alias, API role.
+readonly ROLES_OF_THE_MEMBER_OF_BOTH=(
+  'acme write'
+  'globex list'
+)
+
 # argv: username, organization alias, audience, API role, administrator role, stand-in role (each -|name), client.
 # Prints one line per problem, nothing when the token is as expected.
 readonly CLAIM_PROBLEMS="${DECODE_TOKEN}"'
 username, organization, audience, api_role, administrator_role, stand_in_role, client = sys.argv[1:8]
 API_ROLES = ["list", "read", "write", "delete", "assign"]
+STAND_IN_ROLE = "stand-in"
+ADMINISTRATOR_ROLE = "company-admin"
+
+
+def realm_roles_in(holder):
+    return holder.get("realm_access", {}).get("roles", [])
+
+
+def api_roles_in(holder):
+    return sorted(holder.get("resource_access", {}).get(audience, {}).get("roles", []))
+
 
 if not claims.get("sub"):
     print("no sub")
@@ -45,17 +62,25 @@ if claims.get("preferred_username") != username:
     print("preferred_username is %r" % claims.get("preferred_username"))
 if claims.get("email") != username + "@example.org":
     print("email is %r" % claims.get("email"))
-if claims.get("organization") != [organization]:
-    print("organization is %r, expected [%r]" % (claims.get("organization"), organization))
+
+organization_claim = claims.get("organization")
+company_entry = {}
+if isinstance(organization_claim, list):
+    print("organization is the list %r, expected an object" % organization_claim)
+elif not isinstance(organization_claim, dict) or list(organization_claim) != [organization]:
+    print("organization is %r, expected an object with the one entry %r" % (organization_claim, organization))
+else:
+    company_entry = organization_claim[organization]
+
 if claims.get("aud") != audience:
     print("aud is %r, expected %r" % (claims.get("aud"), audience))
 
 expected_realm_roles = []
 if administrator_role != "-":
     expected_realm_roles = [administrator_role]
-realm_roles = claims.get("realm_access", {}).get("roles", [])
+realm_roles = realm_roles_in(company_entry)
 if realm_roles != expected_realm_roles:
-    print("the realm roles are %r, expected %r" % (realm_roles, expected_realm_roles))
+    print("the realm roles in the organization are %r, expected %r" % (realm_roles, expected_realm_roles))
 
 if claims.get("azp") != client:
     print("azp is %r, expected %r" % (claims.get("azp"), client))
@@ -65,9 +90,20 @@ if api_role != "-":
 if stand_in_role != "-":
     expected_api_roles = expected_api_roles + [stand_in_role]
 expected_api_roles = sorted(expected_api_roles)
-api_roles = sorted(claims.get("resource_access", {}).get(audience, {}).get("roles", []))
+api_roles = api_roles_in(company_entry)
 if api_roles != expected_api_roles:
-    print("the API roles are %r, expected %r" % (api_roles, expected_api_roles))
+    print("the API roles in the organization are %r, expected %r" % (api_roles, expected_api_roles))
+
+for role in realm_roles_in(claims) + api_roles_in(claims):
+    if role in API_ROLES + [STAND_IN_ROLE, ADMINISTRATOR_ROLE]:
+        print("the role %s stands outside the organization" % role)
+'
+
+# stdin: an access token. Prints its organization claim, nothing when the claim is absent or empty.
+readonly NAMED_ORGANIZATIONS="${DECODE_TOKEN}"'
+organization_claim = claims.get("organization")
+if organization_claim:
+    print(json.dumps(organization_claim))
 '
 
 readonly OAUTH_ERROR='
@@ -133,7 +169,7 @@ check_token_claims() {
     return 0
   fi
 
-  if [[ "${claim_problems}" == *"no sub"* ]]; then
+  if [[ "${claim_problems}" == *"no sub"* || "${claim_problems}" == *"organization is the list"* ]]; then
     claim_problems="${claim_problems}; ${STALE_REALM_HINT}"
   fi
 
@@ -167,7 +203,52 @@ check_demonstration_tokens() {
     checked_users=$((checked_users + 1))
   done
 
-  log_info "every demonstration user's token (${checked_users}) carries its profile, one organization, its client and its roles"
+  log_info "the token of every demonstration user of one company (${checked_users}) carries its profile, one organization, its client and its roles"
+}
+
+check_token_names_the_company_asked_for() {
+  local company_role
+  local organization
+  local api_role
+  local access_token
+
+  for company_role in "${ROLES_OF_THE_MEMBER_OF_BOTH[@]}"; do
+    read -r organization api_role <<< "${company_role}"
+
+    if ! access_token="$(user_token_in_company "${MEMBER_OF_BOTH_COMPANIES}" "${organization}")"; then
+      log_error "Keycloak issued no token for ${MEMBER_OF_BOTH_COMPANIES} in ${organization}; ${STALE_REALM_HINT}"
+      return 1
+    fi
+
+    if ! check_token_claims "${MEMBER_OF_BOTH_COMPANIES}" "${organization}" "${api_role}" - - "${access_token}"; then
+      log_error "${MEMBER_OF_BOTH_COMPANIES}'s token asked for ${organization} is not as expected; the reason is above"
+      return 1
+    fi
+
+    log_info "${MEMBER_OF_BOTH_COMPANIES}'s token asked for ${organization} names that company alone, with the role ${api_role}"
+  done
+}
+
+check_token_without_a_company_asked_for() {
+  local access_token
+  local named_organizations
+
+  if ! access_token="$(user_token "${MEMBER_OF_BOTH_COMPANIES}")"; then
+    log_error "Keycloak issued no token for ${MEMBER_OF_BOTH_COMPANIES}; ${STALE_REALM_HINT}"
+    return 1
+  fi
+
+  if ! named_organizations="$(printf '%s' "${access_token}" | python3 -c "${NAMED_ORGANIZATIONS}" 2> /dev/null)"; then
+    log_error "${MEMBER_OF_BOTH_COMPANIES}'s token could not be decoded as a JWT"
+    return 1
+  fi
+
+  if [ -n "${named_organizations}" ]; then
+    log_error "${MEMBER_OF_BOTH_COMPANIES}'s token asked for no company names ${named_organizations}, expected none"
+    return 1
+  fi
+
+  log_info "${MEMBER_OF_BOTH_COMPANIES}'s token asked for no company names none"
 }
 
 # The application calls no Admin API, so the realm keeps no client that signs in without a user. Without a
@@ -247,6 +328,14 @@ main() {
   fi
 
   if ! check_demonstration_tokens; then
+    return 1
+  fi
+
+  if ! check_token_names_the_company_asked_for; then
+    return 1
+  fi
+
+  if ! check_token_without_a_company_asked_for; then
     return 1
   fi
 

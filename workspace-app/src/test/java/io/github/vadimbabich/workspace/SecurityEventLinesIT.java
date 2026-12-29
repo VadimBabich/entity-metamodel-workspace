@@ -14,6 +14,7 @@ import io.github.vadimbabich.workspace.support.TestTokens;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -103,6 +104,18 @@ class SecurityEventLinesIT {
 
     assertThat(keyValueOf(line, "event.action")).isEqualTo("authn_login_fail");
     assertThat(keyValueOf(line, "event.reason")).isEqualTo("the token names an unknown organization");
+    assertThat(keyValueOf(line, "user.id")).isEqualTo(SUBJECT);
+  }
+
+  @Test
+  @DisplayName("a valid token that names no company, refused before it has a principal, names its user too")
+  void aValidTokenThatNamesNoCompanyNamesItsUser() {
+    String tokenOfNoCompany = TestTokens.signedTokenWithClaims(Map.of(), SUBJECT);
+
+    ILoggingEvent line = onlyLineOf(() -> callWith(tokenOfNoCompany), HttpStatus.UNAUTHORIZED);
+
+    assertThat(keyValueOf(line, "event.action")).isEqualTo("authn_login_fail");
+    assertThat(keyValueOf(line, "event.reason")).isEqualTo("the token names no organization");
     assertThat(keyValueOf(line, "user.id")).isEqualTo(SUBJECT);
   }
 

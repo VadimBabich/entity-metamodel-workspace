@@ -4,6 +4,7 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.oidc.StandardClaimNames;
@@ -44,14 +45,18 @@ public final class TestCallers {
     return "{\"sub\": \"%s\"}".formatted(subject);
   }
 
+  public static Map<String, Object> organizationClaimFor(String companyAlias) {
+    return Map.of(companyAlias, Map.of());
+  }
+
   public static JwtMutator memberOf(String companyAlias, String subject) {
-    return withOrganizationClaim(subject, List.of(companyAlias));
+    return withOrganizationClaim(subject, organizationClaimFor(companyAlias));
   }
 
   public static JwtMutator namedMemberOf(String companyAlias, String subject, String displayName) {
     return mockJwt()
         .jwt(token -> token.subject(subject)
-            .claim("organization", List.of(companyAlias))
+            .claim("organization", organizationClaimFor(companyAlias))
             .claim(StandardClaimNames.NAME, displayName))
         .authorities(authoritiesOf(API_ROLES));
   }

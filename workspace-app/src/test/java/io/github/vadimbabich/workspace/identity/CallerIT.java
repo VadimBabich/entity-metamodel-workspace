@@ -14,6 +14,8 @@ import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -98,11 +100,7 @@ class CallerIT {
 
   @Test
   void concurrentFirstRequestsOfOneUserCreateOneRow() {
-    Jwt token = Jwt.withTokenValue("token")
-        .header("alg", "RS256")
-        .subject(ALICE)
-        .claim("organization", List.of(ACME))
-        .build();
+    Jwt token = tokenOfAliceIn(ACME);
 
     Mono<List<Long>> callerIds = Flux.range(1, 20)
         .flatMap(_ -> callers.resolve(token))
@@ -119,14 +117,32 @@ class CallerIT {
   }
 
   @Test
-  void aUserMovedToAnotherOrganizationFollowsTheToken() {
+  void concurrentFirstRequestsOfOneUserInTwoCompaniesCreateOneRowInEach() {
+    Flux<Jwt> tokensOfBothCompanies = Flux.just(tokenOfAliceIn(ACME), tokenOfAliceIn(GLOBEX)).repeat(9);
+
+    Mono<Set<Caller>> distinctCallers = tokensOfBothCompanies
+        .flatMap(callers::resolve)
+        .collect(Collectors.toSet());
+
+    StepVerifier.create(distinctCallers)
+        .assertNext(resolved -> assertThat(resolved).hasSize(2))
+        .verifyComplete();
+    StepVerifier.create(userRowsOfAlice())
+        .expectNext(List.of("acme", "globex"))
+        .verifyComplete();
+  }
+
+  @Test
+  void aRequestInASecondCompanyAddsARowThereAndLeavesTheFirstAlone() {
     currentCallerAs(TestCallers.memberOf(ACME, ALICE)).expectStatus().isOk();
+    long acmeRowId = fixtures.appUserIdOf(ACME, ALICE);
 
     currentCallerAs(TestCallers.memberOf(GLOBEX, ALICE)).expectStatus().isOk();
 
     StepVerifier.create(userRowsOfAlice())
-        .expectNext(List.of("globex"))
+        .expectNext(List.of("acme", "globex"))
         .verifyComplete();
+    assertThat(fixtures.appUserIdOf(ACME, ALICE)).isEqualTo(acmeRowId);
   }
 
   @Test
@@ -135,7 +151,7 @@ class CallerIT {
 
     JwtMutator renamed = mockJwt().jwt(token -> token
         .subject(ALICE)
-        .claim("organization", List.of(ACME))
+        .claim("organization", TestCallers.organizationClaimFor(ACME))
         .claim("preferred_username", "alice")
         .claim("email", "alice@example.org"));
     currentCallerAs(renamed).expectStatus().isOk();
@@ -154,7 +170,7 @@ class CallerIT {
 
   @Test
   void aTokenWithTwoOrganizationsIsRefusedAndWritesNothing() {
-    expectRefusedWithoutARow(TestCallers.withOrganizationClaim(ALICE, List.of(ACME, GLOBEX)));
+    expectRefusedWithoutARow(TestCallers.withOrganizationClaim(ALICE, Map.of(ACME, Map.of(), GLOBEX, Map.of())));
   }
 
   @Test
@@ -165,7 +181,7 @@ class CallerIT {
   @Test
   void aTokenWithoutASubjectIsRefusedAndWritesNothing() {
     JwtMutator withoutSubject = mockJwt().jwt(token -> token
-        .claim("organization", List.of(ACME))
+        .claim("organization", TestCallers.organizationClaimFor(ACME))
         .claims(claims -> claims.remove("sub")));
 
     currentCallerAs(withoutSubject)
@@ -205,6 +221,14 @@ class CallerIT {
         .verifyComplete();
   }
 
+  private static Jwt tokenOfAliceIn(String companyAlias) {
+    return Jwt.withTokenValue("token")
+        .header("alg", "RS256")
+        .subject(ALICE)
+        .claim("organization", TestCallers.organizationClaimFor(companyAlias))
+        .build();
+  }
+
   private WebTestClient.ResponseSpec currentCallerAs(JwtMutator caller) {
     return client.mutateWith(caller).get().uri(CURRENT_CALLER).exchange();
   }
@@ -212,6 +236,7 @@ class CallerIT {
   private Mono<List<String>> userRowsOfAlice() {
     return fixtures.sql("""
             select c.alias from app_user u join company c on c.company_id = u.company_id where u.sub = '%s'
+            order by c.alias
             """.formatted(ALICE))
         .map(row -> Objects.requireNonNull(row.get(0, String.class)))
         .all()

@@ -2,6 +2,8 @@ package io.github.vadimbabich.workspace.web.error;
 
 import java.security.Principal;
 import java.time.Clock;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
@@ -12,8 +14,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
-// Refusals that need no credential can arrive at any rate, so their lines are capped per minute; the metric still
-// counts each one. Token-less requests get their own share: they cost nothing to send and would crowd out the rest.
+// Anyone can cause these refusals, so their lines are capped per minute; the metric still counts each one. Requests
+// without a token have their own share, or they would crowd out the refused tokens.
 @Component
 class SecurityEventLog {
 
@@ -40,6 +42,14 @@ class SecurityEventLog {
 
   Mono<Void> refusedToken(ServerWebExchange exchange, String reason) {
     return subjectOf(exchange)
+        .doOnNext(subject -> writeRefusedToken(exchange, subject, reason, linesOfRefusedTokens))
+        .then();
+  }
+
+  Mono<Void> refusedValidToken(ServerWebExchange exchange, String reason, @Nullable String tokenSubject) {
+    String subjectWithoutAPrincipal = Objects.requireNonNullElse(tokenSubject, NO_KNOWN_CALLER);
+
+    return subjectOf(exchange, subjectWithoutAPrincipal)
         .doOnNext(subject -> writeRefusedToken(exchange, subject, reason, linesOfRefusedTokens))
         .then();
   }
@@ -138,9 +148,13 @@ class SecurityEventLog {
   }
 
   private static Mono<String> subjectOf(ServerWebExchange exchange) {
+    return subjectOf(exchange, NO_KNOWN_CALLER);
+  }
+
+  private static Mono<String> subjectOf(ServerWebExchange exchange, String subjectWithoutAPrincipal) {
     return exchange.getPrincipal()
         .mapNotNull(Principal::getName)
-        .defaultIfEmpty(NO_KNOWN_CALLER);
+        .defaultIfEmpty(subjectWithoutAPrincipal);
   }
 
   private record Share(String name, LinesPerMinute lines) {

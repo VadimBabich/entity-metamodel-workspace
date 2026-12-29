@@ -99,27 +99,33 @@ access_token_of() {
   body_of "${token_response}" | python3 -c "${ACCESS_TOKEN}" "${holder}"
 }
 
-# Every demonstration password equals the user name.
-user_token_from() {
-  if [ "$#" -ne 2 ]; then
-    printf 'usage: user_token_from <client> <username>\n' >&2
-    return "${USAGE_STATUS}"
-  fi
-
+# Every demonstration password equals the user name. Further arguments go to curl.
+requested_user_token() {
   local client="$1"
   local username="$2"
+  shift 2
   local token_response
 
   if ! token_response="$(http_call -X POST "${TOKEN_URL}" \
     --data-urlencode 'grant_type=password' \
     --data-urlencode "client_id=${client}" \
     --data-urlencode "username=${username}" \
-    --data-urlencode "password=${username}")"; then
+    --data-urlencode "password=${username}" \
+    "$@")"; then
     printf 'no token for %s through %s: Keycloak did not answer at %s\n' "${username}" "${client}" "${TOKEN_URL}" >&2
     return 1
   fi
 
   access_token_of "${username} through ${client}" "${token_response}"
+}
+
+user_token_from() {
+  if [ "$#" -ne 2 ]; then
+    printf 'usage: user_token_from <client> <username>\n' >&2
+    return "${USAGE_STATUS}"
+  fi
+
+  requested_user_token "$1" "$2"
 }
 
 user_token() {
@@ -129,4 +135,14 @@ user_token() {
   fi
 
   user_token_from "${TOKEN_CLIENT}" "$1"
+}
+
+# For a member of several companies, Keycloak names only the one the scope asks for.
+user_token_in_company() {
+  if [ "$#" -ne 2 ]; then
+    printf 'usage: user_token_in_company <username> <organization alias>\n' >&2
+    return "${USAGE_STATUS}"
+  fi
+
+  requested_user_token "${TOKEN_CLIENT}" "$1" --data-urlencode "scope=organization:$2"
 }

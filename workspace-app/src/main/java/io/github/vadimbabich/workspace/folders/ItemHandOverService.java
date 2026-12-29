@@ -47,8 +47,7 @@ class ItemHandOverService {
   }
 
   private Mono<Void> activeUserOfTheCompany(Caller caller, String subject) {
-    return users.withSub(subject)
-        .filter(knownUser -> knownUser.companyId() == caller.companyId())
+    return users.withSub(caller.companyId(), subject)
         .switchIfEmpty(refused(ProblemCondition.NEW_OWNER_UNSUITABLE))
         .then(Mono.defer(() -> inactiveUsers.isMarked(caller.companyId(), subject)))
         .filter(marked -> !marked)

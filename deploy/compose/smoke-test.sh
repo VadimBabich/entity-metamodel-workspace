@@ -433,7 +433,7 @@ query_value() {
   "${COMPOSE[@]}" exec -T postgres psql -U workspace -d workspace -tAc "$1"
 }
 
-# Carol sees every top-level folder of acme, hidden ones included. The id is opaque, so it is taken as the API wrote it.
+# Carol sees every top-level folder of acme, hidden ones included.
 acme_folder_id() {
   local folder_name="$1"
   local carol_token
@@ -460,6 +460,18 @@ token_for() {
 
   if ! access_token="$(user_token "${username}")"; then
     fail "Keycloak issued no token for ${username}"
+  fi
+
+  printf '%s' "${access_token}"
+}
+
+token_in_company() {
+  local username="$1"
+  local company="$2"
+  local access_token
+
+  if ! access_token="$(user_token_in_company "${username}" "${company}")"; then
+    fail "Keycloak issued no token for ${username} in ${company}"
   fi
 
   printf '%s' "${access_token}"
@@ -824,7 +836,19 @@ post_written_folder() {
   post_folder "${access_token}" "${parent_id}" "${WRITTEN_FOLDER_NAME}"
 }
 
-# A later run finds the folder of the first: the 409 names it, as it does for a client that sent a create twice.
+written_folder_status() {
+  local access_token="$1"
+  local parent_id="$2"
+  local api_response
+
+  if ! api_response="$(post_written_folder "${access_token}" "${parent_id}")"; then
+    fail "the POST of a folder ${WRITTEN_FOLDER_NAME} below ${parent_id} did not complete"
+  fi
+
+  status_of "${api_response}"
+}
+
+# On a later run the folder exists, and the 409 names it.
 created_or_found_folder_id() {
   local access_token="$1"
   local parent_id="$2"
@@ -856,7 +880,7 @@ written_folder_id() {
   created_or_found_folder_id "${access_token}" "${parent_id}" "${WRITTEN_FOLDER_NAME}"
 }
 
-# Further arguments are passed to curl, for an If-Match header.
+# Further arguments go to curl, for an If-Match header.
 rename_status() {
   local access_token="$1"
   local item_id="$2"
@@ -945,7 +969,7 @@ expect_status() {
   fi
 }
 
-# Leaves the folder live, as it found it. With force, so that a folder someone filled by hand is still trashed.
+# Leaves the folder live. Uses force, so a folder someone filled by hand is trashed too.
 check_trash_and_restore() {
   local erin_token="$1"
   local folder_id="$2"
@@ -1034,8 +1058,7 @@ move_status() {
   patch_status "${access_token}" "${item_id}" "{\"name\": \"${new_name}\", \"parentId\": \"${new_folder_id}\"}"
 }
 
-# check_purge removes the moved folder. Its name is this run's own, so a run stopped before the purge blocks no later
-# one.
+# check_purge removes the moved folder. Its name is this run's own, so an interrupted run blocks no later one.
 check_move() {
   local projects_id="$1"
   local erin_token="$2"
@@ -1145,7 +1168,7 @@ mark_active() {
   set_user_status "$1" ACTIVE
 }
 
-# Leaves frank active, as it found him. alice holds the stand-in role; frank owns the handbook.
+# Leaves frank active. alice holds the stand-in role; frank owns the handbook.
 check_user_status_and_stand_in() {
   local handbook_id
   local alice_token
@@ -1268,8 +1291,7 @@ content_of() {
   http_call -H "Authorization: Bearer ${access_token}" "$@" "${API_URL}/api/v1/files/${file_id}/content"
 }
 
-# check_purge removes the file with its folder. The name is this run's own, so a run stopped before the purge blocks no
-# later one.
+# check_purge removes the file with its folder. Its name is this run's own, so an interrupted run blocks no later one.
 check_content() {
   local projects_id="$1"
   local erin_token="$2"
@@ -1371,7 +1393,7 @@ wait_for_thumbnail() {
   fail "the image had no thumbnail after ${ATTEMPTS} attempts: the thumbnail job does not run"
 }
 
-# check_purge removes the image with its folder, as it does check_content's file.
+# check_purge removes the image with its folder.
 check_thumbnail() {
   local projects_id="$1"
   local erin_token="$2"
@@ -1385,7 +1407,7 @@ check_thumbnail() {
   frank_token="$(token_for frank)"
   folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
 
-  # Piped, because a variable cannot hold the bytes; a failed first stage sends nothing, which the upload refuses.
+  # Piped, because a variable cannot hold the bytes. If the first stage fails, the upload refuses the empty body.
   if ! api_response="$(python3 -c "${PNG_IMAGE}" | http_call -X POST \
     -H "Authorization: Bearer ${erin_token}" -H 'Content-Type: image/png' --data-binary @- \
     "${API_URL}/api/v1/folders/${folder_id}/files?name=${file_name}")"; then
@@ -1436,7 +1458,7 @@ names_listed_at() {
   printf '%s' "${names}"
 }
 
-# check_purge removes the tagged folder. The tag's name is this run's own, so a tag left behind breaks no later run.
+# check_purge removes the tagged folder. The tag's name is this run's own, so one left behind breaks no later run.
 check_tags() {
   local projects_id="$1"
   local erin_token="$2"
@@ -1496,8 +1518,7 @@ check_tags() {
 finds the folder by the tag and the tag by its prefix, and removes it, which ends the tag"
 }
 
-# A run stopped half-way leaves a folder of this name: live, the next run finds and removes it; in the trash, it is in
-# nobody's way.
+# An interrupted run may leave this folder: the next run removes a live one, and a trashed one is in nobody's way.
 check_purge() {
   local projects_id="$1"
   local frank_token
@@ -1563,8 +1584,7 @@ check_purge() {
 empty one (204)"
 }
 
-# Renames the folder back, so a later run starts from the same state. The other name is this run's own: a run stopped
-# in between leaves a folder that no later run meets.
+# Renames the folder back for the next run. The other name is this run's own, so an interrupted run blocks no later one.
 check_folder_writes() {
   local renamed_name
   local projects_id
@@ -1573,7 +1593,6 @@ check_folder_writes() {
   local folder_id
   local tag_read
   local response_status
-  local api_response
 
   renamed_name="${WRITTEN_FOLDER_NAME}-renamed-$(date +%s)"
   projects_id="$(acme_folder_id projects)"
@@ -1606,13 +1625,40 @@ check_folder_writes() {
   check_purge "${projects_id}"
 
   dave_token="$(token_for dave)"
-  if ! api_response="$(post_written_folder "${dave_token}" "${projects_id}")"; then
-    fail "dave's POST of a folder did not complete"
-  fi
-
-  response_status="$(status_of "${api_response}")"
+  response_status="$(written_folder_status "${dave_token}" "${projects_id}")"
   expect_status "dave's POST of a folder, holding only the read role," "${response_status}" 403
   log_info "dave, holding the read role, creates nothing (403)"
+}
+
+# The role is checked before the folder, so an unknown folder shows which role counts and creates nothing.
+check_member_of_both_companies() {
+  local acme_token
+  local globex_token
+  local token_without_company
+  local response_status
+
+  acme_token="$(token_in_company grace acme)"
+  globex_token="$(token_in_company grace globex)"
+  token_without_company="$(token_for grace)"
+
+  response_status="$(status_for "${TOP_LEVEL_PATH}" "${acme_token}")"
+  expect_status "grace's listing in acme" "${response_status}" 200
+
+  response_status="$(status_for "${TOP_LEVEL_PATH}" "${globex_token}")"
+  expect_status "grace's listing in globex" "${response_status}" 200
+
+  response_status="$(status_for "${TOP_LEVEL_PATH}" "${token_without_company}")"
+  expect_status "grace's listing with no company named" "${response_status}" 401
+
+  response_status="$(written_folder_status "${acme_token}" "${UNKNOWN_FOLDER_ID}")"
+  expect_status "grace's POST below an unknown folder in acme, holding the write role there," "${response_status}" 404
+
+  response_status="$(written_folder_status "${globex_token}" "${UNKNOWN_FOLDER_ID}")"
+  expect_status "grace's POST below an unknown folder in globex, holding only the list role there," \
+    "${response_status}" 403
+
+  log_info "grace, a member of both companies, lists each one she names and is refused when she names none (401); \
+her write role counts in acme (404 for an unknown folder), not in globex (403)"
 }
 
 check_stored_subject() {
@@ -1673,7 +1719,7 @@ check_log_lines() {
 
   mark_inactive frank
 
-  # The status is captured rather than failed on, so frank is active again before any failure is reported.
+  # Captured, not failed on, so frank is active again before a failure is reported.
   refused_response="$(http_call -H "Authorization: Bearer ${frank_token}" -H "traceparent: ${CLIENT_TRACEPARENT}" \
     "${API_URL}${TOP_LEVEL_PATH}")" || request_status=$?
 
@@ -1713,7 +1759,7 @@ application_log_lines() {
   printf '%s\n' "${application_log}"
 }
 
-# Docker copies a container's output to its log asynchronously: a line written before the response may arrive after it.
+# Docker writes container logs asynchronously, so a line may arrive after the response.
 wait_for_refusal_lines() {
   local expected_refusals="$1"
   local attempt=1
@@ -1856,7 +1902,7 @@ check_prometheus_loads_the_alert_rules() {
   log_info "Prometheus evaluates the alert rules, none firing: $(on_one_line "${alert_names}")"
 }
 
-# The management port is published only to the compose network, so the request is made from inside the container.
+# The management port is reachable only inside the compose network.
 check_management_endpoint_takes_its_own_parameters() {
   local filtered_scrape="${MANAGEMENT_URL}/actuator/prometheus?includedNames=jvm_memory_used_bytes"
 
@@ -1871,7 +1917,7 @@ token_less_refusal_line_count() {
   log_line_count "${TOKEN_LESS_REFUSAL_LINE}" 'token-less refusal lines'
 }
 
-# A burst may straddle a clock minute, so up to two minutes' shares of lines are allowed.
+# A burst may straddle a clock minute, so two minutes' shares of lines are allowed.
 check_token_less_refusal_lines_are_bounded() {
   local lines_before
   local lines_after
@@ -1929,7 +1975,7 @@ main() {
 
   check_identities
 
-  # A run stopped while frank was marked inactive must not fail the next one.
+  # An interrupted run may have left frank inactive.
   mark_active frank
 
   check_unauthenticated_calls
@@ -1940,6 +1986,7 @@ main() {
   check_subtree_and_tree
   check_wider_policy_inside
   check_folder_writes
+  check_member_of_both_companies
   check_stored_subject
   check_user_status_and_stand_in
   check_refusals

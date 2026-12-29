@@ -31,7 +31,7 @@ class TokenDecoderTest {
   private final RSAKey signingKey = newKey();
   private final TokenDecoder decoder =
       new TokenDecoder(_ -> Flux.just(signingKey.toPublicJWK()), ISSUER, List.of(AUDIENCE, "reporting-api"),
-          new TokenProperties(AUDIENCE, List.of(NAMED_CLIENT, "workspace-dev-cli"), null));
+          new TokenProperties(AUDIENCE, List.of(NAMED_CLIENT, "workspace-dev-cli")));
 
   @Test
   void aTokenForAnyConfiguredAudienceIsAccepted() {

@@ -10,6 +10,7 @@ import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static io.github.vadimbabich.workspace.support.TestCallers.attributesOf;
 import static io.github.vadimbabich.workspace.support.TestCallers.heidi;
 import static io.github.vadimbabich.workspace.support.TestCallers.holdingOnly;
+import static io.github.vadimbabich.workspace.support.TestCallers.organizationClaimFor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
 
@@ -222,7 +223,7 @@ class FolderListingIT {
   void aRealmRoleAddsNothingToTheListRole() {
     JwtMutator heidiWithRealmRole = mockJwt().jwt(token -> token
         .subject(HEIDI)
-        .claim("organization", List.of(ACME))
+        .claim("organization", organizationClaimFor(ACME))
         .claim("realm_access", Map.of("roles", List.of("realm-manager"))));
     JwtMutator realmRoleHolder = holdingOnly(heidiWithRealmRole, "list");
 
@@ -379,6 +380,19 @@ class FolderListingIT {
     Node notesFile = childNamed(childrenOf(projects, heidi()), "notes.txt");
 
     assertThat(notesFile.getCreatedBy()).isEqualTo(new Actor("seed"));
+  }
+
+  @Test
+  @DisplayName("a user of two companies keeps their name in one after changing it in the other")
+  void aUserOfTwoCompaniesKeepsTheirNameInOneAfterChangingItInTheOther() {
+    fixtures.run("update node set created_by = '%1$s', owner = '%1$s' where node_id = %2$d".formatted(HEIDI, notes));
+    topLevelFolders(TestCallers.namedMemberOf(ACME, HEIDI, HEIDI_NAME));
+
+    topLevelFolders(TestCallers.namedMemberOf(GLOBEX, HEIDI, HEIDI_NAME));
+    topLevelFolders(TestCallers.namedMemberOf(GLOBEX, HEIDI, "Heidi of Globex"));
+
+    Node notesFile = childNamed(childrenOf(projects, alice()), "notes.txt");
+    assertThat(notesFile.getCreatedBy()).isEqualTo(new Actor(HEIDI).displayName(HEIDI_NAME));
   }
 
   private static Node childNamed(List<Node> children, String name) {

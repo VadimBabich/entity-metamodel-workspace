@@ -4,6 +4,7 @@ import io.github.vadimbabich.workspace.web.error.RefusedValidTokenException;
 import java.util.Optional;
 import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointProperties;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.stereotype.Component;
@@ -12,8 +13,7 @@ import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
-// Must keep the default, lowest order, after the security chain: it needs the validated token, and must not write a
-// user row for a caller the chain refuses.
+// Keeps the default, lowest order, to run after the security chain: a caller the chain refuses must get no user row.
 @Component
 class CallerFilter implements WebFilter {
 
@@ -38,7 +38,7 @@ class CallerFilter implements WebFilter {
       return chain.filter(exchange);
     }
 
-    // Not switchIfEmpty: the chain's Mono<Void> completes empty, so the fallback would run the chain again.
+    // Not switchIfEmpty: the chain's Mono<Void> is always empty, so the fallback would run it again.
     return exchange.getPrincipal()
         .ofType(JwtAuthenticationToken.class)
         .singleOptional()
@@ -64,7 +64,7 @@ class CallerFilter implements WebFilter {
       JwtAuthenticationToken tokenAuthentication, ServerWebExchange exchange, WebFilterChain chain) {
     return callers.resolve(tokenAuthentication.getToken())
         .flatMap(caller -> continueAs(caller, tokenAuthentication, exchange, chain))
-        .onErrorResume(CallerRefusedException.class, refusal -> refuse(exchange, refusal));
+        .onErrorResume(CallerRefusedException.class, refusal -> refuse(exchange, refusal, tokenAuthentication.getToken()));
   }
 
   private static Mono<Void> continueAs(
@@ -75,7 +75,9 @@ class CallerFilter implements WebFilter {
         .contextWrite(ReactiveSecurityContextHolder.withAuthentication(callerAuthentication));
   }
 
-  private Mono<Void> refuse(ServerWebExchange exchange, CallerRefusedException refusal) {
-    return authenticationEntryPoint.commence(exchange, new RefusedValidTokenException(refusal.getMessage()));
+  private Mono<Void> refuse(ServerWebExchange exchange, CallerRefusedException refusal, Jwt token) {
+    RefusedValidTokenException refusedToken = new RefusedValidTokenException(refusal.getMessage(), token.getSubject());
+
+    return authenticationEntryPoint.commence(exchange, refusedToken);
   }
 }

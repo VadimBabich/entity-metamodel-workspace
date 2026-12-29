@@ -21,7 +21,7 @@ public interface AppUserRepository extends ReactiveCrudRepository<AppUser, Long>
 
 interface AppUserQueries {
 
-  Mono<AppUser> withSub(String sub);
+  Mono<AppUser> withSub(long companyId, String sub);
 }
 
 @Component
@@ -38,12 +38,13 @@ class AppUserQueriesImpl implements AppUserQueries {
   }
 
   @Override
-  public Mono<AppUser> withSub(String sub) {
+  public Mono<AppUser> withSub(long companyId, String sub) {
     FluentSelect<AppUser> userWithSub = FluentSelect.from(AppUser__.ENTITY)
-        .where(AppUser__.SUB.is(sub));
+        .where(AppUser__.COMPANY_ID.is(companyId).and(AppUser__.SUB.is(sub)));
 
     LOG.atDebug()
         .addKeyValue("queryName", "withSub")
+        .addKeyValue("companyId", companyId)
         .addKeyValue("sqlPreview", () -> renderer.render(userWithSub).preview())
         .log("query");
 
@@ -54,8 +55,6 @@ class AppUserQueriesImpl implements AppUserQueries {
 interface AppUserUpdates {
 
   Mono<Void> refreshProfile(long appUserId, UserProfile profile, Instant syncedAt);
-
-  Mono<Void> moveToCompany(long appUserId, long companyId, UserProfile profile, Instant syncedAt);
 }
 
 @Component
@@ -69,30 +68,13 @@ class AppUserUpdatesImpl implements AppUserUpdates {
 
   @Override
   public Mono<Void> refreshProfile(long appUserId, UserProfile profile, Instant syncedAt) {
-    Update refreshedProfile = profileOf(profile, syncedAt);
-
-    return updateRow(appUserId, refreshedProfile);
-  }
-
-  @Override
-  public Mono<Void> moveToCompany(long appUserId, long companyId, UserProfile profile, Instant syncedAt) {
-    Update movedToCompany = profileOf(profile, syncedAt)
-        .set(AppUser__.COMPANY_ID.name(), companyId);
-
-    return updateRow(appUserId, movedToCompany);
-  }
-
-  private Mono<Void> updateRow(long appUserId, Update changes) {
     Query userRow = Query.query(Criteria.where(AppUser__.ID.name()).is(appUserId));
-
-    return entityTemplate.update(userRow, changes, AppUser.class).then();
-  }
-
-  private static Update profileOf(UserProfile profile, Instant syncedAt) {
-    return Update.update(AppUser__.USERNAME.name(), profile.username())
+    Update refreshedProfile = Update.update(AppUser__.USERNAME.name(), profile.username())
         .set(AppUser__.EMAIL.name(), profile.email())
         .set(AppUser__.EMAIL_VERIFIED.name(), profile.emailVerified())
         .set(AppUser__.DISPLAY_NAME.name(), profile.displayName())
         .set(AppUser__.SYNCED_AT.name(), syncedAt);
+
+    return entityTemplate.update(userRow, refreshedProfile, AppUser.class).then();
   }
 }
