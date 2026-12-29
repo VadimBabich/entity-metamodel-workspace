@@ -59,7 +59,7 @@ gives every user `company-admin`, `assign` or `stand-in`.
 Every password equals the user name; every address is `<user>@example.org`. `check-identity.sh`
 asserts all of this against a running Keycloak.
 
-The realm file copies Keycloak 26.8.2's built-in client scopes, because an import that defines any
+The realm file copies Keycloak 26.8.4's built-in client scopes, because an import that defines any
 scope gets none of them; compare them on a Keycloak upgrade. Never commit an export made by the
 server: it carries the realm's private keys, which the secret scan misses; Guards refuses it.
 
