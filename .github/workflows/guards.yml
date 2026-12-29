@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 # No concurrency group: the history job checks only the commits its event adds, so a cancelled run
-# would leave those commits checked by no completed run. Every job here takes seconds.
+# would leave those commits unchecked.
 
 defaults:
   run:
@@ -58,7 +58,7 @@ jobs:
         run: .github/scripts/check-doc-ceilings.sh
 
       # The secret scan reports none of the private keys a server-made Keycloak export carries.
-      - name: Fail on a realm export with keys, a literal secret or no basic scope
+      - name: Fail on a realm export with keys, a literal secret, no basic scope or a role outside an organization group
         run: .github/scripts/check-realm-export.sh
 
       - name: Fail on a dashboard job that prometheus.yml does not define

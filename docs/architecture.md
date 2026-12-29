@@ -32,7 +32,7 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 |---|---|---|
 | `company` | one row per Keycloak organization; inserting one creates its root folder | the seed |
 | `node` | folders and files, so a listing is one index-ordered query; one nameless root per company, holding folders only | the seed; the application creates folders and renames, moves, hands over, trashes, restores and purges items |
-| `app_user` | one row per token `sub`, created on a caller's first request with an API role | the application |
+| `app_user` | one row per company and token `sub`, created on a caller's first request in the company with an API role | the application |
 | `inactive_user` | a company's mark that a user is gone from it, by subject, with who set it | the application |
 | `acl.access_policy` | an access level on one item for callers whose attributes contain the policy's; the company default sits on the root | the seed; the application replaces an item's policies |
 | `version` | one immutable content state of a file, with the type detected in it; the newest sets the file's size, type and last change by trigger | the seed; the application adds one per upload and per copy |
@@ -50,8 +50,8 @@ deletes rows.
 **Row security** on `node`, `acl.access_policy`, `version`, `blob`, `rendition`, `tag`, `item_tag`
 and `operation` shows the application role only the company its transaction sets, and nothing when
 none is set. It backs up the company predicate every statement still carries; it cannot stop code
-that runs arbitrary SQL. `company` and `app_user` are read before the company is known, so they have
-none.
+that runs arbitrary SQL. `company` is read before the company is known, and `app_user` before a
+transaction has set it, so they have none.
 
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
@@ -67,14 +67,19 @@ links; it changes neither and deletes no tag. It holds nothing in the schema `au
 
 ## Who sees what
 
-- **Company** comes from the token's organization claim; none, several or an unknown one is 401.
-- **Roles** `list`, `read`, `write`, `delete`, `assign` are client roles of `workspace-api`, each
-  including the ones before it. Each operation names its role; a caller without one gets 403 before
-  any lookup, and a changing method needs `write` before its body's media type is matched.
-- **The administrator's role** `company-admin` is a role of the realm, read only from
-  `realm_access.roles`; the API's roles are read only from the client's claim. A role of the same
-  name in the other place opens nothing. It opens the operation on users and no operation on an
-  item: an administrator reaches items by the API's roles and the policies, like anyone.
+- **Company** comes from the token's `organization` claim, an object with one entry for each company the
+  token names. A token without exactly one is 401 before its roles are judged. An unknown company is
+  401 too, but only after the role: a token without the role gets 403.
+- **Roles** count only in the company that gives them, so they are read only from the claim's one
+  entry; the same claims at the token's top level open nothing. `list`, `read`, `write`, `delete`,
+  `assign` are client roles of `workspace-api`, each including the ones before it, read from the
+  entry's `resource_access.workspace-api.roles`. Each operation names its role; a caller without one
+  gets 403 before any lookup, and a changing method needs `write` before its body's media type is
+  matched.
+- **The administrator's role** `company-admin` is a role of the realm, read only from the entry's
+  `realm_access.roles`. A role of the same name in the other place opens nothing. It opens the
+  operation on users and no operation on an item: an administrator reaches items by the API's roles
+  and the policies, like anyone.
 - **An inactive user** is one a company marked as gone (`inactive_user`, by company and subject).
   A request with a token for that company is answered 401 though the token is valid; a token for
   another company is served. So one company's administrator reaches no other company, and a
@@ -84,13 +89,11 @@ links; it changes neither and deletes no tag. It holds nothing in the schema `au
   carries); nothing reads it from Keycloak, and no audit record is written. Each request reads
   the mark with one more statement.
 - **The stand-in** holds the client role named by `workspace.identity.stand-in.role`. While an
-  item's or a folder's owner is inactive, by that mark or because their row is in another
-  company, a stand-in has the owner's place there (`acl.holds_owners_place`, asked by every
-  access definition): the floor, the right to set policies, and no lowering by a policy.
-  Policies still match the stand-in as themselves, and their own role still caps them. An
-  owner without a row and without a mark is not inactive. A stand-in pays two lookups for every
-  row they do not own: 20,000 children cost them about 80 ms where others pay 20 ms, and the
-  subtree or the shared list of a company of 100,000 items about 350 ms.
+  item's or a folder's owner is inactive by that mark, a stand-in has the owner's place there
+  (`acl.holds_owners_place`, asked by every access definition): the floor, the right to set
+  policies, and no lowering by a policy. Policies still match the stand-in as themselves, and
+  their own role still caps them. An owner without a mark is not inactive, whether they have a row
+  or not. A stand-in pays one lookup for every row they do not own.
 - **A hand-over** (`PUT /items/{id}/owner`) is the stand-in's, for an inactive owner's item, and
   needs the role `assign`. It changes the owner and nothing else: the policies stay, also those
   that name the former owner, because nothing tells a lift they set from a grant someone above

@@ -312,7 +312,7 @@ class SubtreeListingIT {
   void aCallersSecondSubtreeReadAtOnceAnswersTooManyRequests() {
     pageAt(client, descendantsPath(projects), alice());
     Sinks.One<String> alicesReadInFlight = Sinks.one();
-    subtreeReads.admitted(fixtures.appUserIdOf(ALICE), alicesReadInFlight.asMono()).toFuture();
+    subtreeReads.admitted(fixtures.appUserIdOf(ACME, ALICE), alicesReadInFlight.asMono()).toFuture();
 
     try {
       client.mutateWith(alice()).get().uri(descendantsPath(projects)).exchange()

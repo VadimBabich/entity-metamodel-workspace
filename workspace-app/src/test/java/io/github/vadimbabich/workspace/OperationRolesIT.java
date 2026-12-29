@@ -7,6 +7,7 @@ import static io.github.vadimbabich.workspace.support.TestCallers.acmeAdministra
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static io.github.vadimbabich.workspace.support.TestCallers.holdingNoRole;
 import static io.github.vadimbabich.workspace.support.TestCallers.holdingOnly;
+import static io.github.vadimbabich.workspace.support.TestCallers.memberOf;
 import static io.github.vadimbabich.workspace.support.TestCallers.withoutOrganization;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -36,6 +37,7 @@ import reactor.test.StepVerifier;
 class OperationRolesIT {
 
   private static final String ANY_IDENTIFIER = "1";
+  private static final String UNKNOWN_COMPANY = "initech";
 
   @Autowired
   WebTestClient client;
@@ -114,10 +116,10 @@ class OperationRolesIT {
   }
 
   @Test
-  @DisplayName("a caller holding no role is refused before being resolved: no role and no organization is 403")
+  @DisplayName("a caller holding no role is refused before being resolved: no role in an unknown organization is 403")
   void aCallerHoldingNoRoleIsRefusedBeforeBeingResolved() {
     for (Operation operation : ContractDocument.operations()) {
-      requestAs(holdingNoRole(withoutOrganization(ALICE)), operation)
+      requestAs(holdingNoRole(memberOf(UNKNOWN_COMPANY, ALICE)), operation)
           .expectStatus().isForbidden();
     }
   }

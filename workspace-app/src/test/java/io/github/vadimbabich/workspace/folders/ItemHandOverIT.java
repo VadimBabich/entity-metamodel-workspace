@@ -131,23 +131,39 @@ class ItemHandOverIT {
   }
 
   @Test
-  @DisplayName("an item of an owner whose row is in another company is handed over as well")
-  void anItemOfAnOwnerWhoIsAUserOfAnotherCompanyIsHandedOver() {
+  @DisplayName("an active owner who then works in another company keeps the item")
+  void anActiveOwnerWhoThenWorksInAnotherCompanyKeepsTheItem() {
     fixtures.run("delete from inactive_user");
-    fixtures.insertGlobex();
-    fixtures.writeDefaultPolicy(GLOBEX);
+    seedGlobex();
+    signedIn(heidi());
     signedIn(memberOf(GLOBEX, HEIDI));
 
-    handOverBy(standingIn(alice()), report, DEFAULT_SUBJECT).expectStatus().isNoContent();
+    expectProblem(handOverBy(standingIn(alice()), report, DEFAULT_SUBJECT), HttpStatus.FORBIDDEN, PERMISSION_DENIED);
 
-    assertThat(isOwnedBy(report, DEFAULT_SUBJECT)).isTrue();
+    assertThat(isOwnedBy(report, HEIDI)).isTrue();
+  }
+
+  @Test
+  @DisplayName("a member of two companies can be made the owner in either")
+  void aMemberOfTwoCompaniesCanBeMadeTheOwnerInEither() {
+    seedGlobex();
+    long globexFolder = folderOfGlobexOwnedByHeidi();
+    fixtures.run("insert into inactive_user (company_id, sub, marked_by) values (%d, '%s', 'administrator')"
+        .formatted(fixtures.companyIdOf(GLOBEX), HEIDI));
+    signedIn(memberOf(ACME, BOB));
+    signedIn(memberOf(GLOBEX, BOB));
+
+    handOverBy(standingIn(alice()), report, BOB).expectStatus().isNoContent();
+    handOverBy(standingIn(memberOf(GLOBEX, ALICE)), globexFolder, BOB).expectStatus().isNoContent();
+
+    assertThat(isOwnedBy(report, BOB)).isTrue();
+    assertThat(isOwnedBy(globexFolder, BOB)).isTrue();
   }
 
   @Test
   @DisplayName("a new owner who never used the service, is inactive or is a user of another company is refused")
   void aNewOwnerWhoIsNoActiveUserOfTheCompanyIsRefused() {
-    fixtures.insertGlobex();
-    fixtures.writeDefaultPolicy(GLOBEX);
+    seedGlobex();
     signedIn(memberOf(GLOBEX, BOB));
     signedIn(memberOf(ACME, "sub-carol"));
     fixtures.markInactive("sub-carol");
@@ -203,6 +219,20 @@ class ItemHandOverIT {
     expectProblem(handOverRequestBy(standingIn(alice()), report, body), HttpStatus.BAD_REQUEST, INVALID_REQUEST);
 
     assertThat(isOwnedBy(report, HEIDI)).isTrue();
+  }
+
+  private void seedGlobex() {
+    fixtures.insertGlobex();
+    fixtures.writeDefaultPolicy(GLOBEX);
+  }
+
+  private long folderOfGlobexOwnedByHeidi() {
+    fixtures.run("""
+        insert into node (company_id, parent_id, kind_rank, name, created_by, owner)
+        values (%1$d, %2$d, 0, 'Globex projects', 'seed', '%3$s')
+        """.formatted(fixtures.companyIdOf(GLOBEX), fixtures.rootOf(GLOBEX), HEIDI));
+
+    return fixtures.idOf(GLOBEX, "Globex projects");
   }
 
   private WebTestClient.ResponseSpec handOverBy(JwtMutator caller, long itemId, String newOwner) {

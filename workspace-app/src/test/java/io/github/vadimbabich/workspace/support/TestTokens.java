@@ -26,8 +26,7 @@ import org.springframework.context.annotation.Primary;
 import reactor.core.publisher.Flux;
 
 /**
- * Signed tokens for tests of the token itself, and the keys the decoder trusts in tests, including a key id whose keys
- * cannot be obtained. Every other test authenticates with Spring Security's {@code mockJwt()}.
+ * Signed tokens and the keys behind them, for tests of the token itself. Every other test uses {@code mockJwt()}.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestTokens {
@@ -39,6 +38,9 @@ public class TestTokens {
   public static final String UNAVAILABLE_KEY_ID = "keys-unavailable";
 
   private static final String TRUSTED_KEY_ID = "test-key";
+  private static final String ORGANIZATION = "organization";
+  private static final Map<String, Object> EVERY_API_ROLE_IN_ACME =
+      Map.of(ORGANIZATION, Map.of(TestCallers.ACME, rolesClaims(TestCallers.API_ROLES, List.of())));
   private static final KeyPair SIGNING_KEYS = newRsaKeyPair();
   private static final JWK TRUSTED_PUBLIC_KEY = new RSAKey.Builder((RSAPublicKey) SIGNING_KEYS.getPublic())
       .keyID(TRUSTED_KEY_ID)
@@ -74,62 +76,75 @@ public class TestTokens {
 
   public static String signedToken(
       PrivateKey signingKey, String issuer, String audience, String subject, Instant expiresAt) {
-    return signedToken(TRUSTED_KEY_ID, signingKey, issuer, audience, subject, expiresAt, Grants.EVERY_ROLE, Map.of());
+    JWTClaimsSet claims = claimsFor(NAMED_CLIENT, subject, expiresAt, EVERY_API_ROLE_IN_ACME)
+        .issuer(issuer)
+        .audience(audience)
+        .build();
+
+    return signed(TRUSTED_KEY_ID, signingKey, claims);
   }
 
   public static String signedTokenNamingAnUnavailableKey(String subject) {
-    return signedToken(
-        UNAVAILABLE_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), Grants.EVERY_ROLE, Map.of());
+    JWTClaimsSet claims = claimsFor(NAMED_CLIENT, subject, inAMinute(), EVERY_API_ROLE_IN_ACME).build();
+
+    return signed(UNAVAILABLE_KEY_ID, trustedSigningKey(), claims);
   }
 
   public static String signedTokenIssuedTo(String authorizedParty, String subject) {
-    Grants grants = new Grants(authorizedParty, TestCallers.API_ROLES, List.of());
+    JWTClaimsSet claims = claimsFor(authorizedParty, subject, inAMinute(), EVERY_API_ROLE_IN_ACME).build();
 
-    return signedToken(TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), grants, Map.of());
+    return signed(TRUSTED_KEY_ID, trustedSigningKey(), claims);
   }
 
   public static String signedTokenWithRoles(List<String> apiRoles, List<String> realmRoles, String subject) {
-    Grants grants = new Grants(NAMED_CLIENT, apiRoles, realmRoles);
+    Map<String, Object> rolesInAcme = Map.of(ORGANIZATION, Map.of(TestCallers.ACME, rolesClaims(apiRoles, realmRoles)));
 
-    return signedToken(TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), grants, Map.of());
+    return signedTokenWithClaims(rolesInAcme, subject);
   }
 
   public static String signedTokenWithEmail(String subject, String email) {
-    return signedToken(
-        TRUSTED_KEY_ID, trustedSigningKey(), ISSUER, AUDIENCE, subject, inAMinute(), Grants.EVERY_ROLE,
-        Map.of("email", email, "email_verified", true));
+    JWTClaimsSet claims = claimsFor(NAMED_CLIENT, subject, inAMinute(), EVERY_API_ROLE_IN_ACME)
+        .claim("email", email)
+        .claim("email_verified", true)
+        .build();
+
+    return signed(TRUSTED_KEY_ID, trustedSigningKey(), claims);
+  }
+
+  public static String signedTokenWithClaims(Map<String, Object> organizationAndRoles, String subject) {
+    JWTClaimsSet claims = claimsFor(NAMED_CLIENT, subject, inAMinute(), organizationAndRoles).build();
+
+    return signed(TRUSTED_KEY_ID, trustedSigningKey(), claims);
+  }
+
+  public static Map<String, Object> rolesClaims(List<String> apiRoles, List<String> realmRoles) {
+    return Map.of(
+        "resource_access", Map.of(AUDIENCE, Map.of("roles", apiRoles)),
+        "realm_access", Map.of("roles", realmRoles));
   }
 
   private static Instant inAMinute() {
     return Instant.now().plusSeconds(60);
   }
 
-  private static String signedToken(
-      String keyId,
-      PrivateKey signingKey,
-      String issuer,
-      String audience,
-      String subject,
-      Instant expiresAt,
-      Grants grants,
-      Map<String, Object> profileClaims) {
+  private static JWTClaimsSet.Builder claimsFor(
+      String authorizedParty, String subject, Instant expiresAt, Map<String, Object> organizationAndRoles) {
     JWTClaimsSet.Builder claimsBuilder = new JWTClaimsSet.Builder()
-        .issuer(issuer)
-        .audience(audience)
+        .issuer(ISSUER)
+        .audience(AUDIENCE)
         .subject(subject)
-        .claim("azp", grants.authorizedParty())
-        .claim("organization", List.of(TestCallers.ACME))
-        .claim("resource_access", Map.of(AUDIENCE, Map.of("roles", grants.apiRoles())))
-        .claim("realm_access", Map.of("roles", grants.realmRoles()))
+        .claim("azp", authorizedParty)
         .issueTime(Date.from(expiresAt.minusSeconds(300)))
         .expirationTime(Date.from(expiresAt));
 
-    for (Map.Entry<String, Object> profileClaim : profileClaims.entrySet()) {
-      claimsBuilder.claim(profileClaim.getKey(), profileClaim.getValue());
+    for (Map.Entry<String, Object> claim : organizationAndRoles.entrySet()) {
+      claimsBuilder.claim(claim.getKey(), claim.getValue());
     }
 
-    JWTClaimsSet claims = claimsBuilder.build();
+    return claimsBuilder;
+  }
 
+  private static String signed(String keyId, PrivateKey signingKey, JWTClaimsSet claims) {
     SignedJWT token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(keyId).build(), claims);
 
     try {
@@ -153,10 +168,5 @@ public class TestTokens {
     } catch (NoSuchAlgorithmException missingAlgorithm) {
       throw new IllegalStateException("the JDK offers no RSA key generator", missingAlgorithm);
     }
-  }
-
-  private record Grants(String authorizedParty, List<String> apiRoles, List<String> realmRoles) {
-
-    static final Grants EVERY_ROLE = new Grants(NAMED_CLIENT, TestCallers.API_ROLES, List.of());
   }
 }

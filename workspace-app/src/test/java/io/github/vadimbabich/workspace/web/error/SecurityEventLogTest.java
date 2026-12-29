@@ -170,6 +170,41 @@ class SecurityEventLogTest {
   }
 
   @Test
+  void aRefusedValidTokenWithoutAPrincipalNamesItsSubject() {
+    StepVerifier.create(securityEvents.refusedValidToken(anonymousRequest(), "the token names no organization", SUBJECT))
+        .verifyComplete();
+
+    ILoggingEvent line = onlyLine();
+
+    assertThat(keyValueOf(line, "event.action")).isEqualTo("authn_login_fail");
+    assertThat(keyValueOf(line, "event.reason")).isEqualTo("the token names no organization");
+    assertThat(keyValueOf(line, "user.id")).isEqualTo(SUBJECT);
+  }
+
+  @Test
+  void refusedValidTokensWithoutAPrincipalAreNeverHeldBack() {
+    for (int refusal = 0; refusal < UNAUTHENTICATED_LINES_PER_MINUTE * 2; refusal++) {
+      StepVerifier.create(securityEvents.refusedValidToken(anonymousRequest(), "the token names no organization", SUBJECT))
+          .verifyComplete();
+    }
+
+    assertThat(eventLines.events()).hasSize(UNAUTHENTICATED_LINES_PER_MINUTE * 2);
+  }
+
+  @Test
+  void aRefusedValidTokenWithoutASubjectNamesNoUserAndKeepsToTheMinutesShare() {
+    for (int refusal = 0; refusal < UNAUTHENTICATED_LINES_PER_MINUTE * 2; refusal++) {
+      StepVerifier.create(securityEvents.refusedValidToken(anonymousRequest(), "the token names no subject", null))
+          .verifyComplete();
+    }
+
+    List<ILoggingEvent> lines = eventLines.events();
+
+    assertThat(lines).hasSize(UNAUTHENTICATED_LINES_PER_MINUTE);
+    assertThat(keysOf(lines.getFirst())).doesNotContain("user.id");
+  }
+
+  @Test
   void aRefusedAuthorizationIsAWarningThatNamesTheUserAndThePath() {
     StepVerifier.create(securityEvents.refusedAuthorization(requestOfAKnownCaller())).verifyComplete();
 

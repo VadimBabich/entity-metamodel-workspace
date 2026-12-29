@@ -42,10 +42,11 @@ class ProblemAuthenticationEntryPoint implements ServerAuthenticationEntryPoint 
         .then(problemWriter.write(problem, exchange));
   }
 
-  // Only the application's own reason is logged verbatim: other messages may quote what the client sent.
+  // Only the application's own reason is logged as is: other messages may quote the client's input.
   private Mono<Void> refusalEvent(ServerWebExchange exchange, AuthenticationException refusal) {
     if (refusal instanceof RefusedValidTokenException refusedValidToken) {
-      return securityEvents.refusedToken(exchange, refusedValidToken.applicationReason());
+      return securityEvents.refusedValidToken(
+          exchange, refusedValidToken.applicationReason(), refusedValidToken.tokenSubject());
     }
 
     if (refusal instanceof InvalidBearerTokenException undecodableToken) {

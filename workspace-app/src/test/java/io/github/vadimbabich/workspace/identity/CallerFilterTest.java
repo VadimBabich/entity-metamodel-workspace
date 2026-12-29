@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.identity;
 
+import static io.github.vadimbabich.workspace.support.TestCallers.organizationClaimFor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -9,7 +10,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -87,7 +87,7 @@ class CallerFilterTest {
     Jwt token = Jwt.withTokenValue("token")
         .header("alg", "RS256")
         .subject("sub-alice")
-        .claim("organization", List.of("initech"))
+        .claim("organization", organizationClaimFor("initech"))
         .issuedAt(Instant.now())
         .expiresAt(Instant.now().plusSeconds(60))
         .build();

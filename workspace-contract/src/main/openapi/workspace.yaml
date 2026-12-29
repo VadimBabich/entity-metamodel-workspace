@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.38.0
+  version: 0.40.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -719,12 +719,12 @@ paths:
       summary: Give an item whose owner is inactive to another user.
       description: >
         Makes the named user the owner of the item, folder or file, for a caller who holds the stand-in role
-        while the item's owner is inactive: marked so by the company, or a user whose last request was made in
-        another company. It is not undone when that owner is active again or returns. The new owner must have
-        used this service in the caller's company and be active there. The item keeps its creator and its policies, also those that name the former owner:
-        a former owner who is active again holds what such a policy gives. A policy on a folder above binds the
-        new owner as it binds anyone, so a stand-in who means them to have more sets a policy that names them
-        before handing over. Afterwards the caller has the former owner's place on this item no longer.
+        while the item's owner is inactive, which means marked so by the company. It is not undone when that
+        owner is active again. The new owner must have used this service in the caller's company and be active
+        there. The item keeps its creator and its policies, also those that name the former owner: a former
+        owner who is active again holds what such a policy gives. A policy on a folder above binds the new owner
+        as it binds anyone, so a stand-in who means them to have more sets a policy that names them before
+        handing over. Afterwards the caller has the former owner's place on this item no longer.
         Requires the `assign` role.
       parameters:
         - name: itemId
@@ -1569,9 +1569,6 @@ paths:
         that owner's place. Both end with the next request after the user is active again; nothing else of the
         user's is changed. The subject is not checked against the users known here, so a user who never signed
         in can be marked. Sending the status a user already has changes nothing, so a request may be repeated.
-        ACTIVE says only that the company has not marked the user. An owner whose last request was made in
-        another company counts as inactive here as well, whatever this status, until they make one here: the
-        stand-in has their place meanwhile and can hand their items over.
         Requires the `company-admin` role.
       requestBody:
         required: true
@@ -1607,9 +1604,11 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >
-        An access token with the roles `list`, `read`, `write`, `delete` or `assign`, each including the ones
-        before it. The role `company-admin` stands apart: it opens the operations on users and no operation on
-        an item. A token without an operation's role is answered 403.
+        An access token for exactly one company, with the roles `list`, `read`, `write`, `delete` or `assign`,
+        each including the ones before it. The role `company-admin` stands apart: it opens the operations on
+        users and no operation on an item. Only the roles the token gives for its company count. A token that
+        does not name exactly one company is answered 401 before its roles are judged; a token for one company
+        without an operation's role is answered 403.
 
   headers:
     ETag:
@@ -2491,8 +2490,7 @@ components:
     UserState:
       type: string
       description: >
-        INACTIVE is a user the caller's company marked as gone; every other user is ACTIVE. It is the company's
-        mark alone: a user whose last request was made in another company is ACTIVE and yet stood in for.
+        INACTIVE is a user the caller's company marked as gone; every other user is ACTIVE.
       enum: [ACTIVE, INACTIVE]
 
     NewOwner:

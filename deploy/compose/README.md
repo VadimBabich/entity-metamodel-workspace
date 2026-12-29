@@ -32,18 +32,21 @@ The realm `workspace` is imported from `keycloak/import/workspace-realm.json`. I
 
 No client has a secret or a service account: the application never calls the Admin API.
 
-A token carries `sub`, `preferred_username`, `email`, the audience `workspace-api`, `azp`, exactly
-one `organization` alias, the API's roles under `resource_access.workspace-api.roles`, and at most
-one realm role, `company-admin`, under `realm_access.roles`. The roles `list`, `read`, `write`,
-`delete` and `assign` each include the ones before. Keycloak expands them; the application reads only
-what the token lists.
+A token carries `sub`, `preferred_username`, `email`, the audience `workspace-api`, `azp` and the claim
+`organization`: an object whose one entry is named by the company's alias and holds the roles its
+person has there. The API's roles and `stand-in` stand in the entry's
+`resource_access.workspace-api.roles`, `company-admin` in its `realm_access.roles`. The roles `list`,
+`read`, `write`, `delete` and `assign` each include the ones before. Keycloak expands them; the
+application reads only what the entry lists.
 
 The application accepts tokens issued to `workspace-ui` and `workspace-dev-cli` only
 (`workspace.identity.tokens.authorized-parties`). That keeps out other clients of the realm, but not
 a program holding a user's password, which is why `workspace-dev-cli` exists only here.
 
-Guards refuses a realm file that adds a client secret or a service account, or whose default role
-gives every user `company-admin`, `assign` or `stand-in`.
+Roles come from organization groups, one for each role a company uses. A group gives its roles to its
+direct members only, so there are no subgroups. Guards refuses a realm file that adds a client secret
+or a service account, that gives one of the application's roles to a user, a realm group or the
+default role, or whose organization groups name a role the file does not define.
 
 | User | Organization | Roles |
 |---|---|---|
@@ -55,16 +58,41 @@ gives every user `company-admin`, `assign` or `stand-in`.
 | `frank` | `acme` | `delete` |
 | `heidi` | `acme` | none |
 | `bob` | `globex` | `write` |
+| `grace` | `acme` | `write` |
+| `grace` | `globex` | `list` |
 
 Every password equals the user name; every address is `<user>@example.org`. `check-identity.sh`
 asserts all of this against a running Keycloak.
 
 The realm file copies Keycloak 26.8.4's built-in client scopes, because an import that defines any
-scope gets none of them; compare them on a Keycloak upgrade. Never commit an export made by the
-server: it carries the realm's private keys, which the secret scan misses; Guards refuses it.
+scope gets none of them; compare them on a Keycloak upgrade. One differs on purpose: `organization`
+has a second mapper, which writes the groups' roles into the claim. Keep it, or every user loses
+their roles. Never commit an export made by the server: it carries the realm's private keys, which
+the secret scan misses; Guards refuses it.
 
 `KC_HOSTNAME` is `http://localhost:8180`, so a token requested from a container carries the same
 issuer as one from a browser.
+
+### Asking for a company
+
+A member of one company gets it without asking. A member of several names one with the scope
+`organization:<alias>`, or signs in to a new browser session with the scope `organization` and chooses
+one on Keycloak's page. Without either, the claim is empty, which is answered 401, unless the browser
+session already has a company. The password grant shows no page, so it needs the alias. This prints an
+answer whose `access_token` is for `grace` in `globex`:
+
+```bash
+curl -s http://localhost:8180/realms/workspace/protocol/openid-connect/token \
+  -d grant_type=password -d client_id=workspace-dev-cli \
+  -d username=grace -d password=grace -d scope=organization:globex
+```
+
+To switch, a signed-in browser asks again with the other alias and gets the token without a password.
+Do not add `prompt=login` to a switch: that token names both companies and is answered 401.
+
+After a switch, refreshing the first company's token gives one that names both companies, which is
+answered 401 as well ([keycloak#53497](https://github.com/keycloak/keycloak/issues/53497), fixed for
+Keycloak 27). The client then asks for its company again, without a password.
 
 ### Applying an edit to the realm file
 
@@ -77,8 +105,9 @@ docker volume rm workspace_keycloak-db-data
 docker compose -f deploy/compose/compose.yaml up -d --wait
 ```
 
-A stale realm shows as `check-identity.sh` reporting a token without `sub` or an unknown user, or as
-every request answered 403 because the realm predates the API roles.
+A stale realm shows as `check-identity.sh` reporting a token without `sub`, an unknown user or an
+`organization` that is a list. A realm from before the organization groups also makes the application
+answer every request 401, with the reason `the token names no organization` in its log.
 
 ## Database roles
 

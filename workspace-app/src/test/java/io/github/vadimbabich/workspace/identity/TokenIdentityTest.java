@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.identity;
 
+import static io.github.vadimbabich.workspace.support.TestCallers.organizationClaimFor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -14,7 +15,7 @@ class TokenIdentityTest {
 
   @Test
   void theCompanyIsTheTokensOneOrganizationAlias() {
-    TokenIdentity identity = TokenIdentity.from(token(claims -> claims.claim("organization", List.of("acme"))));
+    TokenIdentity identity = TokenIdentity.from(token(claims -> claims.claim("organization", organizationClaimFor("acme"))));
 
     assertThat(identity.companyAlias()).isEqualTo("acme");
     assertThat(identity.sub()).isEqualTo("sub-alice");
@@ -31,7 +32,7 @@ class TokenIdentityTest {
   @Test
   void aTokenWithoutASubjectIsRefused() {
     Jwt withoutSubject = token(claims -> claims
-        .claim("organization", List.of("acme"))
+        .claim("organization", organizationClaimFor("acme"))
         .claims(allClaims -> allClaims.remove("sub")));
 
     assertThatThrownBy(() -> TokenIdentity.from(withoutSubject)).isInstanceOf(CallerRefusedException.class);
@@ -39,22 +40,29 @@ class TokenIdentityTest {
 
   @Test
   void aTokenWithTwoOrganizationsIsRefused() {
-    Jwt twoOrganizations = token(claims -> claims.claim("organization", List.of("acme", "globex")));
+    Jwt twoOrganizations = token(claims -> claims.claim("organization", Map.of("acme", Map.of(), "globex", Map.of())));
 
     assertThatThrownBy(() -> TokenIdentity.from(twoOrganizations)).isInstanceOf(CallerRefusedException.class);
   }
 
   @Test
-  void anOrganizationClaimThatIsNotAListOfAliasesIsRefused() {
-    Jwt objectClaim = token(claims -> claims.claim("organization", Map.of("acme", Map.of())));
+  void anOrganizationClaimThatIsAListOfAliasesIsRefused() {
+    Jwt listClaim = token(claims -> claims.claim("organization", List.of("acme")));
 
-    assertThatThrownBy(() -> TokenIdentity.from(objectClaim)).isInstanceOf(CallerRefusedException.class);
+    assertThatThrownBy(() -> TokenIdentity.from(listClaim)).isInstanceOf(CallerRefusedException.class);
+  }
+
+  @Test
+  void anEmptyOrganizationClaimIsRefused() {
+    Jwt emptyClaim = token(claims -> claims.claim("organization", Map.of()));
+
+    assertThatThrownBy(() -> TokenIdentity.from(emptyClaim)).isInstanceOf(CallerRefusedException.class);
   }
 
   @Test
   void theDisplayFieldsComeFromTheStandardClaims() {
     TokenIdentity identity = TokenIdentity.from(token(claims -> claims
-        .claim("organization", List.of("acme"))
+        .claim("organization", organizationClaimFor("acme"))
         .claim("preferred_username", "alice")
         .claim("email", "alice@example.org")
         .claim("email_verified", true)
@@ -68,7 +76,7 @@ class TokenIdentityTest {
 
   @Test
   void withoutAPreferredUsernameTheSubjectNamesTheUser() {
-    TokenIdentity identity = TokenIdentity.from(token(claims -> claims.claim("organization", List.of("acme"))));
+    TokenIdentity identity = TokenIdentity.from(token(claims -> claims.claim("organization", organizationClaimFor("acme"))));
 
     assertThat(identity.username()).isEqualTo("sub-alice");
     assertThat(identity.email()).isNull();

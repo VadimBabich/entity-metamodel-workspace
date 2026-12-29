@@ -199,7 +199,7 @@ class SharedItemsIT {
   void aCallersSecondReadAtOnceAnswersTooManyRequests() {
     pageAt(client, SHARED_ITEMS, alice());
     Sinks.One<String> alicesReadInFlight = Sinks.one();
-    sharedItemReads.admitted(fixtures.appUserIdOf(ALICE), alicesReadInFlight.asMono()).toFuture();
+    sharedItemReads.admitted(fixtures.appUserIdOf(ACME, ALICE), alicesReadInFlight.asMono()).toFuture();
 
     try {
       client.mutateWith(alice()).get().uri(SHARED_ITEMS).exchange()

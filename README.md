@@ -41,7 +41,7 @@ deploy/compose/smoke-test.sh
 |---|---|---|
 | Application | http://localhost:8080; management on :9091, not published by the container | a bearer token from Keycloak |
 | API documentation | http://localhost:8080/docs/index.html, the document at `/openapi/workspace.yaml` | none to read; a token to try an operation |
-| Keycloak | http://localhost:8180, realm `workspace` | admin `admin`/`admin`; eight users in two organizations, password = user name ([list](deploy/compose/README.md#keycloak)) |
+| Keycloak | http://localhost:8180, realm `workspace` | admin `admin`/`admin`; nine users in two organizations, password = user name ([list](deploy/compose/README.md#keycloak)) |
 | PostgreSQL | localhost:15432 | `workspace_app`/`workspace-app-local-development-password`; migrations `workspace_migrator`/`workspace-migrator-local-development-password` ([roles](deploy/compose/README.md#database-roles)) |
 | S3 (Versity Gateway) | http://localhost:7070 | `workspace`/`workspace-secret-key` |
 | Prometheus | http://localhost:9090 | — |
@@ -153,8 +153,7 @@ Reasons and measurements not given here are in [docs/architecture.md](docs/archi
 - A policy names everyone or one user, and the API cannot change the company's default policy.
 - A user's status is what an administrator last sent. It is not read from Keycloak and not audited,
   and administrators can mark themselves inactive.
-- Only a stand-in hands an item over, and only an inactive owner's. A user of two companies counts as
-  gone from the one their last request was not in.
+- Only a stand-in hands an item over, and only an inactive owner's.
 - Only the caller who started an operation can read it. An accepted purge is not judged again when
   the job runs it.
 - The audit trail has no reader, records no refused request, and is never cleaned up.
