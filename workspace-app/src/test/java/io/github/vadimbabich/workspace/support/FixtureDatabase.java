@@ -172,6 +172,27 @@ public final class FixtureDatabase {
         .then();
   }
 
+  /**
+   * Waits until the order of transaction numbers can return every record there is. Any transaction in the container
+   * holds them back while it writes, also one of PostgreSQL's own.
+   */
+  public void awaitThatNoOpenTransactionHoldsRecordsBack() {
+    Mono<Boolean> everyRecordIsBelowTheOldestOpen = migrationRoleClient.sql("""
+            select coalesce(max(tx_number), 0) < pg_snapshot_xmin(pg_current_snapshot())::text::bigint
+            from audit.record
+            """)
+        .map(row -> Boolean.TRUE.equals(row.get(0, Boolean.class)))
+        .one();
+
+    Flux.interval(Duration.ofMillis(20))
+        .onBackpressureDrop()
+        .concatMap(_ -> everyRecordIsBelowTheOldestOpen)
+        .filter(Boolean::booleanValue)
+        .next()
+        .timeout(Duration.ofSeconds(10))
+        .block();
+  }
+
   private Mono<Long> locksWaitedFor() {
     return migrationRoleClient.sql("select count(*) from pg_locks where not granted")
         .map(row -> Objects.requireNonNull(row.get(0, Long.class)))

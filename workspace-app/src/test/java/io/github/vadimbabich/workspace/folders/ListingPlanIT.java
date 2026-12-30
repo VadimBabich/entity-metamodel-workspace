@@ -1,5 +1,8 @@
 package io.github.vadimbabich.workspace.folders;
 
+import static io.github.vadimbabich.workspace.support.GenericPlan.indexNamesOf;
+import static io.github.vadimbabich.workspace.support.GenericPlan.nodeTypesOf;
+import static io.github.vadimbabich.workspace.support.GenericPlan.planNodesOf;
 import static io.github.vadimbabich.workspace.support.ListingRequests.TOP_LEVEL;
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.descendantsPath;
@@ -16,11 +19,11 @@ import io.github.vadimbabich.workspace.contract.model.NodePage;
 import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.support.CallerDatabase;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.GenericPlan;
 import io.github.vadimbabich.workspace.support.StatementLog;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -32,10 +35,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
-// The driver logs no bound values here, so each captured statement is planned as a generic plan; it reaches the
-// server as a string literal, because the driver refuses to send parameter markers it has no values for.
 @WorkspaceIntegrationTest
 @DisplayName("Keyset listing plans at scale")
 class ListingPlanIT {
@@ -44,7 +44,6 @@ class ListingPlanIT {
   private static final String POLICY_INDEX = "access_policy_node_id_attributes_key";
   private static final int CHILDREN = 20_000;
   private static final String LISTING_INDEX = ListingOrder.NAME_ASCENDING.indexName().orElseThrow();
-  private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final List<OfferedOrder> EVERY_ORDER_BESIDES_THE_DEFAULT = List.of(
       new OfferedOrder("-name", ListingOrder.NAME_DESCENDING),
       new OfferedOrder("size", ListingOrder.SIZE_ASCENDING),
@@ -59,16 +58,6 @@ class ListingPlanIT {
       new OfferedOrder("-type", ListingOrder.TYPE_DESCENDING),
       new OfferedOrder("type,-name", ListingOrder.TYPE_ASCENDING_NAME_DESCENDING),
       new OfferedOrder("-type,-name", ListingOrder.TYPE_DESCENDING_NAME_DESCENDING));
-  private static final String GENERIC_PLAN_FUNCTION = """
-      create or replace function generic_plan_of(statement text) returns json language plpgsql as $$
-      declare
-        plan json;
-      begin
-        execute 'explain (generic_plan, format json) ' || statement into plan;
-        return plan;
-      end
-      $$
-      """;
 
   @Autowired
   WebTestClient client;
@@ -99,7 +88,7 @@ class ListingPlanIT {
         """.formatted(bigFolder, CHILDREN / 10, CHILDREN));
     fixtures.run("analyze node");
     fixtures.run("analyze acl.access_policy");
-    fixtures.run(GENERIC_PLAN_FUNCTION);
+    GenericPlan.createFunctionIn(fixtures);
   }
 
   @Test
@@ -292,16 +281,10 @@ class ListingPlanIT {
     }
   }
 
-  // Planned as the application role with a caller's settings: the tables' owner bypasses row security, and its
-  // plans can use what the application's cannot.
   private Mono<JsonNode> planOf(String statement) {
-    String statementLiteral = "'" + statement.replace("'", "''") + "'";
     CallerSettings aliceOfAcme = new CallerSettings(ALICE, 1, attributesOf(ALICE), 5, false);
 
-    return callers.readAs(aliceOfAcme, "select generic_plan_of(" + statementLiteral + ")::text",
-            row -> Objects.requireNonNull(row.get(0, String.class)))
-        .single()
-        .map(planJson -> JSON.readTree(planJson).get(0).get("Plan"));
+    return GenericPlan.of(statement, callers, aliceOfAcme);
   }
 
   private static String listingStatementOf(StatementLog statementLog) {
@@ -341,16 +324,6 @@ class ListingPlanIT {
     throw new AssertionError("no scan of " + indexName + " in " + plan);
   }
 
-  private static List<String> nodeTypesOf(JsonNode plan) {
-    List<String> nodeTypes = new ArrayList<>();
-
-    for (JsonNode planNode : planNodesOf(plan)) {
-      nodeTypes.add(planNode.path("Node Type").asString());
-    }
-
-    return nodeTypes;
-  }
-
   // The few rows of app_user are rightly read by a sequential scan; no other table may be.
   private static List<String> sequentiallyScannedTablesOf(JsonNode plan) {
     List<String> scannedTables = new ArrayList<>();
@@ -362,29 +335,6 @@ class ListingPlanIT {
     }
 
     return scannedTables;
-  }
-
-  private static List<String> indexNamesOf(JsonNode plan) {
-    List<String> indexNames = new ArrayList<>();
-
-    for (JsonNode planNode : planNodesOf(plan)) {
-      if (planNode.has("Index Name")) {
-        indexNames.add(planNode.path("Index Name").asString());
-      }
-    }
-
-    return indexNames;
-  }
-
-  private static List<JsonNode> planNodesOf(JsonNode plan) {
-    List<JsonNode> planNodes = new ArrayList<>();
-    planNodes.add(plan);
-
-    for (JsonNode childPlan : plan.path("Plans")) {
-      planNodes.addAll(planNodesOf(childPlan));
-    }
-
-    return planNodes;
   }
 
   private record OfferedOrder(String sort, ListingOrder order) {

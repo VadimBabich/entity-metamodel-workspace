@@ -8,6 +8,8 @@ import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.ListingOrder;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
+import io.github.vadimbabich.workspace.web.CursorSignature;
+import io.github.vadimbabich.workspace.web.ListingProperties;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.net.URI;
 import java.nio.ByteBuffer;
@@ -19,6 +21,7 @@ import java.util.List;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 class ListingCursorsTest {
@@ -33,7 +36,7 @@ class ListingCursorsTest {
   private static final ListingOrder BY_NAME = ListingOrder.NAME_ASCENDING;
   private static final ListingQuery CHILDREN = new ListingQuery(COMPANY, CALLER, new ChildrenOf(7), BY_NAME, ListingFilters.NONE);
 
-  private final ListingCursors cursors = new ListingCursors(new ListingProperties(KEY));
+  private final ListingCursors cursors = cursorsSignedWith(KEY);
 
   @Test
   void aCursorLeadsBackToTheItemItWasIssuedAfter() {
@@ -112,7 +115,7 @@ class ListingCursorsTest {
 
   @Test
   void aCursorSignedWithAnotherKeyIsInvalid() {
-    ListingCursors afterRotation = new ListingCursors(new ListingProperties(OTHER_KEY));
+    ListingCursors afterRotation = cursorsSignedWith(OTHER_KEY);
     String cursorBeforeRotation = cursors.cursorAfter(CHILDREN, ANCHOR);
 
     expectRefusal(() -> afterRotation.anchorOf(CHILDREN, cursorBeforeRotation), "invalid-cursor");
@@ -145,9 +148,7 @@ class ListingCursorsTest {
 
   @Test
   void aMissingKeyIsRefusedAtStartUp() {
-    ListingProperties withoutKey = new ListingProperties(null);
-
-    assertThatThrownBy(() -> new ListingCursors(withoutKey))
+    assertThatThrownBy(() -> cursorsSignedWith(null))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("workspace.listing.cursor-key");
   }
@@ -155,7 +156,7 @@ class ListingCursorsTest {
   @Test
   void aKeyOfExactlyThirtyTwoBytesIsAccepted() {
     String thirtyTwoBytes = "k".repeat(32);
-    ListingCursors withTheShortestKey = new ListingCursors(new ListingProperties(thirtyTwoBytes));
+    ListingCursors withTheShortestKey = cursorsSignedWith(thirtyTwoBytes);
 
     String cursor = withTheShortestKey.cursorAfter(CHILDREN, ANCHOR);
 
@@ -164,11 +165,13 @@ class ListingCursorsTest {
 
   @Test
   void aKeyShorterThanThirtyTwoBytesIsRefusedAtStartUp() {
-    ListingProperties withShortKey = new ListingProperties("too-short-a-key");
-
-    assertThatThrownBy(() -> new ListingCursors(withShortKey))
+    assertThatThrownBy(() -> cursorsSignedWith("too-short-a-key"))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("32 bytes");
+  }
+
+  private static ListingCursors cursorsSignedWith(@Nullable String key) {
+    return new ListingCursors(new CursorSignature(new ListingProperties(key)));
   }
 
   private static void expectRefusal(ThrowingCallable decoding, String code) {

@@ -66,7 +66,7 @@ class ItemCopyService {
 
   private Mono<VisibleNode> writableFolder(Caller caller, long folderId) {
     return writableFolders.folder(caller, folderId)
-        .switchIfEmpty(NewFolderReference.refused());
+        .switchIfEmpty(NewFolderReference.refused(folderId));
   }
 
   // Not redundant: the insert may wait for another transaction, and only a later statement sees a policy lowered

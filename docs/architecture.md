@@ -40,7 +40,7 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | `rendition` | a thumbnail of one version: pending, ready with a blob of its own, or failed for good | a trigger on `version` adds it; the application reports how it came out |
 | `tag` | a label of one company: the name as first typed and its folded key, unique in the company | the application adds one with its first use; a trigger or the purge deletes it with its last link |
 | `item_tag` | one tag on one item | the application; the purge deletes an item's |
-| `audit.record` | one row per changed item, policy or tag link: who, in which request, which columns | triggers on `node`, `acl.access_policy` and `item_tag` |
+| `audit.record` | one row per changed item, version, policy, tag link, storage limit or user status, per page an administrator reads of these rows and per recorded refusal: who, in which request, which columns | triggers on `node`, `version`, `acl.access_policy`, `item_tag`, `company_storage`, `user_storage` and `inactive_user`; `audit.record_read` and `audit.record_refusal` |
 | `company_storage`, `user_storage` | the bytes of the versions of a company, and of each author in it, with a limit where one was set and who set it | triggers on `version`, and the purge; the application may set a limit |
 | `storage_default` | one row: the limits of whoever has none of their own | migrations, from `workspace.quota.company-default` and `workspace.quota.user-default` |
 | `operation` | a purge accepted with 202: who asked, for which item, and how it ended | the application |
@@ -72,9 +72,9 @@ Two jobs work on the counters, in every instance:
   never their sum.
 
 **Row security** on `node`, `acl.access_policy`, `version`, `blob`, `rendition`, `tag`, `item_tag`,
-`company_storage`, `user_storage` and `operation` shows the application role only the company its
-transaction sets, and nothing when none is set. It backs up the company predicate every statement
-still carries; it cannot stop code that runs arbitrary SQL. `company` is read before the company is
+`company_storage`, `user_storage`, `operation` and `audit.record` shows the application role only the
+company its transaction sets, and nothing when none is set. It backs up the company predicate every
+statement still carries; it cannot stop code that runs arbitrary SQL. `company` is read before the company is
 known, and `app_user` before a transaction has set it, so they have none; `storage_default` belongs to
 no company.
 
@@ -90,8 +90,12 @@ id or time, updates `level` and `set_by`, and deletes; a trigger refuses it any 
 which is the company's default. It adds a tag and a link without id or time and deletes
 links; it changes neither and deletes no tag. It reads the storage counters and writes `limit_bytes`
 and `changed_by`, never the bytes used. It may call the repair and read `company_storage_figures`,
-which see past row security, but no function that charges, releases or purges: named in a trigger on a temporary
-table, one would act for any company. It holds nothing in the schema `audit`, not even usage.
+which see past row security, but no function that charges, releases or purges, and no trigger function: named in a
+trigger on a temporary table, one would act for any company. In the schema `audit` it may read `audit.record`, its
+company's rows alone, and call five functions. `audit.record_read` takes the company and the actor from the
+transaction. So does `audit.record_refusal`, but a caller refused by role was never resolved: for them it takes
+the token's organization and subject from the application. The other three count, create and drop the months of
+the trail, and never drop one that ended less than a month ago.
 
 ## Who sees what
 
@@ -106,8 +110,9 @@ table, one would act for any company. It holds nothing in the schema `audit`, no
   matched.
 - **The administrator's role** `company-admin` is a role of the realm, read only from the entry's
   `realm_access.roles`. A role of the same name in the other place opens nothing. It opens the
-  operations on users and on the company's storage and no operation on an item: an administrator
-  reaches items by the API's roles and the policies, like anyone.
+  operations on users, on the company's storage and on its audit trail, and no operation on an item: an
+  administrator reaches items by the API's roles and the policies, like anyone. The trail does show them
+  the names, folders and policies of items they may not open, never a file's content.
 - **Storage figures** are shown to whoever they are about: a user reads their own, an administrator
   the company's and every user's. Anyone else learns the company's limit and usage only from an
   upload or copy it refuses. An administrator sets both limits, the company's without an upper bound.
@@ -119,8 +124,7 @@ table, one would act for any company. It holds nothing in the schema `audit`, no
   user who belongs to two cannot undo a mark by a request in the other. The mark needs no user
   row, so a user who never signed in can be marked. An administrator sets it
   (`POST /user-status-changes`, the subject in the body: a subject may hold characters no path
-  carries); nothing reads it from Keycloak, and no audit record is written. Each request reads
-  the mark with one more statement.
+  carries); nothing reads it from Keycloak. Each request reads the mark with one more statement.
 - **The stand-in** holds the client role named by `workspace.identity.stand-in.role`. While an
   item's or a folder's owner is inactive by that mark, a stand-in has the owner's place there
   (`acl.holds_owners_place`, asked by every access definition): the floor, the right to set
@@ -148,7 +152,11 @@ table, one would act for any company. It holds nothing in the schema `audit`, no
 - **A file's versions** come a page at a time, newest first, with the total. A folder is not found;
   a file the caller may see but not read gets 403.
 - **Not found and not allowed look alike:** an absent, trashed or foreign item, the wrong kind, and
-  a folder the caller may not list all get 404 `item-not-found`.
+  a folder the caller may not list all get 404 `item-not-found`. This holds for the answer, not for
+  its time. A missing id has no folders to check and leaves no record of the refusal. In a local
+  measurement `GET /items/{id}` therefore took longer for a hidden item than for a missing id, by 1.6 to
+  1.7 ms at 1 folder deep and 2.0 to 2.2 ms at 100 (medians); without the record it was 0.2 to 0.4 ms.
+  Many requests can thus reveal that an id exists in the caller's company, never its name or content.
 
 The application reads no groups and calls no Keycloak Admin API.
 
@@ -412,7 +420,8 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   sets `workspace.sweep.enabled=false`.
 - **The sweep reads every company's keys** through `referenced_storage_key`, a view that runs as its
   owner. Under row security the bytes of all companies but one would look unnamed. An advisory lock
-  lets one instance sweep at a time; its transaction, and one connection, last as long as the sweep.
+  lets one instance sweep at a time; its transaction, and one connection, last as long as the sweep. It
+  switches the idle timeout off for that transaction (`JobLocks`), because no fixed time holds for a sweep.
 - **No check follows a purge**, as one follows a trash or a restore: nothing is left to judge, and
   while an item is in the trash nothing it is judged by can change but a policy.
 
@@ -460,18 +469,53 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   member such as `id` is refused too.
 - **Every change is recorded** in `audit.record`, in the transaction that makes it, so a change
   rolled back leaves no record and a record that cannot be written fails the change. Statement
-  triggers on `node`, `acl.access_policy` and `item_tag` write one row per changed row: the company, the
-  actor, the request, the action and, for each recorded column that changed, its old and new
-  value. Columns the database derives (size, media kind, modifier, revision, name key) are not
-  recorded, and an update that changes only those writes no row.
+  triggers on `node`, `version`, `acl.access_policy` and `item_tag` write one row per changed row:
+  the company, the actor, the request, the action and, for each recorded column that changed, its
+  old and new value. An upload of a new file therefore leaves two records, one for the file and one
+  for its version. Columns the database derives for an item (size, media kind, modifier, revision,
+  name key) are not recorded, and an update that changes only those writes no row.
+- **An administrator's changes are recorded the same way:** triggers on `company_storage`, `user_storage`
+  and `inactive_user` write one record for each limit or status that changed, with the user it affects.
+  Marking a user inactive again, or sending the same limit, also by another administrator, leaves none:
+  `changed_by` then names who sent it last, the trail who changed it. An upload's charge changes no limit.
 - **The actor and the request** are transaction settings: `workspace.caller`, the token's `sub`,
   and `workspace.request_id`, the request's trace id, which its log lines carry too. The database
   believes the application here; it cannot check the name. A change by any other role in a
   transaction that names no caller is refused (SQLSTATE `AU001`). The owning role needs none:
   migrations, seeds and repairs are recorded as `system:migration`, its truncations included.
-- **The trail is not tamper-proof.** The application role cannot read or change it; the owning
-  role can change rows and disable the triggers without a trace. Only shipping the records
-  elsewhere would close that, and nothing ships them.
+- **An administrator's reading of the trail is recorded too**, by `audit.record_read` in the transaction that
+  reads the page: without that record there is no page. The page is read first, so it never holds its own reading.
+- **Every user reads their own records** (`GET /me/audit-records`): what they did and what an administrator changed
+  about them. The company and the subject come from the token, never from a parameter. Refusals are left out,
+  because a recorded 404 tells that a hidden item exists. A deletion comes without its columns: a
+  purge deletes, in the name of the caller, also items trashed on their own that they could not see, and policies
+  that say who else had access. That such an item existed still shows, by its id. This
+  reading is not recorded: it shows nothing another user did but the changes about the reader, and the list would
+  fill with its own reads.
+- **Refused requests are recorded** with their problem code: every 403, by role, by policy or by storage
+  limit (with its figures), and a 404 `item-not-found` that hides an item from the caller. Any other 404
+  is not, nor a 400, 401, 409, 412 or 422. Only `audit.record_refusal` tells a hidden item from a missing
+  one, and it does not tell the application. The record names the item in the path, or the hidden folder
+  a move or copy names in its body, and never an id the company does not have.
+- **A refusal is recorded after its transaction has ended**, in one of its own, or the rollback would take
+  the record along. When that fails or takes longer than 2 s, the caller gets the same refusal and the
+  application writes an `ERROR` line. A client that leaves before the answer can cancel the record, and
+  then no line is written. The record's commit does not wait for the disk, because that wait
+  would show in the time of the answer: a crash of the database can lose about the last 0.6 s of refusals.
+  Nothing limits their number, and each costs a transaction, also one by role.
+- **The trail is not tamper-proof.** The application role cannot change it; the owning
+  role can change rows and disable the triggers without a trace. Only a copy outside the database would show
+  that, and nothing makes one. A relay could: it would read the trail in its order for programs and send each
+  record at least once, as a CloudEvents event with the record's id, by which the receiver drops duplicates.
+- **The trail is as reliable as the sign-in:** whoever holds a user's token acts under that user's name.
+  Sign-ins are not in it. Keycloak can keep them, but only in a realm set to store user events, which is off by
+  default and in this stack.
+- **It holds personal data:** item names and users' subjects stay until their month expires, also after the
+  item is purged or the person has left.
+- **An administrator reads there the names of items they may not open.** The trail covers the whole company, whatever
+  the policies say.
+- **A new default storage limit leaves no record**, because it is a setting of the deployment. A recorded limit
+  without a value means the default of that time.
 
 ## Listings
 
@@ -498,6 +542,24 @@ the cursor's item must still be visible there.
 
 Paging takes no snapshot: an item renamed or moved between pages may be skipped or listed twice. An
 unfiltered cursor stays valid when the API gains a filter.
+
+The audit trail has two orders and its own cursor of 87 characters, bound to its operation and order. Newest first, the
+default, the cursor holds the last record's time beside its id. A later page states `recorded_at <= …` as
+well as the comparison of the pair (`AuditConditions`): PostgreSQL leaves out a month's partition only for a
+condition on the time alone, so with the comparison alone every page would read the newer months again. The
+first page states `recorded_at <= now()`, which leaves out the months created ahead.
+
+A user's own records have only this order. Their page is two reads in one transaction, by actor and by affected
+user, each through its own index and each for a whole page, then merged and cut. One statement with an `or` could
+follow neither index and would sort all of the user's records.
+
+By time a program that copies the trail would lose a change that commits after a younger one was read. The
+order `TRANSACTION_NUMBER` therefore sorts by the number of the writing transaction (`tx_number`, 0 for records
+from before V51) and returns only numbers below the oldest transaction still open: nothing can appear there
+any more. PostgreSQL gives the number at a transaction's first write, so this is not the order of commits. Such
+a page states no time bound, because a transaction that began after the reading one can have a lower number than
+a listed record. Its cursor is always given and holds the number and the id, or for an empty page the place
+the request started from.
 
 ### Query parameters
 
@@ -580,6 +642,10 @@ The storage figures have no such limit, though each read walks the company's who
 measured read; a stuck read is cancelled with 500 and frees its connection and slot. A pooler such
 as PgBouncer must track this startup parameter.
 
+**Idle timeout.** Every connection also starts with `idle_in_transaction_session_timeout=5min`: a forgotten
+transaction that has written would hold back the audit trail's order for programs. A content purge waits for
+the store inside its transaction, but for 10 s at most (`workspace.store.call-timeout`).
+
 **Cancellation.** A read keeps its slot until it ends, not until its client leaves, because
 PostgreSQL finishes an abandoned statement; freeing slots on cancellation let one caller fill the
 pool by aborting requests.
@@ -597,14 +663,50 @@ level at a time, about 150 ms at the limit. Each folder says whether it has list
 
 ## Operating notes
 
-**Audit partitions.** `audit.record` is partitioned by month and has no default partition. The
-migration creates ten years of months from the month it runs in; no job adds or drops one yet, so
-past the last month every change of an item or a policy fails. A session of another role than
+**Audit partitions.** `audit.record` is partitioned by month, in UTC, and has no default partition: past
+the last month every change of an audited table fails, and so does an administrator's read of the trail,
+which is recorded too. A daily job (`AuditMonthsSchedule`), first a minute after the start, keeps 119 months ahead
+and drops the expired ones:
+
+- `workspace.audit.retention` (`12m`) is a number of whole months, at least one; anything else stops the
+  start. The month that holds now minus the retention is the first one kept, so with the default a record
+  lives between 12 and 13 months. A dropped month cannot be brought back. The first drop comes that long after
+  the installation; until then only the tests show that it works.
+- Every instance runs the job; a lock lets one of them change months, each in a transaction of its own.
+- A drop needs `audit.record` for itself. While it waits for an open change, every other change waits behind
+  it, so it gives up after a second for each of its two locks: changes stop for about 2 s at most, and the
+  next run tries again. A month is created without that wait.
+- `workspace_audit_months_ahead` and `workspace_audit_months_last_success_timestamp_seconds` show the state,
+  and the alert `AuditMonthsNotMaintained` watches both. Every instance counts the same months, so take the
+  maximum. The time starts with the application, so one restarted more often than every two days hides a
+  failing drop, but not months that run out.
+
+A session of another role than
 `workspace_migrator` that changes those tables by hand first names itself:
 `select set_config('workspace.caller', 'operator:<name>', true)` in the same transaction.
 
+**The trail's order for programs** (`TRANSACTION_NUMBER`) waits for the oldest open transaction that has written,
+in any database of the PostgreSQL cluster. No alert watches it. When programs get nothing new, look it up as a
+superuser:
+
+```sql
+select pid, datname, usename, state, xact_start, query
+from pg_stat_activity where backend_xid is not null order by age(backend_xid) desc limit 1;
+```
+
+A prepared transaction would hold the order back without a session. PostgreSQL has them off by default
+(`max_prepared_transactions = 0`); leave them off.
+
+After a restore into another cluster the transaction numbers start again there, and restored records can lie above
+them and stay hidden in this order. Before the application starts, run as `workspace_migrator`:
+`update audit.record set tx_number = 0 where tx_number <> 0`. Every program then starts again without a cursor,
+because new records get numbers that can lie below its old one.
+
 **Migrations.** The index migrations rewrite `node` in one transaction, fine for a small database;
 before upgrading a populated one, build indexes `concurrently` and run migrations outside start-up.
+V46 checks and indexes the whole audit trail (4 s for 2.4 million records) and holds back every change
+of an item, version, policy or tag link meanwhile: with a larger trail, run it while nobody writes.
+V50 checks the trail once more, and V51 and V52 each build an index on it; reads of it wait too.
 There is no `lock_timeout`: a read waits for a migration up to the statement timeout.
 
 **Index cost.** Every index slows writes, so each order must earn its own. Drop one only when

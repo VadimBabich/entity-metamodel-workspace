@@ -28,3 +28,14 @@ groups:
           severity: warning
         annotations:
           summary: The workspace application's storage gauges show old figures; no refresh succeeded for five minutes
+
+      # The months ahead catch a creation that fails while restarts keep resetting the time. Every instance reads the
+      # same table, so the highest count is the newest. After one missed run the next succeeds seconds past two days:
+      # the quarter of an hour lets it finish.
+      - alert: AuditMonthsNotMaintained
+        expr: time() - max by (job) (workspace_audit_months_last_success_timestamp_seconds{job="workspace"}) > 172800 or max by (job) (workspace_audit_months_ahead{job="workspace"}) < 12
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The months of the audit trail were not maintained for two days, or fewer than 12 are left; past the last one every change fails

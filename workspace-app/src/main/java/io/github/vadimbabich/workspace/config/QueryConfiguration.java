@@ -50,6 +50,11 @@ class QueryConfiguration {
   }
 
   @Bean
+  AuditFunctions auditFunctions(DatabaseClient databaseClient) {
+    return new AuditFunctions(databaseClient);
+  }
+
+  @Bean
   RowLocks rowLocks(
       DatabaseClient databaseClient,
       ConnectionFactory connectionFactory,

@@ -19,6 +19,7 @@ import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,9 +55,28 @@ class OrphanSweepServiceTest {
   @BeforeEach
   void theStoreHoldsNothingUnnamed() {
     when(jobLocks.takenUnlessHeldElsewhere(anyInt(), anyInt())).thenReturn(Mono.just(true));
+    when(jobLocks.idleTimeoutSwitchedOff()).thenReturn(Mono.empty());
     when(store.objects()).thenReturn(Flux.empty());
     when(store.unfinishedUploads()).thenReturn(Flux.empty());
     when(storageKeys.namedAfter(anyLong(), anyInt())).thenReturn(Mono.just(List.of()));
+  }
+
+  @Test
+  @DisplayName("the transaction may stay idle before the store is asked for anything, however long it answers")
+  void theTransactionMayStayIdleBeforeTheStoreIsAsked() {
+    List<String> calls = new ArrayList<>();
+
+    when(jobLocks.idleTimeoutSwitchedOff()).thenReturn(Mono.fromRunnable(() -> calls.add("timeout switched off")));
+    when(store.objects()).thenAnswer(_ -> {
+      calls.add("store asked");
+      return Flux.empty();
+    });
+
+    StepVerifier.create(sweep.sweepUnlessAnotherRuns(GRACE_ENDS_AT))
+        .expectNext(SweepReport.NOTHING)
+        .verifyComplete();
+
+    assertThat(calls).containsExactly("timeout switched off", "store asked");
   }
 
   @Test

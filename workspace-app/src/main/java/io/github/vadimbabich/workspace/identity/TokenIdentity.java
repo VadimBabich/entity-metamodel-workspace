@@ -28,7 +28,7 @@ record TokenIdentity(
     return new UserProfile(username, email, emailVerified, displayName);
   }
 
-  private static String subjectOf(Jwt token) {
+  static String subjectOf(Jwt token) {
     String sub = token.getSubject();
 
     if (sub == null || sub.isBlank()) {

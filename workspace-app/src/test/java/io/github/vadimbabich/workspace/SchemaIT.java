@@ -4,6 +4,7 @@ import static io.github.vadimbabich.workspace.support.SqlStates.CHECK_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.FOREIGN_KEY_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.UNIQUE_VIOLATION;
 import static io.github.vadimbabich.workspace.support.SqlStates.refusedWith;
+import static io.github.vadimbabich.workspace.support.TestDatabase.APPLICATION_ROLE;
 import static io.github.vadimbabich.workspace.support.TestDatabase.MIGRATION_ROLE;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -467,12 +468,13 @@ class SchemaIT {
         from pg_class c
         join pg_namespace n on n.oid = c.relnamespace
         join pg_attribute a on a.attrelid = c.oid and a.attname = 'company_id' and not a.attisdropped
-        where n.nspname in ('public', 'acl') and c.relkind in ('r', 'p')
+        where n.nspname in ('public', 'acl', 'audit') and c.relkind in ('r', 'p') and not c.relispartition
         """);
 
     StepVerifier.create(companyTables)
         .assertNext(tables -> assertThat(tables).containsExactlyInAnyOrder(
             "acl.access_policy true false",
+            "audit.record true false",
             "public.blob true false",
             "public.company_storage true false",
             "public.item_tag true false",
@@ -501,12 +503,13 @@ class SchemaIT {
         from pg_class c
         join pg_namespace n on n.oid = c.relnamespace
         left join pg_policies p on p.schemaname = n.nspname and p.tablename = c.relname
-        where n.nspname in ('public', 'acl') and c.relrowsecurity
+        where n.nspname in ('public', 'acl', 'audit') and c.relrowsecurity
         """);
 
     StepVerifier.create(rowPolicies)
         .assertNext(policies -> assertThat(policies).containsExactlyInAnyOrder(
             "acl.access_policy | " + limitedToTheCompany,
+            "audit.record | " + limitedToTheCompany,
             "public.blob | " + limitedToTheCompany,
             "public.company_storage | " + limitedToTheCompany,
             "public.item_tag | " + limitedToTheCompany,
@@ -516,6 +519,24 @@ class SchemaIT {
             "public.tag | " + limitedToTheCompany,
             "public.user_storage | " + limitedToTheCompany,
             "public.version | " + limitedToTheCompany))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("a month of the audit trail has no row security of its own, so the application may touch none directly")
+  void theApplicationHoldsNoPrivilegeOnAMonthOfTheAuditTrail() {
+    Mono<List<String>> protectionOfTheMonths = namesOf("""
+        select distinct format(
+          'row security %%s, application %%s', month.relrowsecurity,
+          has_table_privilege('%s', month.oid,
+                              'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN'))
+        from pg_inherits
+        join pg_class month on month.oid = pg_inherits.inhrelid
+        where pg_inherits.inhparent = 'audit.record'::regclass
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(protectionOfTheMonths)
+        .assertNext(months -> assertThat(months).containsExactly("row security f, application f"))
         .verifyComplete();
   }
 
@@ -572,6 +593,25 @@ class SchemaIT {
             "node_one_root",
             "node_pkey",
             "node_trashed"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("audit.record holds exactly these indexes: every change of every company writes to each of them")
+  void theAuditTrailHoldsExactlyItsCountedIndexes() {
+    Mono<List<String>> auditIndexes = namesOf("""
+        select indexname from pg_indexes where schemaname = 'audit' and tablename = 'record' order by indexname
+        """);
+
+    StepVerifier.create(auditIndexes)
+        .assertNext(indexes -> assertThat(indexes).containsExactly(
+            "record_by_transaction",
+            "record_newest_first",
+            "record_of_actor",
+            "record_of_affected_user",
+            "record_of_item",
+            "record_pkey",
+            "record_refused"))
         .verifyComplete();
   }
 

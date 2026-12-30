@@ -17,13 +17,14 @@ public class TestDatabase {
   public static final String MIGRATION_ROLE = "workspace_migrator";
 
   static final String APPLICATION_PASSWORD = "workspace-app-local-development-password";
-  static final String MIGRATION_PASSWORD = "workspace-migrator-local-development-password";
+  public static final String MIGRATION_PASSWORD = "workspace-migrator-local-development-password";
 
   /**
    * The application's connection options with a shorter statement timeout, so that a test of a stuck read waits
    * seconds, not the deployed 20. {@code DatabaseOptionsTest} keeps the rest equal to {@code application.yaml}.
    */
-  public static final String APPLICATION_OPTIONS = "pg_trgm.word_similarity_threshold=0.4;statement_timeout=5s";
+  public static final String APPLICATION_OPTIONS =
+      "pg_trgm.word_similarity_threshold=0.4;statement_timeout=5s;idle_in_transaction_session_timeout=5min";
 
   private static final String ROLE_SCRIPT = "../deploy/compose/postgres/initdb/01-roles.sql";
   private static final String CONTAINER_INIT_DIRECTORY = "/docker-entrypoint-initdb.d/";
@@ -59,9 +60,22 @@ public class TestDatabase {
     return new CallerDatabase(r2dbcUrlOf(postgres));
   }
 
+  /** The fixtures of another database in the same container, which must exist. */
+  public static FixtureDatabase fixturesOf(PostgreSQLContainer postgres, String databaseName) {
+    return new FixtureDatabase("r2dbc:" + addressOf(postgres, databaseName));
+  }
+
+  public static String jdbcUrlOf(PostgreSQLContainer postgres, String databaseName) {
+    return "jdbc:" + addressOf(postgres, databaseName);
+  }
+
   private static String r2dbcUrlOf(PostgreSQLContainer postgres) {
+    return "r2dbc:" + addressOf(postgres, postgres.getDatabaseName());
+  }
+
+  private static String addressOf(PostgreSQLContainer postgres, String databaseName) {
     String hostAndPort = postgres.getHost() + ":" + postgres.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT);
 
-    return "r2dbc:postgresql://" + hostAndPort + "/" + postgres.getDatabaseName();
+    return "postgresql://" + hostAndPort + "/" + databaseName;
   }
 }

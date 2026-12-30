@@ -1,8 +1,6 @@
 package io.github.vadimbabich.workspace.folders;
 
-import io.github.vadimbabich.workspace.web.error.InvalidInput;
-import io.github.vadimbabich.workspace.web.error.ProblemCondition;
-import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
+import io.github.vadimbabich.workspace.web.error.MissingReferencedItemException;
 import reactor.core.publisher.Mono;
 
 // A patch names two items, so the refusal says which one is missing.
@@ -13,11 +11,11 @@ final class NewFolderReference {
   private NewFolderReference() {
   }
 
-  static <T> Mono<T> refused() {
-    return Mono.error(NewFolderReference::missing);
+  static <T> Mono<T> refused(long folderId) {
+    return Mono.error(() -> MissingReferencedItemException.at(MEMBER, folderId));
   }
 
-  static ProblemConditionException missing() {
-    return ProblemConditionException.invalidAt(ProblemCondition.ITEM_NOT_FOUND, InvalidInput.missingItemAt(MEMBER));
+  static MissingReferencedItemException malformed() {
+    return MissingReferencedItemException.malformedAt(MEMBER);
   }
 }

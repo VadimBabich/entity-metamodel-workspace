@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# End-to-end check of the local stack on the demonstration data it seeds: identities, access, writes, file contents,
-# logs, metrics, alert rules and dashboards. Run after `./mvnw -B package -DskipTests`, from any directory:
+# End-to-end check of the local stack on the demonstration data it seeds: identities, access, writes, the audit trail,
+# file contents, logs, metrics, alert rules and dashboards. Run after `./mvnw -B package -DskipTests`, from any
+# directory:
 #
 #   deploy/compose/smoke-test.sh
 #
@@ -27,6 +28,7 @@ readonly PROMETHEUS_URL='http://localhost:9090'
 readonly MANAGEMENT_URL='http://localhost:9091'
 readonly GRAFANA_URL='http://localhost:3000'
 readonly TOP_LEVEL_PATH='/api/v1/top-level-folders'
+readonly AUDIT_TRAIL_PATH='/api/v1/audit-records'
 readonly ATTEMPTS=60
 readonly TOKEN_LESS_BURST=40
 # Twice workspace.security-events.unauthenticated-lines-per-minute, the application's default.
@@ -238,6 +240,41 @@ import json, sys
 
 problem = json.load(sys.stdin)
 print("%s %s" % (problem["type"].rsplit("/", 1)[-1], problem.get("scope")))
+'
+
+# stdin: a problem. Prints the request's trace id.
+readonly TRACE_ID_OF_THE_PROBLEM='
+import json, sys
+print(json.load(sys.stdin)["traceId"])
+'
+
+# stdin: a page of audit records. argv: a name. Prints how many of them gave an item that name.
+readonly RENAMES_TO='
+import json, sys
+
+new_name = sys.argv[1]
+renames = 0
+
+for record in json.load(sys.stdin)["items"]:
+    for change in record["changes"]:
+        if change["name"] == "name" and change.get("new") == new_name:
+            renames += 1
+
+print(renames)
+'
+
+# stdin: a page of audit records. argv: a trace id. Prints who was refused in that request, and why.
+readonly REFUSALS_IN_THE_REQUEST='
+import json, sys
+
+trace_id = sys.argv[1]
+refusals = []
+
+for record in json.load(sys.stdin)["items"]:
+    if record.get("requestId") == trace_id and record["outcome"] == "REFUSED":
+        refusals.append(record["actor"]["subject"] + " " + record["problemCode"])
+
+print(",".join(refusals))
 '
 
 readonly OPERATION_STATE='
@@ -953,6 +990,75 @@ check_recorded_rename() {
   fi
 
   log_info "erin's rename is recorded once in the audit table, under the token's sub and the request's trace id"
+}
+
+trace_id_of_the_refused_trail() {
+  local access_token="$1"
+  local api_response
+  local response_status
+  local trace_id
+
+  if ! api_response="$(api_get "${access_token}" "${AUDIT_TRAIL_PATH}")"; then
+    fail "erin's GET ${AUDIT_TRAIL_PATH} did not complete"
+  fi
+
+  response_status="$(status_of "${api_response}")"
+  expect_status "erin's GET of the company's audit trail, without the administrator's role," "${response_status}" 403
+
+  if ! trace_id="$(body_of "${api_response}" | python3 -c "${TRACE_ID_OF_THE_PROBLEM}")"; then
+    fail "erin's refusal names no trace id"
+  fi
+
+  printf '%s' "${trace_id}"
+}
+
+expect_one_rename_at() {
+  local username="$1"
+  local access_token="$2"
+  local path="$3"
+  local new_name="$4"
+  local page
+  local renames
+
+  page="$(page_at "${username}" "${access_token}" "${path}")"
+  renames="$(read_page "${username}'s page of audit records" "${RENAMES_TO}" "${page}" "${new_name}")"
+
+  if [ "${renames}" != "1" ]; then
+    fail "${username}'s GET ${path} shows ${renames} renames to ${new_name}, expected 1"
+  fi
+}
+
+# Call it right after the rename: it reads one page of the newest records.
+check_audit_trail() {
+  local erin_token="$1"
+  local folder_id="$2"
+  local new_name="$3"
+  local renames_of_the_folder="itemId=${folder_id}&subjectKind=ITEM&action=UPDATE&limit=100"
+  local erin_subject
+  local ivan_token
+  local refused_trace_id
+  local page
+  local refusals
+
+  if ! erin_subject="$(printf '%s' "${erin_token}" | token_subject)"; then
+    fail "erin's token names no subject"
+  fi
+
+  refused_trace_id="$(trace_id_of_the_refused_trail "${erin_token}")"
+  expect_one_rename_at erin "${erin_token}" "/api/v1/me/audit-records?${renames_of_the_folder}" "${new_name}"
+
+  ivan_token="$(token_for ivan)"
+  expect_one_rename_at ivan "${ivan_token}" "${AUDIT_TRAIL_PATH}?${renames_of_the_folder}" "${new_name}"
+
+  page="$(page_at ivan "${ivan_token}" "${AUDIT_TRAIL_PATH}?outcome=REFUSED&limit=100")"
+  refusals="$(read_page "ivan's page of refused requests" "${REFUSALS_IN_THE_REQUEST}" "${page}" \
+    "${refused_trace_id}")"
+  if [ "${refusals}" != "${erin_subject} permission-denied" ]; then
+    fail "ivan finds [${refusals}] refused in the request ${refused_trace_id}, expected erin once, permission-denied"
+  fi
+
+  log_info "erin is refused the company's audit trail (403) and finds her rename among her own records; ivan, the \
+administrator, finds the rename and, by its trace id, the refusal"
 }
 
 bodiless_status() {
@@ -1694,6 +1800,7 @@ check_folder_writes() {
   log_info "erin renames the folder under its ETag, is refused under the stale one (412), and renames it back"
 
   check_recorded_rename "${erin_token}" "${renamed_name}"
+  check_audit_trail "${erin_token}" "${folder_id}" "${renamed_name}"
   check_trash_and_restore "${erin_token}" "${folder_id}"
   check_move "${projects_id}" "${erin_token}"
   check_policies "${projects_id}" "${erin_token}"

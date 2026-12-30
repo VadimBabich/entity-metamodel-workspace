@@ -16,8 +16,8 @@ docker compose -f deploy/compose/compose.yaml --profile observability --profile 
 ```
 
 `smoke-test.sh` starts everything, seeds the demonstration data and checks the stack end to end:
-identities, access, writes, file contents, storage limits, purging, logs, metrics, alert rules and
-dashboards.
+identities, access, writes, the audit trail, file contents, storage limits, purging, logs, metrics, alert
+rules and dashboards.
 `check-dashboard-targets.sh` also runs on its own against a started stack.
 
 `perf-smoke.sh` then runs k6 against the stack, with load and failure threshold in `perf/smoke.js`;
@@ -151,9 +151,10 @@ version each; their storage keys name no object, so downloading them answers 404
 ## Alert rules
 
 `prometheus/rules/workspace.yml` holds `WorkspaceScrapeDown` (no scrape for a minute),
-`WorkspaceDatabasePoolExhausted` (requests waiting for a connection for two minutes) and
+`WorkspaceDatabasePoolExhausted` (requests waiting for a connection for two minutes),
 `WorkspaceUsageRefreshFailing` (no refresh of the storage gauges succeeded for five minutes, so they
-show old figures). A firing alert shows under Prometheus → Alerts only; nothing is sent.
+show old figures) and `AuditMonthsNotMaintained` (the daily job on the audit trail's months had no success
+for two days, or fewer than 12 months are left). A firing alert shows under Prometheus → Alerts only; nothing is sent.
 `.github/scripts/check-prometheus-rules.sh` runs the unit tests in `workspace.test.yml`.
 
 ## Ports

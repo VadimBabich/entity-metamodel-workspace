@@ -6,6 +6,7 @@ import static io.github.vadimbabich.workspace.support.ListingRequests.expectProb
 import static io.github.vadimbabich.workspace.support.ListingRequests.statusOf;
 import static io.github.vadimbabich.workspace.support.ListingRequests.userStatusChange;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_REQUEST;
+import static io.github.vadimbabich.workspace.support.RecordedChange.json;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
 import static io.github.vadimbabich.workspace.support.TestCallers.ADMINISTRATOR;
 import static io.github.vadimbabich.workspace.support.TestCallers.ADMINISTRATOR_ROLE;
@@ -22,7 +23,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.vadimbabich.workspace.contract.model.UserState;
 import io.github.vadimbabich.workspace.contract.model.UserStatusChange;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.RecordedChange;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,6 +38,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.JwtMutator;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
 @WorkspaceIntegrationTest
 @DisplayName("A user's status")
@@ -113,6 +117,29 @@ class UserStatusIT {
 
     assertThat(fixtures.rowsOf("inactive_user where sub = '%s' and marked_by = '%s'".formatted(ALICE, ADMINISTRATOR)))
         .isOne();
+  }
+
+  @Test
+  @DisplayName("each change of the status is recorded once, under the administrator; sending it again leaves no record")
+  void eachChangeOfTheStatusIsRecordedOnce() {
+    fixtures.forgetRecordedChanges();
+
+    for (UserState status : List.of(
+        UserState.ACTIVE, UserState.INACTIVE, UserState.INACTIVE, UserState.ACTIVE, UserState.ACTIVE)) {
+      statusSet(HEIDI, status);
+    }
+
+    StepVerifier.create(RecordedChange.allIn(fixtures))
+        .assertNext(recordedChanges -> {
+          assertThat(recordedChanges).extracting(RecordedChange::subject).containsOnly("user");
+          assertThat(recordedChanges).extracting(RecordedChange::affectedSubject).containsOnly(HEIDI);
+          assertThat(recordedChanges).extracting(RecordedChange::actor).containsOnly(ADMINISTRATOR);
+          assertThat(recordedChanges).extracting(RecordedChange::requestId).doesNotContainNull();
+          assertThat(recordedChanges).extracting(RecordedChange::changes).containsExactly(
+              json("{\"inactive\": {\"old\": false, \"new\": true}}"),
+              json("{\"inactive\": {\"old\": true, \"new\": false}}"));
+        })
+        .verifyComplete();
   }
 
   @ParameterizedTest

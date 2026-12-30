@@ -2,8 +2,10 @@ package io.github.vadimbabich.workspace.folders;
 
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.EVERYONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_DELETE;
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.LEVEL_NONE;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswer;
 import static io.github.vadimbabich.workspace.support.FixtureDatabase.expectAnswerThat;
+import static io.github.vadimbabich.workspace.support.ListingRequests.OWN_AUDIT_RECORDS;
 import static io.github.vadimbabich.workspace.support.ListingRequests.TRASH;
 import static io.github.vadimbabich.workspace.support.ListingRequests.bodyAt;
 import static io.github.vadimbabich.workspace.support.ListingRequests.expectProblem;
@@ -11,6 +13,7 @@ import static io.github.vadimbabich.workspace.support.ListingRequests.namesWalki
 import static io.github.vadimbabich.workspace.support.ListingRequests.operationPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.restorationPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.trashedItemPath;
+import static io.github.vadimbabich.workspace.support.ListingRequests.wireIdOf;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.ITEM_NOT_FOUND;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.OPERATION_NOT_FOUND;
 import static io.github.vadimbabich.workspace.support.SqlStates.DEADLOCK_DETECTED;
@@ -20,6 +23,9 @@ import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static io.github.vadimbabich.workspace.support.TestCallers.heidi;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.vadimbabich.workspace.contract.model.AuditRecord;
+import io.github.vadimbabich.workspace.contract.model.AuditRecordPage;
+import io.github.vadimbabich.workspace.contract.model.AuditSubjectKind;
 import io.github.vadimbabich.workspace.contract.model.Operation;
 import io.github.vadimbabich.workspace.contract.model.OperationState;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
@@ -121,8 +127,31 @@ class PurgeOperationIT {
   }
 
   @Test
-  @DisplayName("every removed item is recorded in the audit trail under the caller who asked for the purge")
-  void everyRemovedItemIsRecordedUnderTheCallerWhoAsked() {
+  @DisplayName("the caller's own audit records do not say what a removed item was that they were not allowed to see")
+  void onesOwnRecordsDoNotSayWhatAHiddenItemWas() {
+    long hidden = fixtures.idOf(ACME, "old.txt");
+    fixtures.writePolicy(hidden, EVERYONE, LEVEL_NONE);
+    fixtures.writeVersion(hidden, "acme/old/1", 10, "2026-01-01T12:00:00Z");
+    fixtures.run("""
+        with label as (insert into tag (company_id, name, created_by) values (1, 'secret', 'seed') returning tag_id)
+        insert into item_tag (company_id, node_id, tag_id, attached_by) select 1, %d, tag_id, 'seed' from label
+        """.formatted(hidden));
+    acceptedPurgeOf(archive);
+
+    acceptedPurgesRun();
+
+    List<AuditRecord> ofTheHiddenItem = bodyAt(
+        client, OWN_AUDIT_RECORDS + "?itemId=" + wireIdOf(hidden), alice(), AuditRecordPage.class).getItems();
+    assertThat(ofTheHiddenItem).extracting(AuditRecord::getSubjectKind)
+        .containsExactlyInAnyOrder(
+            AuditSubjectKind.ITEM, AuditSubjectKind.VERSION, AuditSubjectKind.POLICY, AuditSubjectKind.TAG);
+    assertThat(ofTheHiddenItem).extracting(AuditRecord::getChanges).allSatisfy(changes -> assertThat(changes).isEmpty());
+  }
+
+  @Test
+  @DisplayName("every removed item and version is recorded in the audit trail under the caller who asked for the purge")
+  void everyRemovedItemAndVersionIsRecordedUnderTheCallerWhoAsked() {
+    fixtures.writeVersion(kept, "acme/kept/1", 10, "2026-01-01T12:00:00Z");
     String operationId = acceptedPurgeOf(archive);
     fixtures.forgetRecordedChanges();
 
@@ -131,7 +160,8 @@ class PurgeOperationIT {
     assertThat(operationId).isNotBlank();
     StepVerifier.create(RecordedChange.allIn(fixtures))
         .assertNext(recordedChanges -> {
-          assertThat(recordedChanges).hasSize(4);
+          assertThat(recordedChanges).extracting(RecordedChange::subject)
+              .containsExactlyInAnyOrder("item", "item", "item", "item", "version");
           assertThat(recordedChanges).extracting(RecordedChange::actor).containsOnly(ALICE);
           assertThat(recordedChanges).extracting(RecordedChange::action).containsOnly("delete");
         })

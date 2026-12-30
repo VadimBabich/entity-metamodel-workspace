@@ -8,7 +8,7 @@ import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** An audit row. Only the owning role can read it. */
+/** An audit row, read as the owning role: the application role sees one company's rows only. */
 public record RecordedChange(
     @Nullable Long companyId,
     String actor,
@@ -17,14 +17,23 @@ public record RecordedChange(
     String action,
     @Nullable Long itemId,
     @Nullable Long policyId,
+    @Nullable String affectedSubject,
     JsonNode changes) {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String ALL_IN_WRITTEN_ORDER = """
-      select company_id, actor, request_id, subject, action, item_id, policy_id, changes::text as changes
+      select company_id, actor, request_id, subject, action, item_id, policy_id, affected_subject,
+             changes::text as changes
       from audit.record
       order by record_id
       """;
+
+  /** A change that affects no user, such as every change of an item. */
+  public RecordedChange(
+      @Nullable Long companyId, String actor, @Nullable String requestId, String subject, String action,
+      @Nullable Long itemId, @Nullable Long policyId, JsonNode changes) {
+    this(companyId, actor, requestId, subject, action, itemId, policyId, null, changes);
+  }
 
   public static Mono<List<RecordedChange>> allIn(FixtureDatabase fixtures) {
     return fixtures.sql(ALL_IN_WRITTEN_ORDER)
@@ -48,6 +57,7 @@ public record RecordedChange(
         Objects.requireNonNull(row.get("action", String.class)),
         row.get("item_id", Long.class),
         row.get("policy_id", Long.class),
+        row.get("affected_subject", String.class),
         json(changesJson));
   }
 }

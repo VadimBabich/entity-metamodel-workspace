@@ -8,6 +8,9 @@ public class JobLocks {
 
   private static final String TAKEN_UNLESS_HELD_ELSEWHERE = "select pg_try_advisory_xact_lock(:jobFamily, :job)";
 
+  private static final String IDLE_TIMEOUT_SWITCHED_OFF =
+      "select set_config('idle_in_transaction_session_timeout', '0', true)";
+
   private final DatabaseClient databaseClient;
 
   JobLocks(DatabaseClient databaseClient) {
@@ -21,5 +24,10 @@ public class JobLocks {
         .bind("job", job)
         .map(row -> Boolean.TRUE.equals(row.get(0, Boolean.class)))
         .one();
+  }
+
+  /** For this transaction only: a job that holds its lock while it waits for another service would be cut off. */
+  public Mono<Void> idleTimeoutSwitchedOff() {
+    return databaseClient.sql(IDLE_TIMEOUT_SWITCHED_OFF).then();
   }
 }

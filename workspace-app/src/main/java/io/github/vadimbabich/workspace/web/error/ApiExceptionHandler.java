@@ -8,6 +8,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.reactive.result.method.annotation.ResponseEntityExceptionHandler;
@@ -22,11 +23,15 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   private final ProblemDetails problems;
   private final ServerErrorLog serverErrorLog;
   private final SecurityEventLog securityEvents;
+  private final RefusalRecorder refusals;
 
-  ApiExceptionHandler(ProblemDetails problems, ServerErrorLog serverErrorLog, SecurityEventLog securityEvents) {
+  ApiExceptionHandler(
+      ProblemDetails problems, ServerErrorLog serverErrorLog, SecurityEventLog securityEvents,
+      RefusalRecorder refusals) {
     this.problems = problems;
     this.serverErrorLog = serverErrorLog;
     this.securityEvents = securityEvents;
+    this.refusals = refusals;
   }
 
   @ExceptionHandler
@@ -87,7 +92,24 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
       serverErrorLog.write(exchange, status, exception);
     }
 
-    return super.handleExceptionInternal(exception, body, headers, status, exchange);
+    // The answer is made first and held back, so a client that leaves meanwhile cancels the record and not the security
+    // event.
+    return super.handleExceptionInternal(exception, body, headers, status, exchange)
+        .delayUntil(_ -> recorded(exception, exchange));
+  }
+
+  // The refused transaction has ended by now, so the record is not rolled back with it.
+  private Mono<Void> recorded(Exception exception, ServerWebExchange exchange) {
+    if (exception instanceof MissingReferencedItemException missingReference) {
+      return refusals.recordRefusedReference(
+          exchange, missingReference.getBody(), missingReference.referencedItemId());
+    }
+
+    if (exception instanceof ErrorResponse refusal) {
+      return refusals.recordRefusal(exchange, refusal.getBody());
+    }
+
+    return Mono.empty();
   }
 
   @Override

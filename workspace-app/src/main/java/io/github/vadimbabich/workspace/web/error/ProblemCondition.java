@@ -70,7 +70,8 @@ public enum ProblemCondition {
     return Optional.empty();
   }
 
-  static Optional<ProblemCondition> namedBy(ProblemDetail problem) {
+  /** Empty for a problem that is none of these, such as one the framework makes from a status alone. */
+  public static Optional<ProblemCondition> namedBy(ProblemDetail problem) {
     URI problemType = problem.getType();
 
     if (problemType == null) {

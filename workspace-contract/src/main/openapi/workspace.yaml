@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.42.0
+  version: 0.46.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -41,6 +41,8 @@ tags:
     description: The users of the caller's company, for its administrators. Their storage limits are under storage.
   - name: storage
     description: How much a company and its users store, and how much they may.
+  - name: audit
+    description: Who changed what in the caller's company, for its administrators; for each user their own part.
 
 paths:
   /api/v1/top-level-folders:
@@ -1416,6 +1418,48 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/me/audit-records:
+    get:
+      tags: [audit]
+      operationId: listOwnAuditRecords
+      security:
+        - bearerAuth: [list]
+      x-spring-security-pre-authorize: "hasAuthority('list')"
+      summary: List what the caller did and what was changed about them.
+      description: >
+        Returns, newest first, the records of what the caller did in the company of their token, and of each change of
+        their own storage limit or status there with the administrator who made it. What others did to the caller's
+        items is left out, and so are refused requests: a refusal can tell that an item exists which the caller may
+        not see. A deletion is listed without its changes, because removing a folder for good also removes items the
+        caller could not see. A record's time is the start of its transaction, so a change that was still running can
+        later appear among records already read. Reading one's own records leaves no record.
+        Requires the `list` role.
+      parameters:
+        - $ref: '#/components/parameters/AuditedItem'
+        - $ref: '#/components/parameters/AuditSubjectKindFilter'
+        - $ref: '#/components/parameters/AuditActionFilter'
+        - $ref: '#/components/parameters/RecordedFrom'
+        - $ref: '#/components/parameters/RecordedBefore'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/AuditCursor'
+      responses:
+        '200':
+          description: A page of the caller's own audit records.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditRecordPage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
   /api/v1/trash:
     get:
       tags: [trash]
@@ -1784,6 +1828,79 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/audit-records:
+    get:
+      tags: [audit]
+      operationId: listAuditRecords
+      security:
+        - bearerAuth: [company-admin]
+      x-spring-security-pre-authorize: "hasAuthority('company-admin')"
+      summary: List the audit records of the caller's company.
+      description: >
+        Returns the records of the company: one for each item, version, policy or tag link that was
+        changed, also of items the caller may not open, and one for each change of a storage limit or of a user's
+        status. Sending the same limit or status again leaves none. Every page read leaves a record of its own with
+        the order and filters used, which that page does not hold yet. A record's time is the start of its
+        transaction, so newest first a change that was still running can later appear among records already read.
+        A program that copies the records asks for the order TRANSACTION_NUMBER, which loses none.
+        Requires the `company-admin` role.
+      parameters:
+        - $ref: '#/components/parameters/AuditedItem'
+        - name: actor
+          in: query
+          required: false
+          description: >
+            Lists only what this user did, by their subject at the identity provider, as a policy names one.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+            pattern: '^[^\u0000\uD800-\uDFFF]+$'
+        - $ref: '#/components/parameters/AuditSubjectKindFilter'
+        - $ref: '#/components/parameters/AuditActionFilter'
+        - name: outcome
+          in: query
+          required: false
+          description: Lists only records with this outcome.
+          schema:
+            $ref: '#/components/schemas/AuditOutcome'
+        - $ref: '#/components/parameters/RecordedFrom'
+        - $ref: '#/components/parameters/RecordedBefore'
+        - name: order
+          in: query
+          required: false
+          description: >
+            NEWEST_FIRST is by time, for people. TRANSACTION_NUMBER is for programs that copy the records: the lowest
+            transaction number first, and only records with a number below that of every transaction still open, so
+            one long transaction holds back later records of every company. Records from before the numbers were
+            kept come first. Follow nextCursor and keep the last one: asked again with it, the operation returns what
+            was added since. Each page read adds a record, so a program that asks again finds its own reads and does
+            not wait for an empty page; with a limit of 1 it would never catch up. A filter that matches few records
+            makes each request read the company's records again from the last match on, so a program that asks often
+            sets none. Nothing is left out as long as the records are kept: a program that stays
+            away longer misses those deleted meanwhile.
+          schema:
+            $ref: '#/components/schemas/AuditOrder'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/AuditCursor'
+      responses:
+        '200':
+          description: A page of audit records.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditRecordPage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -2122,6 +2239,54 @@ components:
         filters it was issued for; the limit may change between pages.
       schema:
         $ref: '#/components/schemas/Cursor'
+    AuditedItem:
+      name: itemId
+      in: query
+      required: false
+      description: Lists only records about this item. An id no item ever had gives an empty page.
+      schema:
+        $ref: '#/components/schemas/Identifier'
+    AuditSubjectKindFilter:
+      name: subjectKind
+      in: query
+      required: false
+      description: Lists only records about this kind of thing.
+      schema:
+        $ref: '#/components/schemas/AuditSubjectKind'
+    AuditActionFilter:
+      name: action
+      in: query
+      required: false
+      description: Lists only records of this action.
+      schema:
+        $ref: '#/components/schemas/AuditAction'
+    RecordedFrom:
+      name: recordedFrom
+      in: query
+      required: false
+      description: >
+        Lists only records from this instant on, its offset encoded: Z or %2B01:00.
+      schema:
+        type: string
+        format: date-time
+    RecordedBefore:
+      name: recordedBefore
+      in: query
+      required: false
+      description: >
+        Lists only records from before this instant, its offset encoded: Z or %2B01:00.
+      schema:
+        type: string
+        format: date-time
+    AuditCursor:
+      name: cursor
+      in: query
+      required: false
+      description: >
+        The previous page's nextCursor; absent for the first page. It is valid only for the caller, operation, order
+        and filters it was issued for; the limit may change between pages.
+      schema:
+        $ref: '#/components/schemas/AuditCursor'
 
   requestBodies:
     NewFolder:
@@ -2264,9 +2429,10 @@ components:
       description: >
         invalid-request: a parameter is missing, mistyped, out of range or undocumented; an entry of the body's
         errors list names the first unknown one in its parameter member. invalid-cursor: the cursor was not issued
-        here, or its item is gone or hidden. cursor-of-another-query: the cursor belongs to another caller, folder,
-        order or filters. After either cursor problem, request the first page again. unsupported-sort: the detail
-        lists the sorts offered. invalid-name: a tag filter names what no tag can be called.
+        here for this kind of list, or the item it names is gone or hidden. cursor-of-another-query: the cursor
+        belongs to another caller, audit list, folder, order or filters. After either cursor problem, request the
+        first page again. unsupported-sort: the detail lists the sorts offered. invalid-name: a tag filter names what
+        no tag can be called.
     Unauthenticated:
       description: >
         unauthenticated: no bearer token, or one that is expired, not signed by the identity provider, for another
@@ -2925,3 +3091,113 @@ components:
           $ref: '#/components/schemas/Cursor'
           description: >
             Present exactly when more items follow; pass it as cursor for the next page.
+
+    AuditCursor:
+      type: string
+      maxLength: 87
+
+    AuditOrder:
+      type: string
+      enum: [NEWEST_FIRST, TRANSACTION_NUMBER]
+      default: NEWEST_FIRST
+
+    AuditSubjectKind:
+      type: string
+      description: >
+        What a record is about: an item, one of its policies, tag links or versions; STORAGE_LIMIT is the limit of
+        the company or of a user, USER a user's status; AUDIT is a read of these records, REQUEST a refused request
+        that names no item of the company.
+      enum: [ITEM, POLICY, TAG, VERSION, AUDIT, REQUEST, STORAGE_LIMIT, USER]
+
+    AuditAction:
+      type: string
+      enum: [CREATE, UPDATE, DELETE, READ]
+
+    AuditOutcome:
+      type: string
+      enum: [SUCCEEDED, REFUSED]
+
+    ChangedColumn:
+      type: object
+      description: A stored column that changed. A value that did not exist, before or after, is left out.
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: >
+            The column's stored name, such as name, parent_id, owner or level. A user's status is named inactive.
+        old:
+          description: >
+            The value before the change, as stored: a text, a number, true or false, or an object; for parent_id and
+            version_id the identifier. A top-level folder's parent_id names the company's root, which no operation
+            takes. A limit_bytes without a value means the default limit.
+        new:
+          description: The value after the change, in the same form.
+
+    AuditRecord:
+      type: object
+      required: [id, recordedAt, actor, subjectKind, action, outcome, changes, details]
+      properties:
+        id:
+          $ref: '#/components/schemas/Identifier'
+        recordedAt:
+          type: string
+          format: date-time
+          description: When the transaction that wrote the record began, in UTC.
+        actor:
+          $ref: '#/components/schemas/Actor'
+          description: >
+            Who acted. A subject that begins with system: is a job of the service or its maintenance.
+        requestId:
+          $ref: '#/components/schemas/Identifier'
+          description: The request's trace id, as an error answer names it in traceId; absent outside a request.
+        subjectKind:
+          $ref: '#/components/schemas/AuditSubjectKind'
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        outcome:
+          $ref: '#/components/schemas/AuditOutcome'
+        problemCode:
+          type: string
+          description: Why the request was refused, such as permission-denied; present only for REFUSED.
+        itemId:
+          $ref: '#/components/schemas/Identifier'
+          description: The item the record is about, which may be gone by now; for a VERSION its file.
+        policyId:
+          $ref: '#/components/schemas/Identifier'
+          description: >
+            Which of the item's policies the record is about; present only for POLICY. No operation takes it.
+        affectedUser:
+          $ref: '#/components/schemas/Actor'
+          description: >
+            Whose limit or status changed; present for USER, and for STORAGE_LIMIT unless the limit is the company's.
+        changes:
+          type: array
+          description: >
+            The columns that changed; empty when the record is not about a change, and for a deletion among the
+            caller's own records.
+          items:
+            $ref: '#/components/schemas/ChangedColumn'
+        details:
+          type: object
+          description: >
+            What else is known; for a read of these records its order and its filters by parameter name. Empty when
+            there is nothing.
+          additionalProperties: true
+
+    AuditRecordPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AuditRecord'
+        nextCursor:
+          $ref: '#/components/schemas/AuditCursor'
+          description: >
+            Newest first, present exactly when more items follow; pass it as cursor for the next page. For
+            TRANSACTION_NUMBER always present, also on the last page and on an empty one, which continues where its
+            request started: pass it to go on, at once or later. A page with fewer items than limit means that
+            nothing more can be read now.

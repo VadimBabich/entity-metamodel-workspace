@@ -39,7 +39,8 @@ class ContractTest {
   private static final int MAXIMUM_NESTING = 3;
   private static final Set<String> PATHS_OF_THE_ADMINISTRATOR = Set.of(
       "/api/v1/user-status-changes", "/api/v1/company/usage", "/api/v1/company/user-usage",
-      "/api/v1/company/storage-limit", "/api/v1/user-storage-limit-changes");
+      "/api/v1/company/storage-limit", "/api/v1/user-storage-limit-changes",
+      "/api/v1/audit-records");
   private static final String API_ID = "55c74d5c-1319-4efe-91fa-ecdd7d7159ba";
   private static final Set<String> SEARCH_PARAMETERS = Set.of(
       "sort", "q", "sizeGte", "sizeLte", "createdFrom", "createdBefore", "modifiedFrom", "modifiedBefore",
@@ -73,6 +74,7 @@ class ContractTest {
         "get /api/v1/folders/{folderId}/tree",
         "get /api/v1/me/shared-items",
         "get /api/v1/me/usage",
+        "get /api/v1/me/audit-records",
         "get /api/v1/items/{itemId}",
         "patch /api/v1/items/{itemId}",
         "delete /api/v1/items/{itemId}",
@@ -99,7 +101,8 @@ class ContractTest {
         "get /api/v1/company/usage",
         "get /api/v1/company/user-usage",
         "put /api/v1/company/storage-limit",
-        "post /api/v1/user-storage-limit-changes");
+        "post /api/v1/user-storage-limit-changes",
+        "get /api/v1/audit-records");
   }
 
   @Test
@@ -119,6 +122,13 @@ class ContractTest {
         assertThat(searchParameters).as(operation.path()).isEmpty();
       }
     }
+  }
+
+  @Test
+  void theAuditTrailIsReadNewestFirstUnlessAProgramAsksForTheTransactionNumbers() {
+    assertThat(entriesOf(mapOf(schemas().get("AuditOrder"))))
+        .containsEntry("enum", List.of("NEWEST_FIRST", "TRANSACTION_NUMBER"))
+        .containsEntry("default", "NEWEST_FIRST");
   }
 
   @Test
