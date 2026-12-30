@@ -2,15 +2,18 @@ package io.github.vadimbabich.workspace.folders;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
+import io.github.vadimbabich.workspace.config.StorageQuotaExceededException;
+import io.github.vadimbabich.workspace.config.StorageQuotaExceededException.Scope;
 import io.github.vadimbabich.workspace.identity.Caller;
+import io.github.vadimbabich.workspace.quotas.RemainingStorage;
+import io.github.vadimbabich.workspace.quotas.RemainingStorage.Allowance;
+import io.github.vadimbabich.workspace.quotas.StorageQuotaService;
 import io.github.vadimbabich.workspace.store.ContentUploads;
 import io.github.vadimbabich.workspace.store.StatedDigests;
 import io.github.vadimbabich.workspace.store.StoredContent;
@@ -36,15 +39,20 @@ class FileUploadsTest {
   private static final ItemName NAME = new ItemName("notes.txt");
   private static final Upload UPLOAD = new Upload(OptionalLong.empty(), StatedDigests.of(null, null), Flux.empty());
 
+  private static final RemainingStorage REMAINING =
+      new RemainingStorage(new Allowance(1_000, 0), new Allowance(1_000, 0));
+
   private final StoredContent content = mock(StoredContent.class);
   private final FileContentService files = mock(FileContentService.class);
   private final ContentUploads uploads = mock(ContentUploads.class);
-  private final FileUploads fileUploads = new FileUploads(files, uploads);
+  private final StorageQuotaService quotas = mock(StorageQuotaService.class);
+  private final FileUploads fileUploads = new FileUploads(files, quotas, uploads);
 
   @BeforeEach
   void theBytesAreStored() {
     when(files.admitFile(CALLER, FOLDER, NAME)).thenReturn(Mono.empty());
-    when(uploads.stored(anyLong(), anyString(), any())).thenReturn(Mono.just(content));
+    when(quotas.remainingFor(CALLER)).thenReturn(Mono.just(REMAINING));
+    when(uploads.stored(CALLER.companyId(), NAME.text(), UPLOAD, REMAINING)).thenReturn(Mono.just(content));
     when(uploads.discard(content)).thenReturn(Mono.empty());
   }
 
@@ -55,6 +63,23 @@ class FileUploadsTest {
     when(files.addFile(CALLER, FOLDER, NAME, content)).thenReturn(Mono.error(refusal));
 
     StepVerifier.create(fileUploads.newFile(CALLER, FOLDER, NAME, UPLOAD)).verifyErrorMatches(refusal::equals);
+
+    verify(uploads).discard(content);
+  }
+
+  @Test
+  @DisplayName("are deleted when the commit would pass a storage limit")
+  void areDeletedWhenTheCommitWouldPassAStorageLimit() {
+    StorageQuotaExceededException refusal =
+        new StorageQuotaExceededException(Scope.COMPANY, 100, 90, OptionalLong.of(11), null);
+
+    when(files.addFile(CALLER, FOLDER, NAME, content)).thenReturn(Mono.error(refusal));
+
+    try (LogCapture log = LogCapture.open(FileUploads.class.getName(), Level.WARN)) {
+      StepVerifier.create(fileUploads.newFile(CALLER, FOLDER, NAME, UPLOAD)).verifyErrorMatches(refusal::equals);
+
+      assertThat(log.events()).isEmpty();
+    }
 
     verify(uploads).discard(content);
   }
@@ -82,13 +107,20 @@ class FileUploadsTest {
   }
 
   @Test
-  @DisplayName("stay after a lost connection, since the row may have been committed")
+  @DisplayName("stay after a lost connection, since the row may have been committed, and the log names their key")
   void stayAfterALostConnection() {
     DataAccessResourceFailureException lostConnection = new DataAccessResourceFailureException("connection reset");
 
+    when(content.storageKey()).thenReturn("1/some-key");
     when(files.addFile(CALLER, FOLDER, NAME, content)).thenReturn(Mono.error(lostConnection));
 
-    StepVerifier.create(fileUploads.newFile(CALLER, FOLDER, NAME, UPLOAD)).verifyErrorMatches(lostConnection::equals);
+    try (LogCapture log = LogCapture.open(FileUploads.class.getName(), Level.WARN)) {
+      StepVerifier.create(fileUploads.newFile(CALLER, FOLDER, NAME, UPLOAD)).verifyErrorMatches(lostConnection::equals);
+
+      assertThat(log.events())
+          .singleElement()
+          .satisfies(warning -> assertThat(LogCapture.keyValueOf(warning, "storageKey")).isEqualTo("1/some-key"));
+    }
 
     verify(uploads, never()).discard(any());
   }

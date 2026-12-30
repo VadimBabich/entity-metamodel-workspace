@@ -1,6 +1,8 @@
 package io.github.vadimbabich.workspace.folders;
 
+import io.github.vadimbabich.workspace.config.StorageQuotaExceededException;
 import io.github.vadimbabich.workspace.identity.Caller;
+import io.github.vadimbabich.workspace.quotas.StorageQuotaService;
 import io.github.vadimbabich.workspace.store.ContentUploads;
 import io.github.vadimbabich.workspace.store.StoredContent;
 import io.github.vadimbabich.workspace.store.Upload;
@@ -19,23 +21,30 @@ class FileUploads {
   private static final Logger LOG = LoggerFactory.getLogger(FileUploads.class);
 
   private final FileContentService files;
+  private final StorageQuotaService quotas;
   private final ContentUploads uploads;
 
-  FileUploads(FileContentService files, ContentUploads uploads) {
+  FileUploads(FileContentService files, StorageQuotaService quotas, ContentUploads uploads) {
     this.files = files;
+    this.quotas = quotas;
     this.uploads = uploads;
   }
 
   Mono<ReadItem> newFile(Caller caller, long folderId, ItemName name, Upload upload) {
     return files.admitFile(caller, folderId, name)
-        .then(uploads.stored(caller.companyId(), name.text(), upload))
+        .then(stored(caller, name.text(), upload))
         .flatMap(content -> recorded(content, stored -> files.addFile(caller, folderId, name, stored)));
   }
 
   Mono<VersionEntry> newVersion(Caller caller, long fileId, ContentPrecondition precondition, Upload upload) {
     return files.admitVersion(caller, fileId, precondition)
-        .flatMap(fileName -> uploads.stored(caller.companyId(), fileName, upload))
+        .flatMap(fileName -> stored(caller, fileName, upload))
         .flatMap(content -> recorded(content, stored -> files.addVersion(caller, fileId, precondition, stored)));
+  }
+
+  private Mono<StoredContent> stored(Caller caller, String fileName, Upload upload) {
+    return quotas.remainingFor(caller)
+        .flatMap(remaining -> uploads.stored(caller.companyId(), fileName, upload, remaining));
   }
 
   private <T> Mono<T> recorded(StoredContent content, Function<StoredContent, Mono<T>> recording) {
@@ -46,7 +55,9 @@ class FileUploads {
   }
 
   private static boolean isRefusal(Throwable failure) {
-    return failure instanceof ProblemConditionException || failure instanceof NameTakenException;
+    return failure instanceof ProblemConditionException
+        || failure instanceof NameTakenException
+        || failure instanceof StorageQuotaExceededException;
   }
 
   // Not deleted: after a lost connection the row may have been committed all the same.

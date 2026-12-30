@@ -41,17 +41,42 @@ workspace-contract  →  workspace-app  ←  workspace-domain
 | `tag` | a label of one company: the name as first typed and its folded key, unique in the company | the application adds one with its first use; a trigger or the purge deletes it with its last link |
 | `item_tag` | one tag on one item | the application; the purge deletes an item's |
 | `audit.record` | one row per changed item, policy or tag link: who, in which request, which columns | triggers on `node`, `acl.access_policy` and `item_tag` |
+| `company_storage`, `user_storage` | the bytes of the versions of a company, and of each author in it, with a limit where one was set and who set it | triggers on `version`, and the purge; the application may set a limit |
+| `storage_default` | one row: the limits of whoever has none of their own | migrations, from `workspace.quota.company-default` and `workspace.quota.user-default` |
 | `operation` | a purge accepted with 202: who asked, for which item, and how it ended | the application |
 
-Every table and foreign key carries `company_id`, so no row can point into another company. Trashing
-sets `deleted_at` and deletes nothing; items under a trashed folder get no access. Only a purge
-deletes rows.
+Every table but `storage_default` and every foreign key carries `company_id`, so no row can point into
+another company. Trashing sets `deleted_at` and deletes nothing; items under a trashed folder get no
+access. Only a purge deletes rows.
 
-**Row security** on `node`, `acl.access_policy`, `version`, `blob`, `rendition`, `tag`, `item_tag`
-and `operation` shows the application role only the company its transaction sets, and nothing when
-none is set. It backs up the company predicate every statement still carries; it cannot stop code
-that runs arbitrary SQL. `company` is read before the company is known, and `app_user` before a
-transaction has set it, so they have none.
+**Stored bytes are counted by the database**, so no writer passes a limit. Each version is charged to
+its company and its author when its transaction commits, and stays charged to that author after a
+hand-over. A charge that would pass a limit fails the commit (SQLSTATE `QT001`). A limit below the
+usage refuses only new versions; reads and deletes go on. Every delete of versions releases their
+bytes. A changed default is read at the next start, and with several instances the last one started
+wins, so give all the same.
+
+Two jobs work on the counters, in every instance:
+
+- **The repair** calls `repair_storage_counters` for one company after another,
+  `workspace.quota.repair.first-run-after` (10 minutes) after the start and then
+  `workspace.quota.repair.interval` (24 hours) after each run. It sets a company's counters to the sum
+  of its versions and logs each one it corrects. The company's uploads wait meanwhile: 0.2 s with a
+  million versions, 1.4 s with ten million.
+- **The gauges** `workspace_storage_used_bytes`, `workspace_storage_quota_bytes` and
+  `workspace_storage_users_near_limit` are refreshed every `workspace.quota.gauges.interval` (60 s)
+  from the view `company_storage_figures`. A scrape reads them from memory, so it answers while the
+  database does not; a failed refresh keeps the last values. Up to `workspace.quota.gauges.labelled-companies` (10)
+  companies have series of their own, labelled `tenant` with the company's id. With more, one series
+  without the label adds up all of them. Every instance shows the same figures, so take their maximum,
+  never their sum.
+
+**Row security** on `node`, `acl.access_policy`, `version`, `blob`, `rendition`, `tag`, `item_tag`,
+`company_storage`, `user_storage` and `operation` shows the application role only the company its
+transaction sets, and nothing when none is set. It backs up the company predicate every statement
+still carries; it cannot stop code that runs arbitrary SQL. `company` is read before the company is
+known, and `app_user` before a transaction has set it, so they have none; `storage_default` belongs to
+no company.
 
 **Two database roles.** `workspace_migrator` owns the schema and runs Flyway. `workspace_app` reads
 `company`, `node`, `acl.access_policy`, `version` and the `acl` views, and writes `app_user`. On
@@ -63,7 +88,10 @@ adds a blob, never changes one, and may delete one that no version points at; th
 rest. On `acl.access_policy` it inserts a policy without
 id or time, updates `level` and `set_by`, and deletes; a trigger refuses it any policy on a root,
 which is the company's default. It adds a tag and a link without id or time and deletes
-links; it changes neither and deletes no tag. It holds nothing in the schema `audit`, not even usage.
+links; it changes neither and deletes no tag. It reads the storage counters and writes `limit_bytes`
+and `changed_by`, never the bytes used. It may call the repair and read `company_storage_figures`,
+which see past row security, but no function that charges, releases or purges: named in a trigger on a temporary
+table, one would act for any company. It holds nothing in the schema `audit`, not even usage.
 
 ## Who sees what
 
@@ -78,8 +106,13 @@ links; it changes neither and deletes no tag. It holds nothing in the schema `au
   matched.
 - **The administrator's role** `company-admin` is a role of the realm, read only from the entry's
   `realm_access.roles`. A role of the same name in the other place opens nothing. It opens the
-  operation on users and no operation on an item: an administrator reaches items by the API's roles
-  and the policies, like anyone.
+  operations on users and on the company's storage and no operation on an item: an administrator
+  reaches items by the API's roles and the policies, like anyone.
+- **Storage figures** are shown to whoever they are about: a user reads their own, an administrator
+  the company's and every user's. Anyone else learns the company's limit and usage only from an
+  upload or copy it refuses. An administrator sets both limits, the company's without an upper bound.
+  It therefore keeps a company from filling the store by accident and does not protect the operator
+  from a company that raises it.
 - **An inactive user** is one a company marked as gone (`inactive_user`, by company and subject).
   A request with a token for that company is answered 401 though the token is valid; a token for
   another company is served. So one company's administrator reaches no other company, and a
@@ -180,6 +213,13 @@ folder to the top level.
   (`workspace.uploads.idle-timeout`) is given up; the store's own idle timeout, 20 s, must stay shorter.
   So is an upload that takes longer than 15 minutes (`workspace.uploads.time-limit`), or a sender of a few
   bytes at a time would hold its slot for ever. 100 MB in that time is about 120 KB/s.
+- **A storage limit refuses with 403 `quota-exceeded`, at three points.** A declared length is judged before
+  the first byte: over the file limit 413, then empty 400, then over what the company or the user may
+  still store 403. A body without a length is cut where it passes the file limit, 413, or else the
+  rest, 403. These two only spare the transfer: uploads that run at once each see the same rest. So
+  the database decides again at the commit, where it charges one after the other, and a copy, which
+  sends no bytes, is judged only there. Permission, name and precondition are refused before any of
+  them. When both limits are reached, all three name the company's.
 - **SHA-256** is computed on the way and kept. A `Content-Digest` or `Repr-Digest` of the request is
   compared with it once the store has answered, and every download carries it as `Repr-Digest`.
 - **The type is detected** from the first 8 KiB, the name only telling apart formats that begin alike.
@@ -284,9 +324,10 @@ set them may read them.
 - **The lock is waited for at most 2 s** (`lock_timeout` on `company_tags_lock`). A request that
   does not get it answers 503 `tags-busy` with `Retry-After: 1`, and a purge by the job stays
   pending. A request queued for longer would keep its database connection from every company.
-- **A purge removes its items' unused tags last**, after the items, so it holds the lock for its
-  commit only. The removal of 20,000 items takes seconds, and held through it the lock delayed
-  the tag changes of the company for as long: measured, 2.5 s before and 40 ms after.
+- **A purge removes its items' unused tags after the items**, so it holds the lock only for the
+  release of the storage counters and its commit. The removal of 20,000 items takes seconds, and held
+  through it the lock delayed the tag changes of the company for as long: measured, 2.5 s before and
+  40 ms after.
 - **The tag list has its own ETag**, the hash of its ids and names. The item's representation and
   ETag do not hold tags, so a tag change is no change of the item. `If-Match` on a replacement is
   optional; without it the last one wins whole.
@@ -323,7 +364,8 @@ was trashed (`workspace.trash.retention`); the trash listing names that time as 
   policies, in that one statement. The trigger locks the row and compares its mark first, so an item
   restored, or trashed anew, since the statement read it is left alone. It then locks everything
   below and looks again: what a move took out meanwhile stays, and an item that came in meanwhile
-  makes the purge fail.
+  makes the purge fail. Its last step, after the unused tags, releases the versions' bytes: a copy too
+  takes the tag lock before it is charged, and in the other order the two could deadlock.
 - **An operation** is kept for `workspace.operations.retention`; anyone but the caller who started
   it gets 404. It fails with the
   problem type `item-not-found` when the item was restored before the job ran, and without one when
@@ -529,6 +571,10 @@ subtree read per caller and three per instance and refuses the next before it ta
 concurrent subtree reads a 14 ms listing took 2.0 s without the limits and 21 ms with them. The
 shared list has its own budget (`SharedItemReadLimits`), so slow subtree reads cannot take its
 slots.
+
+The storage figures have no such limit, though each read walks the company's whole trash
+(`trashed_usage`): 10 to 30 ms with 20,000 of 100,000 files in the trash, at most 40 ms with
+180,000 files. The time grows with the trash and the versions, so a far larger company would need one.
 
 **Statement timeout.** Every connection starts with `statement_timeout=20s`, ten times the slowest
 measured read; a stuck read is cancelled with 500 and frees its connection and slot. A pooler such

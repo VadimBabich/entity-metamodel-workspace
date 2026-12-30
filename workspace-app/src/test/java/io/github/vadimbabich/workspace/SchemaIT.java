@@ -474,11 +474,13 @@ class SchemaIT {
         .assertNext(tables -> assertThat(tables).containsExactlyInAnyOrder(
             "acl.access_policy true false",
             "public.blob true false",
+            "public.company_storage true false",
             "public.item_tag true false",
             "public.node true false",
             "public.operation true false",
             "public.rendition true false",
             "public.tag true false",
+            "public.user_storage true false",
             "public.version true false",
             "public.company false false",
             "public.app_user false false",
@@ -506,11 +508,13 @@ class SchemaIT {
         .assertNext(policies -> assertThat(policies).containsExactlyInAnyOrder(
             "acl.access_policy | " + limitedToTheCompany,
             "public.blob | " + limitedToTheCompany,
+            "public.company_storage | " + limitedToTheCompany,
             "public.item_tag | " + limitedToTheCompany,
             "public.node | " + limitedToTheCompany,
             "public.operation | " + limitedToTheCompany,
             "public.rendition | " + limitedToTheCompany,
             "public.tag | " + limitedToTheCompany,
+            "public.user_storage | " + limitedToTheCompany,
             "public.version | " + limitedToTheCompany))
         .verifyComplete();
   }

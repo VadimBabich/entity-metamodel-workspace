@@ -2,6 +2,9 @@ package io.github.vadimbabich.workspace.store;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.vadimbabich.workspace.config.StorageQuotaExceededException;
+import io.github.vadimbabich.workspace.quotas.RemainingStorage;
+import io.github.vadimbabich.workspace.quotas.RemainingStorage.Allowance;
 import io.github.vadimbabich.workspace.support.ProblemTypes;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import io.netty.buffer.PooledByteBufAllocator;
@@ -10,8 +13,11 @@ import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.NettyDataBuffer;
 import org.springframework.core.io.buffer.NettyDataBufferFactory;
@@ -27,7 +33,7 @@ class ReceivedBytesTest {
 
   private final NettyDataBufferFactory buffers = new NettyDataBufferFactory(PooledByteBufAllocator.DEFAULT);
   private final List<NettyDataBuffer> received = new ArrayList<>();
-  private final ReceivedBytes receivedBytes = new ReceivedBytes(LIMIT, IDLE, TIME_LIMIT);
+  private final ReceivedBytes receivedBytes = new ReceivedBytes(LIMIT, remaining(Long.MAX_VALUE), IDLE, TIME_LIMIT);
 
   @Test
   void aFileOfExactlyTheLimitPasses() {
@@ -52,6 +58,32 @@ class ReceivedBytesTest {
   }
 
   @Test
+  @DisplayName("one byte over what may still be stored ends the upload there, naming no size")
+  void oneByteOverTheRestEndsTheUpload() {
+    ReceivedBytes withLittleLeft = new ReceivedBytes(LIMIT, remaining(LIMIT - 1), IDLE, TIME_LIMIT);
+
+    StepVerifier.create(withLittleLeft.passing(Flux.just(bufferOf(6), bufferOf(3), bufferOf(1))))
+        .expectNextCount(2)
+        .expectErrorSatisfies(refusal -> assertThat(refusal)
+            .isInstanceOfSatisfying(StorageQuotaExceededException.class,
+                overQuota -> assertThat(overQuota.requestedBytes()).isEqualTo(OptionalLong.empty())))
+        .verify();
+
+    expectEveryBufferReleased();
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {LIMIT - 1, LIMIT})
+  @DisplayName("a file over the file limit is too large, also when no more than that may still be stored")
+  void aFileOverBothLimitsIsTooLarge(long remainingBytes) {
+    ReceivedBytes overBothLimits = new ReceivedBytes(LIMIT, remaining(remainingBytes), IDLE, TIME_LIMIT);
+
+    StepVerifier.create(overBothLimits.passing(Flux.just(bufferOf(LIMIT + 1))))
+        .expectErrorSatisfies(refusal -> expectProblem(refusal, ProblemTypes.FILE_TOO_LARGE))
+        .verify();
+  }
+
+  @Test
   void aSenderThatStandsStillIsGivenUp() {
     StepVerifier.withVirtualTime(() -> receivedBytes.passing(Flux.just(bufferOf(1)).concatWith(Flux.never())))
         .expectNextCount(1)
@@ -71,7 +103,7 @@ class ReceivedBytesTest {
 
   @Test
   void aSenderThatNeverStandsStillIsGivenUpAtTheTimeLimit() {
-    ReceivedBytes endlessUpload = new ReceivedBytes(Long.MAX_VALUE, IDLE, TIME_LIMIT);
+    ReceivedBytes endlessUpload = new ReceivedBytes(Long.MAX_VALUE, remaining(Long.MAX_VALUE), IDLE, TIME_LIMIT);
 
     StepVerifier.withVirtualTime(() -> endlessUpload.passing(aByteAtATimeWithoutEnd()))
         .thenAwait(TIME_LIMIT.minusMillis(1))
@@ -131,6 +163,10 @@ class ReceivedBytesTest {
 
   private void expectEveryBufferReleased() {
     assertThat(received).isNotEmpty().allSatisfy(buffer -> assertThat(buffer.isAllocated()).isFalse());
+  }
+
+  private static RemainingStorage remaining(long bytes) {
+    return new RemainingStorage(new Allowance(Long.MAX_VALUE, 0), new Allowance(bytes, 0));
   }
 
   private static void expectProblem(Throwable refusal, String problemType) {

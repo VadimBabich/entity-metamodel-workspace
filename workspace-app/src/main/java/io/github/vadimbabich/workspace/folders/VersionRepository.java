@@ -14,6 +14,7 @@ import io.github.vadimbabich.workspace.domain.Blob__;
 import io.github.vadimbabich.workspace.domain.Version;
 import io.github.vadimbabich.workspace.domain.Version__;
 import io.github.vadimbabich.workspace.query.ActorConditions;
+import io.github.vadimbabich.workspace.query.ActorName;
 import io.github.vadimbabich.workspace.query.BlobConditions;
 import java.util.Objects;
 import java.util.Optional;

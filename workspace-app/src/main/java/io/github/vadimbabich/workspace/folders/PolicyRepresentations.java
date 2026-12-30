@@ -6,6 +6,8 @@ import io.github.vadimbabich.workspace.contract.model.ItemPolicy;
 import io.github.vadimbabich.workspace.contract.model.PolicyAttributes;
 import io.github.vadimbabich.workspace.domain.AccessPolicy;
 import io.github.vadimbabich.workspace.domain.RequiredAttributes;
+import io.github.vadimbabich.workspace.query.ActorName;
+import io.github.vadimbabich.workspace.web.Actors;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,7 +44,7 @@ final class PolicyRepresentations {
 
     if (storedPolicy.givenBy() != null) {
       ActorName knownSetter = setPolicy.setter().orElse(null);
-      policy.setSetBy(NodePages.actorOf(storedPolicy.givenBy(), knownSetter));
+      policy.setSetBy(Actors.actorOf(storedPolicy.givenBy(), knownSetter));
     }
 
     return policy;

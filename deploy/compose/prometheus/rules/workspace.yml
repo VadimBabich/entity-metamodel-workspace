@@ -18,3 +18,13 @@ groups:
           severity: warning
         annotations:
           summary: Requests of the workspace application wait for a database connection
+
+      # The gauges keep their last values when a refresh fails, so nothing else shows that they are old. Five times
+      # workspace.quota.gauges.interval: change both. The two minutes let a new instance reach its second refresh.
+      - alert: WorkspaceUsageRefreshFailing
+        expr: min by (job) (increase(workspace_usage_refresh_seconds_count{job="workspace", outcome="success"}[5m])) == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: The workspace application's storage gauges show old figures; no refresh succeeded for five minutes

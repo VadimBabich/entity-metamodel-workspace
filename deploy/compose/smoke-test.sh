@@ -47,6 +47,8 @@ readonly PURGED_FOLDER_NAME='smoke-purge'
 readonly COPIED_FILE_NAME='brief.txt'
 readonly MERGE_PATCH='application/merge-patch+json'
 readonly READ_FOR_EVERYONE='{"policies": [{"attributes": {}, "level": "READ"}]}'
+readonly SMALLEST_STORAGE_LIMIT=1
+readonly DEFAULT_STORAGE_LIMIT='null'
 readonly NO_POLICIES='{"policies": []}'
 
 readonly DOCUMENTATION_PATHS=(
@@ -228,6 +230,14 @@ for item in json.load(sys.stdin)["items"]:
     names.append(item["name"])
 
 print(",".join(names))
+'
+
+# stdin: a problem. Prints the last segment of its type and whose limit it names.
+readonly REFUSED_BY_LIMIT='
+import json, sys
+
+problem = json.load(sys.stdin)
+print("%s %s" % (problem["type"].rsplit("/", 1)[-1], problem.get("scope")))
 '
 
 readonly OPERATION_STATE='
@@ -1282,6 +1292,75 @@ check_copy() {
 second copy of that name there (409), and is refused the copy of a folder (422)"
 }
 
+# ivan is the company's administrator. A limit of null is the default.
+limit_storage_of() {
+  local username="$1"
+  local limit_bytes="$2"
+  local ivan_token
+  local user_token
+  local subject
+  local api_response
+
+  ivan_token="$(token_for ivan)"
+  user_token="$(token_for "${username}")"
+  if ! subject="$(printf '%s' "${user_token}" | token_subject)"; then
+    fail "${username}'s token names no subject"
+  fi
+
+  if ! api_response="$(api_write POST "${ivan_token}" '/api/v1/user-storage-limit-changes' \
+    'application/json' "{\"subject\": \"${subject}\", \"limitBytes\": ${limit_bytes}}")"; then
+    fail "the change of ${username}'s storage limit did not complete"
+  fi
+
+  expect_status "ivan's change of ${username}'s storage limit to ${limit_bytes}" "$(status_of "${api_response}")" 200
+}
+
+# Leaves erin with the default limit. check_purge removes the file with its folder.
+check_storage_limit() {
+  local projects_id="$1"
+  local erin_token="$2"
+  local frank_token
+  local folder_id
+  local files_path
+  local refused_upload
+  local request_status=0
+  local refusal
+  local api_response
+
+  frank_token="$(token_for frank)"
+  folder_id="$(created_or_found_folder_id "${frank_token}" "${projects_id}" "${PURGED_FOLDER_NAME}")"
+  files_path="/api/v1/folders/${folder_id}/files?name=limited-$$.txt"
+
+  limit_storage_of erin "${SMALLEST_STORAGE_LIMIT}"
+
+  # Captured, not failed on, so erin has the default again before a failure is reported.
+  refused_upload="$(api_write POST "${erin_token}" "${files_path}" 'application/octet-stream' 'over the limit')" \
+    || request_status=$?
+
+  limit_storage_of erin "${DEFAULT_STORAGE_LIMIT}"
+
+  if [ "${request_status}" -ne 0 ]; then
+    fail "erin's upload over her storage limit did not complete (curl exit ${request_status})"
+  fi
+  expect_status "erin's upload over her storage limit" "$(status_of "${refused_upload}")" 403
+
+  if ! refusal="$(body_of "${refused_upload}" | python3 -c "${REFUSED_BY_LIMIT}")"; then
+    fail "erin's upload over her storage limit answered no problem; the reason is above"
+  fi
+  if [ "${refusal}" != 'quota-exceeded user' ]; then
+    fail "erin's upload over her storage limit was refused as [${refusal}], expected her own quota-exceeded"
+  fi
+
+  if ! api_response="$(api_write POST "${erin_token}" "${files_path}" \
+    'application/octet-stream' 'under the default')"; then
+    fail "erin's upload under the default limit did not complete"
+  fi
+  expect_status "erin's upload once she has the default limit again" "$(status_of "${api_response}")" 201
+
+  log_info "ivan, the administrator, lowers erin's storage limit and her upload is refused (403 quota-exceeded); \
+with the default again the same file is taken"
+}
+
 # Prints the answer with the status on its last line.
 content_of() {
   local access_token="$1"
@@ -1620,6 +1699,7 @@ check_folder_writes() {
   check_policies "${projects_id}" "${erin_token}"
   check_copy "${projects_id}" "${erin_token}"
   check_content "${projects_id}" "${erin_token}"
+  check_storage_limit "${projects_id}" "${erin_token}"
   check_thumbnail "${projects_id}" "${erin_token}"
   check_tags "${projects_id}" "${erin_token}"
   check_purge "${projects_id}"
@@ -1975,8 +2055,9 @@ main() {
 
   check_identities
 
-  # An interrupted run may have left frank inactive.
+  # An interrupted run may have left frank inactive, or erin with a limit that refuses her uploads.
   mark_active frank
+  limit_storage_of erin "${DEFAULT_STORAGE_LIMIT}"
 
   check_unauthenticated_calls
   check_listings

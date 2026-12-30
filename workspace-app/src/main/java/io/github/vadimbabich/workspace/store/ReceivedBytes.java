@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.store;
 
+import io.github.vadimbabich.workspace.quotas.RemainingStorage;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.io.ByteArrayOutputStream;
@@ -19,6 +20,7 @@ import reactor.core.publisher.Mono;
 final class ReceivedBytes {
 
   private final long maxBytes;
+  private final RemainingStorage remaining;
   private final Duration idleTimeout;
   private final Duration timeLimit;
   private final MessageDigest sha256 = Sha256.newDigest();
@@ -28,8 +30,9 @@ final class ReceivedBytes {
   private long size;
   private volatile @Nullable Throwable failure;
 
-  ReceivedBytes(long maxBytes, Duration idleTimeout, Duration timeLimit) {
+  ReceivedBytes(long maxBytes, RemainingStorage remaining, Duration idleTimeout, Duration timeLimit) {
     this.maxBytes = maxBytes;
+    this.remaining = remaining;
     this.idleTimeout = idleTimeout;
     this.timeLimit = timeLimit;
   }
@@ -109,6 +112,8 @@ final class ReceivedBytes {
     if (size > maxBytes) {
       throw tooLarge(maxBytes);
     }
+
+    remaining.requireRoomForReceived(size);
 
     sha256.update(bytes);
 

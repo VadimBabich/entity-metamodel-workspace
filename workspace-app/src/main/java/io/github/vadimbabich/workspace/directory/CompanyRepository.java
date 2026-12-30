@@ -5,6 +5,8 @@ import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.MetamodelQueryExecuto
 import io.github.vadimbabich.entitymetamodel.runtime.r2dbc.QueryRenderer;
 import io.github.vadimbabich.workspace.domain.Company;
 import io.github.vadimbabich.workspace.domain.Company__;
+import java.util.List;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.repository.Repository;
@@ -17,6 +19,8 @@ public interface CompanyRepository extends Repository<Company, Long>, CompanyQue
 interface CompanyQueries {
 
   Mono<Company> withAlias(String alias);
+
+  Mono<List<Long>> companyIds();
 }
 
 @Component
@@ -43,5 +47,18 @@ class CompanyQueriesImpl implements CompanyQueries {
         .log("query");
 
     return executor.one(companyWithAlias);
+  }
+
+  @Override
+  public Mono<List<Long>> companyIds() {
+    FluentSelect<Company> companiesInOrder = FluentSelect.from(Company__.ENTITY)
+        .orderBy(Company__.ID.asc());
+
+    LOG.atDebug()
+        .addKeyValue("queryName", "companyIds")
+        .addKeyValue("sqlPreview", () -> renderer.render(companiesInOrder).preview())
+        .log("query");
+
+    return executor.list(companiesInOrder, row -> Objects.requireNonNull(row.read(Company__.ENTITY).id()));
   }
 }

@@ -52,6 +52,11 @@ class PurgeOperationIT {
   // Pages, not seconds: a busy machine makes a good plan slow, but it does not make it read more. A good plan reads
   // about 32 for each item; one that reads the company for each item reads over 100 at this size.
   private static final long MOST_PAGES_READ_PER_ITEM = 60;
+  // A version, the check for its rendition and its blob add to that: 53 were measured before the purge released the
+  // storage counters, 54 with one release for the whole purge, and about 140 with one for each version.
+  private static final long MOST_PAGES_READ_PER_FILE_WITH_A_VERSION = 90;
+  private static final int VERSIONS_WRITTEN_AT_ONCE = 500;
+  private static final List<String> TABLES_A_PURGE_EMPTIES = List.of("node", "version", "blob");
   private static final Pattern PAGES_READ = Pattern.compile("Buffers: shared hit=(\\d+)(?: read=(\\d+))?");
 
   @Autowired
@@ -88,9 +93,12 @@ class PurgeOperationIT {
   }
 
   @AfterEach
-  void letVersionsBeDeletedAndItemsBeAnalyzedAgain() {
+  void letVersionsBeDeletedAndTablesBeAnalyzedAgain() {
     fixtures.allowDeletingVersions();
-    fixtures.run("alter table node reset (autovacuum_enabled)");
+
+    for (String table : TABLES_A_PURGE_EMPTIES) {
+      fixtures.run("alter table " + table + " reset (autovacuum_enabled)");
+    }
   }
 
   @Test
@@ -291,6 +299,22 @@ class PurgeOperationIT {
   }
 
   @Test
+  @DisplayName("a large purge of files with versions by many authors reads few pages per file as well")
+  void aLargePurgeOfFilesWithVersionsReadsFewPagesPerFile() {
+    keepTheStatisticsOfNow();
+    long largeFolder = trashedFolderHolding("large", ITEMS_OF_A_LARGE_FOLDER);
+    giveEachFileOfALargeFolderAVersion(largeFolder);
+
+    Mono<Long> pagesRead = Mono.usingWhen(
+        fixtures.openConnection(), session -> pagesReadPurgingIn(session, largeFolder), FixtureDatabase::close);
+
+    expectAnswerThat(pagesRead, pages -> assertThat(pages / ITEMS_OF_A_LARGE_FOLDER)
+        .as("pages read per file")
+        .isBetween(1L, MOST_PAGES_READ_PER_FILE_WITH_A_VERSION));
+    assertThat(fixtures.rowsOf("version")).isZero();
+  }
+
+  @Test
   @DisplayName("a second run of the job leaves a finished operation as it is")
   void aSecondRunLeavesAFinishedOperationAsItIs() {
     String operationId = acceptedPurgeOf(archive);
@@ -360,14 +384,33 @@ class PurgeOperationIT {
     return folder;
   }
 
+  /** In batches, because every version of a transaction changes the same counter row again. */
+  private void giveEachFileOfALargeFolderAVersion(long folder) {
+    for (int written = 0; written < ITEMS_OF_A_LARGE_FOLDER; written += VERSIONS_WRITTEN_AT_ONCE) {
+      fixtures.run("""
+          with file as (
+            select node_id, 'purged/' || node_id as storage_key
+            from node where parent_id = %d order by node_id offset %d limit %d
+          ), stored as (
+            insert into blob (company_id, storage_key) select 1, storage_key from file returning blob_id, storage_key
+          )
+          insert into version (company_id, node_id, blob_id, size_bytes, author)
+          select 1, file.node_id, stored.blob_id, 10, 'author-' || file.node_id %% 50
+          from file join stored using (storage_key)
+          """.formatted(folder, written, VERSIONS_WRITTEN_AT_ONCE));
+    }
+  }
+
   private static Mono<Void> purgedIn(Connection session, long folder) {
     return FixtureDatabase.execute(session, "delete from purgeable_item where node_id = " + folder);
   }
 
   /** An automatic analysis during the test would replace the statistics the test is about. */
   private void keepTheStatisticsOfNow() {
-    fixtures.run("alter table node set (autovacuum_enabled = false)");
-    fixtures.run("analyze node");
+    for (String table : TABLES_A_PURGE_EMPTIES) {
+      fixtures.run("alter table " + table + " set (autovacuum_enabled = false)");
+      fixtures.run("analyze " + table);
+    }
   }
 
   /** Counts the pages of the trigger's statements and of the foreign-key checks they fire too. */

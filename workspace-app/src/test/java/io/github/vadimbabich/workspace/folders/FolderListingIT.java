@@ -242,7 +242,7 @@ class FolderListingIT {
     client.mutateWith(heidi()).get().uri(childrenPath(projects)).exchange()
         .expectStatus().isOk()
         .expectBody()
-        .jsonPath("$.items[0].parentId").isEqualTo(projects);
+        .jsonPath("$.items[0].parentId").isEqualTo(String.valueOf(projects));
   }
 
   @Test

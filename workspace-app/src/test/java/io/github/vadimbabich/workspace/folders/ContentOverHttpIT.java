@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.folders;
 
+import static io.github.vadimbabich.workspace.support.FixtureDatabase.versionBy;
 import static io.github.vadimbabich.workspace.support.ListingRequests.contentPath;
 import static io.github.vadimbabich.workspace.support.ListingRequests.filesPath;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
@@ -21,6 +22,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -44,6 +46,8 @@ class ContentOverHttpIT {
 
   private static final int MEBIBYTE = 1024 * 1024;
   private static final int LIMIT_IN_MEBIBYTES = 100;
+  private static final int REST_IN_MEBIBYTES = 10;
+  private static final long DEFAULT_OF_A_USER = 1024L * MEBIBYTE;
   private static final int DOWNLOADS_AT_ONCE = 32;
   private static final int MORE_THAN_CONNECTIONS_BUFFER = 20;
   private static final Duration LONGEST_CALL = Duration.ofSeconds(60);
@@ -87,14 +91,8 @@ class ContentOverHttpIT {
   @DisplayName("a declared length over the limit is refused before the body is sent")
   void aDeclaredLengthOverTheLimitIsRefusedAtOnce() {
     long overTheLimit = (long) LIMIT_IN_MEBIBYTES * MEBIBYTE + 1;
-    Flux<ByteBuf> bodyThatNeverComes = Flux.just(zeros(1)).concatWith(Flux.never());
 
-    Mono<Answer> answer = client
-        .headers(headers -> headers.set(HttpHeaderNames.CONTENT_LENGTH, overTheLimit))
-        .post().uri(uploadPath).send(bodyThatNeverComes)
-        .responseSingle(Answer::of);
-
-    expectTooLarge(answer);
+    expectTooLarge(answerToADeclaredLengthOf(overTheLimit));
   }
 
   @Test
@@ -103,6 +101,62 @@ class ContentOverHttpIT {
     Flux<ByteBuf> oneMebibyteTooMany = Flux.range(0, LIMIT_IN_MEBIBYTES + 1).map(_ -> zeros(MEBIBYTE));
 
     expectTooLarge(client.post().uri(uploadPath).send(oneMebibyteTooMany).responseSingle(Answer::of));
+    expectNothingStored();
+  }
+
+  @Test
+  @DisplayName("a declared length over what the user may still store is refused before the body is sent")
+  void aDeclaredLengthOverTheRestIsRefusedAtOnce() {
+    fixtures.limitUserStorage(fixtures.companyIdOf(ACME), ALICE, (long) REST_IN_MEBIBYTES * MEBIBYTE);
+
+    Mono<Answer> answer = answerToADeclaredLengthOf((long) REST_IN_MEBIBYTES * MEBIBYTE + 1);
+
+    expectOverQuota(answer, refusal -> assertThat(refusal)
+        .contains("\"scope\":\"user\"", "\"limitBytes\":10485760", "\"usedBytes\":0", "\"requestedBytes\":10485761"));
+  }
+
+  @Test
+  @DisplayName("without a limit of their own a user is refused at the default for users before the body is sent")
+  void aDeclaredLengthOverTheRestOfTheDefaultIsRefusedAtOnce() {
+    long folderId = fixtures.idOf(ACME, "Projects");
+    fixtures.insertChildren(folderId, "kind_rank, name", "(1, 'stored.bin')");
+
+    long storedFileId = fixtures.idOf(ACME, "stored.bin");
+    fixtures.writeVersion(storedFileId, "acme/stored/1", 1, "2026-12-01T10:00:00Z");
+    fixtures.run(versionBy(ALICE, storedFileId, DEFAULT_OF_A_USER - 1));
+
+    expectOverQuota(answerToADeclaredLengthOf(2), refusal -> assertThat(refusal)
+        .contains("\"scope\":\"user\"", "\"limitBytes\":1073741824", "\"usedBytes\":1073741823"));
+  }
+
+  @Test
+  @DisplayName("a declared length over the file limit is too large, also when less than that may still be stored")
+  void aDeclaredLengthOverBothLimitsIsTooLarge() {
+    fixtures.limitUserStorage(fixtures.companyIdOf(ACME), ALICE, (long) REST_IN_MEBIBYTES * MEBIBYTE);
+
+    expectTooLarge(answerToADeclaredLengthOf((long) LIMIT_IN_MEBIBYTES * MEBIBYTE + 1));
+  }
+
+  @Test
+  @DisplayName("a declared length of exactly the file limit is judged by what may still be stored")
+  void aDeclaredLengthOfTheFileLimitIsJudgedByTheRest() {
+    fixtures.limitUserStorage(fixtures.companyIdOf(ACME), ALICE, (long) REST_IN_MEBIBYTES * MEBIBYTE);
+
+    expectOverQuota(answerToADeclaredLengthOf((long) LIMIT_IN_MEBIBYTES * MEBIBYTE),
+        refusal -> assertThat(refusal).contains("\"requestedBytes\":104857600"));
+  }
+
+  @Test
+  @DisplayName("a body without a declared length is cut at what the company may still store, and nothing stays")
+  void aBodyThatGrowsPastTheRestIsCut() {
+    fixtures.limitCompanyStorage(fixtures.companyIdOf(ACME), (long) REST_IN_MEBIBYTES * MEBIBYTE);
+
+    Flux<ByteBuf> twoMebibytesTooMany = Flux.range(0, REST_IN_MEBIBYTES + 2).map(_ -> zeros(MEBIBYTE));
+
+    expectOverQuota(client.post().uri(uploadPath).send(twoMebibytesTooMany).responseSingle(Answer::of),
+        refusal -> assertThat(refusal)
+            .contains("\"scope\":\"company\"", "\"limitBytes\":10485760", "\"usedBytes\":0")
+            .doesNotContain("requestedBytes"));
     expectNothingStored();
   }
 
@@ -228,6 +282,26 @@ class ContentOverHttpIT {
         .expectNext(200)
         .expectComplete()
         .verify(Duration.ofSeconds(15));
+  }
+
+  private Mono<Answer> answerToADeclaredLengthOf(long declaredBytes) {
+    Flux<ByteBuf> bodyThatNeverComes = Flux.just(zeros(1)).concatWith(Flux.never());
+
+    return client
+        .headers(headers -> headers.set(HttpHeaderNames.CONTENT_LENGTH, declaredBytes))
+        .post().uri(uploadPath).send(bodyThatNeverComes)
+        .responseSingle(Answer::of);
+  }
+
+  private void expectOverQuota(Mono<Answer> answer, Consumer<String> requirementsOfTheBody) {
+    StepVerifier.create(answer)
+        .assertNext(refusal -> {
+          assertThat(refusal.status()).isEqualTo(403);
+          assertThat(refusal.body()).contains(ProblemTypes.QUOTA_EXCEEDED);
+          requirementsOfTheBody.accept(refusal.body());
+        })
+        .expectComplete()
+        .verify(LONGEST_CALL);
   }
 
   private void expectTooLarge(Mono<Answer> answer) {

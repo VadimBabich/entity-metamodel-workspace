@@ -63,6 +63,11 @@ class SecurityEventLog {
   Mono<Void> refusedWith(ServerWebExchange exchange, ProblemDetail answeredProblem) {
     int answeredStatus = answeredProblem.getStatus();
 
+    // The caller had the right to write.
+    if (ProblemCondition.QUOTA_EXCEEDED.type().equals(answeredProblem.getType())) {
+      return Mono.empty();
+    }
+
     if (answeredStatus == HttpStatus.FORBIDDEN.value()) {
       return refusedAuthorization(exchange);
     }

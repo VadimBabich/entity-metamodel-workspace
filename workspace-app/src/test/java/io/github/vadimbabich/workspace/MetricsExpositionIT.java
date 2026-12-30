@@ -1,10 +1,13 @@
 package io.github.vadimbabich.workspace;
 
 import static io.github.vadimbabich.workspace.support.ListingRequests.childrenPath;
+import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
+import static io.github.vadimbabich.workspace.support.TestCallers.GLOBEX;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.query.ListingOrder;
+import io.github.vadimbabich.workspace.quotas.StorageGaugeRefresh;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.ListingRequests;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
@@ -20,8 +23,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.test.StepVerifier;
 
 @WorkspaceIntegrationTest
 @DisplayName("The Prometheus exposition: one application tag, latency as a histogram, closed label values")
@@ -40,6 +45,9 @@ class MetricsExpositionIT {
 
   @Autowired
   FixtureDatabase fixtures;
+
+  @Autowired
+  BeanFactory beans;
 
   @Test
   @DisplayName("every series carries the application tag the dashboards select on")
@@ -78,9 +86,18 @@ class MetricsExpositionIT {
   @Test
   @DisplayName("the application's own series take label values from closed lists only")
   void theApplicationsOwnSeriesTakeClosedLabelValues() {
+    fixtures.seedAcme();
+    fixtures.insertGlobex();
+    StepVerifier.create(StorageGaugeRefresh.runIn(beans)).verifyComplete();
+
+    Set<String> companyIds = Set.of(
+        Long.toString(fixtures.companyIdOf(ACME)), Long.toString(fixtures.companyIdOf(GLOBEX)));
     Map<String, Set<String>> closedLabels = Map.of(
         "application", Set.of("workspace"),
-        "order", listingOrderNames());
+        "order", listingOrderNames(),
+        "outcome", Set.of("success", "failure"),
+        "tenant", companyIds);
+    Set<String> labelledCompanies = new HashSet<>();
     List<String> applicationSeries = new ArrayList<>();
 
     for (String series : seriesLines()) {
@@ -97,8 +114,14 @@ class MetricsExpositionIT {
       while (label.find()) {
         assertThat(closedLabels).as(series).containsKey(label.group(1));
         assertThat(closedLabels.get(label.group(1))).as(series).contains(label.group(2));
+
+        if (label.group(1).equals("tenant")) {
+          labelledCompanies.add(label.group(2));
+        }
       }
     }
+
+    assertThat(labelledCompanies).isEqualTo(companyIds);
   }
 
   @Test
