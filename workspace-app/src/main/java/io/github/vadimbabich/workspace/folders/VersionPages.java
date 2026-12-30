@@ -4,6 +4,7 @@ import io.github.vadimbabich.workspace.contract.model.Actor;
 import io.github.vadimbabich.workspace.contract.model.FileVersion;
 import io.github.vadimbabich.workspace.contract.model.VersionPage;
 import io.github.vadimbabich.workspace.domain.Version;
+import io.github.vadimbabich.workspace.web.Actors;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -31,7 +32,7 @@ final class VersionPages {
 
     String versionId = WireIdentifiers.wireFormOf(Objects.requireNonNull(version.id()));
     OffsetDateTime createdAt = NodePages.utcOf(version.createdAt());
-    Actor author = NodePages.actorOf(version.author(), entry.author().orElse(null));
+    Actor author = Actors.actorOf(version.author(), entry.author().orElse(null));
 
     FileVersion fileVersion = new FileVersion(versionId, createdAt, author, version.sizeBytes());
     fileVersion.setContentType(version.contentType());

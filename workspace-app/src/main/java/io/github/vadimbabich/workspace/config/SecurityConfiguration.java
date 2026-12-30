@@ -1,6 +1,7 @@
 package io.github.vadimbabich.workspace.config;
 
 import io.github.vadimbabich.workspace.contract.api.PoliciesApi;
+import io.github.vadimbabich.workspace.contract.api.StorageApi;
 import io.github.vadimbabich.workspace.contract.api.UsersApi;
 import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointProperties;
 import org.springframework.context.annotation.Bean;
@@ -26,6 +27,8 @@ class SecurityConfiguration {
   private static final String LOWEST_WRITING_ROLE = RoleNames.WRITE;
   private static final String POLICY_SETTING_ROLE = RoleNames.ASSIGN;
   private static final String API = "/api/**";
+  private static final String[] READS_OF_THE_ADMINISTRATOR = {
+      StorageApi.PATH_GET_COMPANY_USAGE, StorageApi.PATH_LIST_USER_USAGE};
   private static final String[] API_DOCUMENTATION = {
       "/openapi/workspace.yaml", "/docs/index.html", "/docs/swagger-initializer.js",
       "/webjars/swagger-ui/swagger-ui-bundle.js", "/webjars/swagger-ui/swagger-ui-standalone-preset.js",
@@ -66,6 +69,14 @@ class SecurityConfiguration {
         .permitAll();
 
     exchanges
+        .pathMatchers(HttpMethod.GET, READS_OF_THE_ADMINISTRATOR)
+        .hasAuthority(RoleNames.ADMINISTRATOR);
+
+    exchanges
+        .pathMatchers(HttpMethod.HEAD, READS_OF_THE_ADMINISTRATOR)
+        .hasAuthority(RoleNames.ADMINISTRATOR);
+
+    exchanges
         .pathMatchers(HttpMethod.GET, API)
         .hasAuthority(LOWEST_API_ROLE);
 
@@ -78,7 +89,12 @@ class SecurityConfiguration {
         .hasAuthority(POLICY_SETTING_ROLE);
 
     exchanges
-        .pathMatchers(HttpMethod.POST, UsersApi.PATH_CHANGE_USER_STATUS)
+        .pathMatchers(
+            HttpMethod.POST, UsersApi.PATH_CHANGE_USER_STATUS, StorageApi.PATH_CHANGE_USER_STORAGE_LIMIT)
+        .hasAuthority(RoleNames.ADMINISTRATOR);
+
+    exchanges
+        .pathMatchers(HttpMethod.PUT, StorageApi.PATH_SET_COMPANY_STORAGE_LIMIT)
         .hasAuthority(RoleNames.ADMINISTRATOR);
 
     exchanges

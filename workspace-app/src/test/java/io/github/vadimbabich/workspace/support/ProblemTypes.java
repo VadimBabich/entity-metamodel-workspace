@@ -5,6 +5,7 @@ public final class ProblemTypes {
   public static final String BASE = "https://vadimbabich.github.io/entity-metamodel-workspace/problems/";
   public static final String ITEM_NOT_FOUND = BASE + "item-not-found";
   public static final String PERMISSION_DENIED = BASE + "permission-denied";
+  public static final String QUOTA_EXCEEDED = BASE + "quota-exceeded";
   public static final String INVALID_REQUEST = BASE + "invalid-request";
   public static final String INVALID_NAME = BASE + "invalid-name";
   public static final String FOLDER_TOO_DEEP = BASE + "folder-too-deep";

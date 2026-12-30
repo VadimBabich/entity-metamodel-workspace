@@ -1,11 +1,14 @@
 package io.github.vadimbabich.workspace.web.error;
 
+import io.github.vadimbabich.workspace.config.StorageQuotaExceededException;
 import java.util.List;
+import java.util.OptionalLong;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.reactive.result.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.server.ServerWebExchange;
@@ -24,6 +27,24 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     this.problems = problems;
     this.serverErrorLog = serverErrorLog;
     this.securityEvents = securityEvents;
+  }
+
+  @ExceptionHandler
+  Mono<ResponseEntity<Object>> handleStorageQuotaExceeded(
+      StorageQuotaExceededException exceededQuota, ServerWebExchange exchange) {
+    ProblemConditionException refusal = new ProblemConditionException(ProblemCondition.QUOTA_EXCEEDED, exceededQuota);
+    ProblemDetail problem = refusal.getBody();
+    OptionalLong requestedBytes = exceededQuota.requestedBytes();
+
+    problem.setProperty("scope", exceededQuota.scope());
+    problem.setProperty("limitBytes", exceededQuota.limitBytes());
+    problem.setProperty("usedBytes", exceededQuota.usedBytes());
+
+    if (requestedBytes.isPresent()) {
+      problem.setProperty("requestedBytes", requestedBytes.getAsLong());
+    }
+
+    return answeredWith(refusal, refusal.getHeaders(), exchange);
   }
 
   // A converter's refusal, such as an unknown sort key, arrives wrapped as a binding failure; answered with its own

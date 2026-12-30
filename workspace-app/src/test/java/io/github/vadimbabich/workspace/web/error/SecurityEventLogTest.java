@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.ProblemDetail;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.ServerWebExchange;
@@ -218,6 +219,20 @@ class SecurityEventLogTest {
   }
 
   @Test
+  void aPermissionDeniedIsOneRefusedAuthorization() {
+    StepVerifier.create(answeredWith(ProblemCondition.PERMISSION_DENIED)).verifyComplete();
+
+    assertThat(keyValueOf(onlyLine(), "event.action")).isEqualTo("authz_fail");
+  }
+
+  @Test
+  void aWriteOverAStorageLimitIsNoSecurityEvent() {
+    StepVerifier.create(answeredWith(ProblemCondition.QUOTA_EXCEEDED)).verifyComplete();
+
+    assertThat(eventLines.events()).isEmpty();
+  }
+
+  @Test
   void anInvalidRequestIsAnInformationLineWithItsProblemsCode() {
     StepVerifier.create(securityEvents.refusedInvalidRequest(requestOfAKnownCaller(), "invalid-cursor")).verifyComplete();
 
@@ -252,6 +267,12 @@ class SecurityEventLogTest {
     StepVerifier.create(securityEvents.refusedAuthorization(exchange)).verifyComplete();
 
     assertThat(onlyLine().getKeyValuePairs().toString()).doesNotContain("private-search-text");
+  }
+
+  private Mono<Void> answeredWith(ProblemCondition condition) {
+    ProblemDetail answeredProblem = new ProblemConditionException(condition).getBody();
+
+    return securityEvents.refusedWith(requestOfAKnownCaller(), answeredProblem);
   }
 
   private ILoggingEvent onlyLine() {

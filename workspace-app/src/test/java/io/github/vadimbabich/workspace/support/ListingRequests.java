@@ -18,6 +18,11 @@ public final class ListingRequests {
   public static final String TRASH = "/api/v1/trash";
   public static final String TAGS = "/api/v1/tags";
   public static final String USER_STATUS_CHANGES = "/api/v1/user-status-changes";
+  public static final String OWN_USAGE = "/api/v1/me/usage";
+  public static final String COMPANY_USAGE = "/api/v1/company/usage";
+  public static final String USER_USAGE = "/api/v1/company/user-usage";
+  public static final String COMPANY_STORAGE_LIMIT = "/api/v1/company/storage-limit";
+  public static final String USER_STORAGE_LIMIT_CHANGES = "/api/v1/user-storage-limit-changes";
   public static final MediaType MERGE_PATCH = MediaType.valueOf("application/merge-patch+json");
   public static final String A_TAG_OF_NO_ITEM = "\"0000000000000000000000\"";
 

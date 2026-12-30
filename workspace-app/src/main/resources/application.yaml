@@ -11,11 +11,15 @@ spring:
   task:
     scheduling:
       pool:
-        size: 5
+        size: 7
   # Refused, not ignored: a misspelt member would silently ask for less than the client meant.
   jackson:
     deserialization:
       fail-on-unknown-properties: true
+      accept-float-as-int: false
+    # Otherwise an empty text is read as null, which for a storage limit means the default.
+    mapper:
+      allow-coercion-of-scalars: false
   r2dbc:
     url: r2dbc:postgresql://${DB_HOST:localhost}:${DB_PORT:15432}/${DB_NAME:workspace}
     username: ${DB_APP_USER:workspace_app}
@@ -30,6 +34,8 @@ spring:
     validate-migration-naming: true
     placeholders:
       appRole: ${spring.r2dbc.username}
+      companyStorageDefault: ${workspace.quota.company-default}
+      userStorageDefault: ${workspace.quota.user-default}
   security:
     oauth2:
       resourceserver:
@@ -47,6 +53,13 @@ workspace:
       role: stand-in
   listing:
     cursor-key: ${CURSOR_KEY:}
+  quota:
+    # Read by the database, as pg_size_bytes reads a size. A change holds from the next start on.
+    company-default: 10GB
+    user-default: 1GB
+    # The alert WorkspaceUsageRefreshFailing looks back over five intervals: change both.
+    gauges:
+      interval: 60s
   store:
     endpoint: ${STORE_ENDPOINT:http://localhost:7070}
     region: ${STORE_REGION:us-east-1}

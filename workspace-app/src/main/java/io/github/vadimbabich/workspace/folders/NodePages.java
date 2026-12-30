@@ -1,6 +1,5 @@
 package io.github.vadimbabich.workspace.folders;
 
-import io.github.vadimbabich.workspace.contract.model.Actor;
 import io.github.vadimbabich.workspace.contract.model.Capabilities;
 import io.github.vadimbabich.workspace.contract.model.Item;
 import io.github.vadimbabich.workspace.contract.model.ItemView;
@@ -14,6 +13,7 @@ import io.github.vadimbabich.workspace.folders.ListingScope.SharedWithTheCaller;
 import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.folders.ListingScope.TrashOfTheCaller;
+import io.github.vadimbabich.workspace.web.Actors;
 import io.github.vadimbabich.workspace.web.WireIdentifiers;
 import java.time.Duration;
 import java.time.Instant;
@@ -80,16 +80,6 @@ final class NodePages {
     return Objects.requireNonNull(instant).atOffset(ZoneOffset.UTC);
   }
 
-  static Actor actorOf(@Nullable String subject, @Nullable ActorName knownUser) {
-    Actor actor = new Actor(Objects.requireNonNull(subject));
-
-    if (knownUser != null) {
-      actor.displayName(knownUser.getDisplayName());
-    }
-
-    return actor;
-  }
-
   // Shown only where the caller may list the parent: the root's id is not part of the API, and the folder of a shared
   // or trashed item may be out of reach.
   private static Optional<Long> parentIdShownIn(ListingScope scope, VisibleNode visibleNode) {
@@ -115,9 +105,9 @@ final class NodePages {
     contractNode.setName(storedNode.name());
 
     contractNode.setCreatedAt(utcOf(storedNode.createdAt()));
-    contractNode.setCreatedBy(actorOf(storedNode.createdBy(), visibleNode.creator().orElse(null)));
+    contractNode.setCreatedBy(Actors.actorOf(storedNode.createdBy(), visibleNode.creator().orElse(null)));
     contractNode.setModifiedAt(utcOf(storedNode.modifiedAt()));
-    contractNode.setModifiedBy(actorOf(storedNode.modifiedBy(), visibleNode.modifier().orElse(null)));
+    contractNode.setModifiedBy(Actors.actorOf(storedNode.modifiedBy(), visibleNode.modifier().orElse(null)));
 
     contractNode.setMetadata(metadataShownTo(visibleNode));
     contractNode.setCapabilities(capabilitiesOf(visibleNode.capabilities()));

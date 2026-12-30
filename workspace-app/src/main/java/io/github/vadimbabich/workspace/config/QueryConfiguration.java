@@ -45,6 +45,11 @@ class QueryConfiguration {
   }
 
   @Bean
+  StorageCounterRepair storageCounterRepair(DatabaseClient databaseClient) {
+    return new StorageCounterRepair(databaseClient);
+  }
+
+  @Bean
   RowLocks rowLocks(
       DatabaseClient databaseClient,
       ConnectionFactory connectionFactory,

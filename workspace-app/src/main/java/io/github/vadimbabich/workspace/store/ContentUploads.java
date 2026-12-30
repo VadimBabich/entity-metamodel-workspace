@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.store;
 
+import io.github.vadimbabich.workspace.quotas.RemainingStorage;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
 import java.util.OptionalLong;
@@ -18,11 +19,11 @@ public class ContentUploads {
     this.properties = properties;
   }
 
-  public Mono<StoredContent> stored(long companyId, String fileName, Upload upload) {
+  public Mono<StoredContent> stored(long companyId, String fileName, Upload upload, RemainingStorage remaining) {
     return Mono.defer(() -> {
-      refuseByDeclaredLength(upload.declaredLength());
+      refuseByDeclaredLength(upload.declaredLength(), remaining);
 
-      return received(StorageKeys.newKeyOf(companyId), fileName, upload);
+      return received(StorageKeys.newKeyOf(companyId), fileName, upload, remaining);
     });
   }
 
@@ -30,9 +31,10 @@ public class ContentUploads {
     return store.discard(content.storageKey());
   }
 
-  private Mono<StoredContent> received(String storageKey, String fileName, Upload upload) {
+  private Mono<StoredContent> received(
+      String storageKey, String fileName, Upload upload, RemainingStorage remaining) {
     ReceivedBytes receivedBytes = new ReceivedBytes(
-        properties.maxSize().toBytes(), properties.idleTimeout(), properties.timeLimit());
+        properties.maxSize().toBytes(), remaining, properties.idleTimeout(), properties.timeLimit());
 
     return store.write(storageKey, upload.declaredLength(), receivedBytes.passing(upload.body()))
         .onErrorMap(receivedBytes::causeOf)
@@ -40,16 +42,23 @@ public class ContentUploads {
         .flatMap(content -> acceptedOrDiscarded(content, upload.digests()));
   }
 
-  private void refuseByDeclaredLength(OptionalLong declaredLength) {
+  private void refuseByDeclaredLength(OptionalLong declaredLength, RemainingStorage remaining) {
+    if (declaredLength.isEmpty()) {
+      return;
+    }
+
+    long declaredBytes = declaredLength.getAsLong();
     long maxBytes = properties.maxSize().toBytes();
 
-    if (declaredLength.isPresent() && declaredLength.getAsLong() > maxBytes) {
+    if (declaredBytes > maxBytes) {
       throw ReceivedBytes.tooLarge(maxBytes);
     }
 
-    if (declaredLength.isPresent() && declaredLength.getAsLong() == 0) {
+    if (declaredBytes == 0) {
       throw new ProblemConditionException(ProblemCondition.EMPTY_CONTENT);
     }
+
+    remaining.requireRoomFor(declaredBytes);
   }
 
   // Judged only now: a request whose bytes are all sent can no longer be stopped before the store has them.

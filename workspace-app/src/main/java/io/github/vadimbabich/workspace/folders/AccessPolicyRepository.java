@@ -11,6 +11,7 @@ import io.github.vadimbabich.workspace.domain.AccessPolicy__;
 import io.github.vadimbabich.workspace.domain.AppUser;
 import io.github.vadimbabich.workspace.domain.AppUser__;
 import io.github.vadimbabich.workspace.query.ActorConditions;
+import io.github.vadimbabich.workspace.query.ActorName;
 import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;

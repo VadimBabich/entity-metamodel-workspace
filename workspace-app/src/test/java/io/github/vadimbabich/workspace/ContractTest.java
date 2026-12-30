@@ -37,7 +37,9 @@ class ContractTest {
   private static final String IDENTIFIER_REFERENCE = SHARED_SCHEMA + "Identifier";
   private static final String IDENTIFIER_PATTERN = "^[A-Za-z0-9_-]+$";
   private static final int MAXIMUM_NESTING = 3;
-  private static final String USER_STATUS_CHANGES_PATH = "/api/v1/user-status-changes";
+  private static final Set<String> PATHS_OF_THE_ADMINISTRATOR = Set.of(
+      "/api/v1/user-status-changes", "/api/v1/company/usage", "/api/v1/company/user-usage",
+      "/api/v1/company/storage-limit", "/api/v1/user-storage-limit-changes");
   private static final String API_ID = "55c74d5c-1319-4efe-91fa-ecdd7d7159ba";
   private static final Set<String> SEARCH_PARAMETERS = Set.of(
       "sort", "q", "sizeGte", "sizeLte", "createdFrom", "createdBefore", "modifiedFrom", "modifiedBefore",
@@ -49,6 +51,8 @@ class ContractTest {
   private static final Set<String> READS_OF_CONTENT = Set.of("getFileContent", "getVersionContent");
   private static final String READ_OF_A_THUMBNAIL = "getFileThumbnail";
   private static final Set<String> WRITES_OF_CONTENT = Set.of("uploadFile", "replaceFileContent");
+  private static final Set<String> WRITES_A_STORAGE_LIMIT_REFUSES =
+      Set.of("uploadFile", "replaceFileContent", "copyItem");
 
   private static final Map<?, ?> CONTRACT_DOCUMENT = ContractDocument.document();
 
@@ -68,6 +72,7 @@ class ContractTest {
         "get /api/v1/folders/{folderId}/descendants",
         "get /api/v1/folders/{folderId}/tree",
         "get /api/v1/me/shared-items",
+        "get /api/v1/me/usage",
         "get /api/v1/items/{itemId}",
         "patch /api/v1/items/{itemId}",
         "delete /api/v1/items/{itemId}",
@@ -90,7 +95,11 @@ class ContractTest {
         "delete /api/v1/trash/{itemId}",
         "post /api/v1/trash/{itemId}/restoration",
         "get /api/v1/operations/{operationId}",
-        "post /api/v1/user-status-changes");
+        "post /api/v1/user-status-changes",
+        "get /api/v1/company/usage",
+        "get /api/v1/company/user-usage",
+        "put /api/v1/company/storage-limit",
+        "post /api/v1/user-storage-limit-changes");
   }
 
   @Test
@@ -163,11 +172,11 @@ class ContractTest {
   }
 
   @Test
-  void everyOperationRequiresExactlyOneRoleAndOnlyThoseOnUsersTheAdministrators() {
+  void everyOperationRequiresExactlyOneRoleAndOnlyTheNamedPathsTheAdministrators() {
     for (Operation operation : ContractDocument.operations()) {
       List<String> rolesOfItsKind = API_ROLES;
 
-      if (operation.path().equals(USER_STATUS_CHANGES_PATH)) {
+      if (PATHS_OF_THE_ADMINISTRATOR.contains(operation.path())) {
         rolesOfItsKind = List.of(ADMINISTRATOR_ROLE);
       }
 
@@ -204,10 +213,15 @@ class ContractTest {
   void everyOperationThatRequiresARoleDocumentsTheRefusal() {
     for (Operation operation : ContractDocument.operations()) {
       Map<?, ?> responses = mapOf(operation.definition().get("responses"));
+      String expectedRefusal = "PermissionDenied";
+
+      if (WRITES_A_STORAGE_LIMIT_REFUSES.contains(textOf(operation.definition().get("operationId")))) {
+        expectedRefusal = "PermissionDeniedOrQuotaExceeded";
+      }
 
       assertThat(entriesOf(mapOf(responses.get("403"))))
           .as("%s %s", operation.method(), operation.path())
-          .containsEntry("$ref", SHARED_RESPONSE + "PermissionDenied");
+          .containsEntry("$ref", SHARED_RESPONSE + expectedRefusal);
     }
   }
 
@@ -229,7 +243,7 @@ class ContractTest {
   void everyBodyThatNamesAUserNamesThemAsAPolicyDoes() {
     Map<?, ?> subjectOfAPolicy = subjectPropertyOf("PolicyAttributes");
 
-    for (String bodyNamingAUser : List.of("UserStatusChange", "NewOwner")) {
+    for (String bodyNamingAUser : List.of("UserStatusChange", "NewOwner", "UserStorageLimitChange")) {
       Map<?, ?> subjectOfTheBody = subjectPropertyOf(bodyNamingAUser);
 
       for (String bound : List.of("type", "minLength", "maxLength", "pattern")) {

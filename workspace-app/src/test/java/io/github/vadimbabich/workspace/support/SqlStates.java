@@ -17,6 +17,7 @@ public final class SqlStates {
   public static final String LOCK_NOT_AVAILABLE = "55P03";
   public static final String RAISED_EXCEPTION = "P0001";
   public static final String CHANGE_WITHOUT_AN_ACTOR = "AU001";
+  public static final String STORAGE_LIMIT_REACHED = "QT001";
 
   private SqlStates() {
   }

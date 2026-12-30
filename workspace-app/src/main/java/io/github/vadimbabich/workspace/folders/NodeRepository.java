@@ -47,6 +47,7 @@ import io.github.vadimbabich.workspace.folders.ListingScope.SubtreeOf;
 import io.github.vadimbabich.workspace.folders.ListingScope.TopLevel;
 import io.github.vadimbabich.workspace.folders.ListingScope.TrashOfTheCaller;
 import io.github.vadimbabich.workspace.query.ActorConditions;
+import io.github.vadimbabich.workspace.query.ActorName;
 import io.github.vadimbabich.workspace.query.ListingFilterConditions;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.ListingKeyset;

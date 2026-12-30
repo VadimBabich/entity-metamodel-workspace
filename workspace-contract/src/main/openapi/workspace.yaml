@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Document workspace
-  version: 0.40.0
+  version: 0.42.0
   x-api-id: 55c74d5c-1319-4efe-91fa-ecdd7d7159ba
   description: >
     The contract of the reference application; its server interfaces are generated from this document.
@@ -38,7 +38,9 @@ tags:
   - name: operations
     description: Work accepted with 202 and finished later.
   - name: users
-    description: The users of the caller's company, for its administrators.
+    description: The users of the caller's company, for its administrators. Their storage limits are under storage.
+  - name: storage
+    description: How much a company and its users store, and how much they may.
 
 paths:
   /api/v1/top-level-folders:
@@ -308,7 +310,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
-          $ref: '#/components/responses/PermissionDenied'
+          $ref: '#/components/responses/PermissionDeniedOrQuotaExceeded'
         '404':
           $ref: '#/components/responses/ItemNotFound'
         '408':
@@ -809,7 +811,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
-          $ref: '#/components/responses/PermissionDenied'
+          $ref: '#/components/responses/PermissionDeniedOrQuotaExceeded'
         '404':
           $ref: '#/components/responses/ItemNotFound'
         '409':
@@ -1171,7 +1173,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
-          $ref: '#/components/responses/PermissionDenied'
+          $ref: '#/components/responses/PermissionDeniedOrQuotaExceeded'
         '404':
           $ref: '#/components/responses/ItemNotFound'
         '408':
@@ -1380,6 +1382,37 @@ paths:
           $ref: '#/components/responses/TooManySharedItemReads'
         '503':
           $ref: '#/components/responses/SharedItemReadUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/me/usage:
+    get:
+      tags: [storage]
+      operationId: getOwnUsage
+      security:
+        - bearerAuth: [list]
+      x-spring-security-pre-authorize: "hasAuthority('list')"
+      summary: Read how much the caller stores.
+      description: >
+        Returns the caller's figures in the company of their token. Every version of a file counts for the user who
+        stored it, also after the file was handed over, until it is removed for good. An upload can still be
+        refused with room left here, when the company's limit is reached.
+        Requires the `list` role.
+      responses:
+        '200':
+          description: The caller's figures.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageUsage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
 
@@ -1597,6 +1630,160 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 
+  /api/v1/company/usage:
+    get:
+      tags: [storage]
+      operationId: getCompanyUsage
+      security:
+        - bearerAuth: [company-admin]
+      x-spring-security-pre-authorize: "hasAuthority('company-admin')"
+      summary: Read how much the caller's company stores.
+      description: >
+        Returns the figures of all versions in the company, whoever stored them.
+        Requires the `company-admin` role.
+      responses:
+        '200':
+          description: The company's figures.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageUsage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/company/storage-limit:
+    put:
+      tags: [storage]
+      operationId: setCompanyStorageLimit
+      security:
+        - bearerAuth: [company-admin]
+      x-spring-security-pre-authorize: "hasAuthority('company-admin')"
+      summary: Set how much the caller's company may store.
+      description: >
+        Sets the company's limit, or returns it to the default with null. A limit below what is stored refuses
+        new content only: reading and deleting go on. The limits of the users stay as they are.
+        Requires the `company-admin` role.
+      requestBody:
+        required: true
+        description: The company's new limit.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyStorageLimit'
+      responses:
+        '200':
+          description: The company's figures under the new limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageUsage'
+        '400':
+          $ref: '#/components/responses/InvalidStorageLimit'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/company/user-usage:
+    get:
+      tags: [storage]
+      operationId: listUserUsage
+      security:
+        - bearerAuth: [company-admin]
+      x-spring-security-pre-authorize: "hasAuthority('company-admin')"
+      summary: List how much each user of the caller's company stores.
+      description: >
+        Returns the users who have stored a version in the company or were given a limit there, those who store most
+        first and equal ones by subject. With a subject it returns that user alone, also one who is not known here:
+        they have used nothing and have the default limit. A user who stores something between pages may be skipped
+        or listed twice.
+        Requires the `company-admin` role.
+      parameters:
+        - name: subject
+          in: query
+          required: false
+          description: >
+            Lists only this user, by their subject at the identity provider, as a policy names one. The first page
+            holds the user and every later page nothing.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+            pattern: '^[^\u0000\uD800-\uDFFF]+$'
+        - $ref: '#/components/parameters/PageNumber'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: A page of users with their figures.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserStorageUsagePage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
+  /api/v1/user-storage-limit-changes:
+    post:
+      tags: [storage]
+      operationId: changeUserStorageLimit
+      security:
+        - bearerAuth: [company-admin]
+      x-spring-security-pre-authorize: "hasAuthority('company-admin')"
+      summary: Set how much a user may store in the caller's company.
+      description: >
+        Sets the user's limit in the caller's company, or returns it to the default with null; in another company
+        the user belongs to it stays as it is. The limit may be over the company's, which still applies. A user
+        who never signed in can be given a limit: the subject is not checked. A request may be repeated.
+        Requires the `company-admin` role.
+      requestBody:
+        required: true
+        description: The user and the limit they are to have.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserStorageLimitChange'
+      responses:
+        '200':
+          description: The user's figures under the new limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserStorageUsage'
+        '400':
+          $ref: '#/components/responses/InvalidStorageLimit'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/IdentityProviderUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1606,9 +1793,9 @@ components:
       description: >
         An access token for exactly one company, with the roles `list`, `read`, `write`, `delete` or `assign`,
         each including the ones before it. The role `company-admin` stands apart: it opens the operations on
-        users and no operation on an item. Only the roles the token gives for its company count. A token that
-        does not name exactly one company is answered 401 before its roles are judged; a token for one company
-        without an operation's role is answered 403.
+        users and on the storage of the company, and no operation on an item. Only the roles the token gives for
+        its company count. A token that does not name exactly one company is answered 401 before its roles are
+        judged; a token for one company without an operation's role is answered 403.
 
   headers:
     ETag:
@@ -2020,6 +2207,11 @@ components:
         invalid-request: the body is missing, not JSON or off its schema; an unknown member is refused, and an
         entry of the body's errors list points at it, as a JSON pointer, in its pointer member. Nothing was
         changed.
+    InvalidStorageLimit:
+      description: >
+        invalid-request: the body is missing, not JSON or off its schema, a left out limitBytes included; an
+        unknown member is refused, and an entry of the body's errors list points at it, as a JSON pointer, in its
+        pointer member. Nothing was changed.
     NameTaken:
       description: >
         name-taken: a live item of this name, regardless of case and Unicode form, is already there; nothing was
@@ -2088,6 +2280,14 @@ components:
         folder being moved,
         or would no longer see the item after its move, or may not set the item's policies, or could no longer set
         them once replaced, or does not stand in for the item's owner, who is active; the answer names no item.
+    PermissionDeniedOrQuotaExceeded:
+      description: >
+        permission-denied: the token lacks the operation's role, or the caller may see an item the operation names
+        but not do this with it; the answer names no item. quota-exceeded: the new bytes do not fit into what the
+        company or the caller may still store. The body's scope says whose limit it is, company or user, and company
+        when both are reached; limitBytes is that limit, usedBytes what is stored under it, and requestedBytes the
+        size of the new content. requestedBytes is missing when a body without a declared length was cut off at the
+        limit. Nothing was stored; deleting a file for good frees its bytes.
     ItemNotFound:
       description: >
         item-not-found: no item of the caller's company has this id, or it is trashed, below a trashed folder, of
@@ -2156,7 +2356,7 @@ components:
 
     Actor:
       type: object
-      description: A user who acted on an item.
+      description: A user, by the subject every operation names them with.
       required: [subject]
       properties:
         subject:
@@ -2165,7 +2365,7 @@ components:
         displayName:
           type: string
           description: >
-            As the identity provider gives it; absent until the user has used this service in the item's company,
+            As the identity provider gives it; absent until the user has used this service in the caller's company,
             or when the provider holds none.
 
     ItemName:
@@ -2516,6 +2716,106 @@ components:
           description: The user, by their subject at the identity provider, as a policy names one.
         status:
           $ref: '#/components/schemas/UserState'
+
+    StorageState:
+      type: string
+      description: >
+        How near the limit is. NEARING is less than 10% of the limit remaining, CRITICAL less than 1%, EXCEEDED
+        nothing, which a limit of 0 always is.
+      enum: [NORMAL, NEARING, CRITICAL, EXCEEDED]
+
+    StorageUsage:
+      type: object
+      required: [limitBytes, usedBytes, remainingBytes, trashedBytes, state]
+      properties:
+        limitBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The most that may be stored; the deployment's default when no limit was set.
+        usedBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            The size of all versions, old ones and those in the trash included. It is over the limit when the limit
+            was lowered below it.
+        remainingBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: What may still be stored; 0 when the limit is reached or passed.
+        trashedBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The part of the used bytes that removing the trash for good would free.
+        state:
+          $ref: '#/components/schemas/StorageState'
+
+    # limitBytes is not in required: with it there, the generated constructor turns a left out member into null.
+    CompanyStorageLimit:
+      type: object
+      properties:
+        limitBytes:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+          description: >
+            The most the company may store; null for the default, 0 for nothing. It must be given: a body
+            without it is refused.
+
+    UserStorageLimitChange:
+      type: object
+      required: [subject]
+      properties:
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: '^[^\u0000\uD800-\uDFFF]+$'
+          description: The user, by their subject at the identity provider, as a policy names one.
+        limitBytes:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+          description: >
+            The most the user may store in the company; null for the default, 0 for nothing. It must be given: a body
+            without it is refused.
+
+    UserStorageUsage:
+      type: object
+      required: [user, usage]
+      properties:
+        user:
+          $ref: '#/components/schemas/Actor'
+        usage:
+          $ref: '#/components/schemas/StorageUsage'
+
+    UserStorageUsagePage:
+      type: object
+      required: [items, page, size, hasNext]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/UserStorageUsage'
+        page:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The page returned, counted from 0.
+        size:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The largest number of users a page holds.
+        hasNext:
+          type: boolean
+          description: Whether a further page holds users.
 
     ItemView:
       type: string

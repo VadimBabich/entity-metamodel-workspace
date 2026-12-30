@@ -6,6 +6,7 @@ import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
 import io.r2dbc.spi.Result;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
@@ -146,6 +147,19 @@ public final class FixtureDatabase {
         .formatted(subject, administrator);
   }
 
+  /** A version over the first blob of the file's company, which must exist. */
+  public static String versionBy(String author, long fileId, long sizeBytes) {
+    return """
+        insert into version (company_id, node_id, blob_id, size_bytes, author)
+        select file.company_id, file.node_id, stored.blob_id, %d, '%s'
+        from node file
+        join blob stored on stored.company_id = file.company_id
+        where file.node_id = %d
+        order by stored.blob_id
+        limit 1
+        """.formatted(sizeBytes, author, fileId);
+  }
+
   /** Polls pg_locks, the only place where this role sees another session wait. */
   public Mono<Void> aLockWaitedFor() {
     // Without the drop, a poll slower than a tick fails the interval.
@@ -164,11 +178,14 @@ public final class FixtureDatabase {
         .one();
   }
 
-  /** The audit records go last, because truncating an audited table writes one. */
+  /**
+   * The audit records go last, because truncating an audited table writes one. The storage defaults stay: only a
+   * migration writes them.
+   */
   public Mono<Void> deleteAllRows() {
     Mono<Void> tablesEmptied = migrationRoleClient.sql("""
-            truncate operation, item_tag, tag, rendition, version, blob, acl.access_policy, inactive_user, app_user, node,
-              company restart identity
+            truncate operation, item_tag, tag, rendition, version, blob, company_storage, user_storage,
+              acl.access_policy, inactive_user, app_user, node, company restart identity
             """)
         .then();
     Mono<Void> recordsForgotten = migrationRoleClient.sql(RECORDED_CHANGES_FORGOTTEN).then();
@@ -271,6 +288,49 @@ public final class FixtureDatabase {
         """.formatted(storageKey, fileId, sizeBytes, createdAt));
 
     return longSelectedBy("select max(version_id) from version", Map.of());
+  }
+
+  public void limitCompanyStorage(long companyId, long limitBytes) {
+    run("""
+        insert into company_storage (company_id, limit_bytes) values (%d, %d)
+        on conflict (company_id) do update set limit_bytes = excluded.limit_bytes
+        """.formatted(companyId, limitBytes));
+  }
+
+  public void limitUserStorage(long companyId, String subject, long limitBytes) {
+    run(limitingUserStorage(companyId, subject, limitBytes));
+  }
+
+  public static String limitingUserStorage(long companyId, String subject, long limitBytes) {
+    return """
+        insert into user_storage (company_id, sub, limit_bytes) values (%d, '%s', %d)
+        on conflict (company_id, sub) do update set limit_bytes = excluded.limit_bytes
+        """.formatted(companyId, subject, limitBytes);
+  }
+
+  /** The recorded and the actual bytes of each counter that is wrong. A missing row counts as 0. */
+  public List<String> storageCountersThatDifferFromTheVersions() {
+    List<String> differingCounters = migrationRoleClient.sql("""
+            with counted as (
+              select company_id, 'all' as sub, used_bytes from company_storage
+              union all
+              select company_id, sub, used_bytes from user_storage
+            ), stored as (
+              select company_id, coalesce(author, 'all') as sub, sum(size_bytes) as bytes from version
+              group by grouping sets ((company_id), (company_id, author))
+            )
+            select format('company %s, %s: %s recorded, %s stored', company_id, sub, coalesce(used_bytes, 0),
+                          coalesce(bytes, 0))
+            from counted
+            full join stored using (company_id, sub)
+            where coalesce(used_bytes, 0) <> coalesce(bytes, 0)
+            """)
+        .map(row -> Objects.requireNonNull(row.get(0, String.class)))
+        .all()
+        .collectList()
+        .block();
+
+    return Objects.requireNonNull(differingCounters);
   }
 
   /** The trigger outlives the rows: undo it with {@link #allowDeletingVersions()}. */

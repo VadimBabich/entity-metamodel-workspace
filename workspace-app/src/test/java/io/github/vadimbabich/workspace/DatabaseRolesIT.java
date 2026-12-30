@@ -140,6 +140,8 @@ class DatabaseRolesIT {
             "public.blob DELETE",
             "public.blob SELECT",
             "public.company SELECT",
+            "public.company_storage SELECT",
+            "public.company_storage_figures SELECT",
             "public.company_trash_age SELECT",
             "public.company_with_pending_operation SELECT",
             "public.company_with_pending_rendition SELECT",
@@ -158,8 +160,11 @@ class DatabaseRolesIT {
             "public.purgeable_item SELECT",
             "public.referenced_storage_key SELECT",
             "public.rendition SELECT",
+            "public.storage_default SELECT",
             "public.tag SELECT",
+            "public.trashed_usage SELECT",
             "public.unused_blob SELECT",
+            "public.user_storage SELECT",
             "public.version SELECT"))
         .verifyComplete();
   }
@@ -277,6 +282,75 @@ class DatabaseRolesIT {
   }
 
   @Test
+  @DisplayName("the application writes a storage limit and who set it: never the bytes used, never the time")
+  void theApplicationRoleWritesOnlyTheLimitOfAStorageCounter() {
+    Mono<List<String>> columnPrivileges = relationNamesOf("""
+        select table_name || ' ' || privilege_type || ' ' || column_name
+        from information_schema.column_privileges
+        where grantee = '%s' and table_schema = 'public'
+          and table_name in ('storage_default', 'company_storage', 'user_storage')
+          and privilege_type <> 'SELECT'
+        order by 1
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(columnPrivileges)
+        .assertNext(privileges -> assertThat(privileges).containsExactly(
+            "company_storage INSERT changed_by",
+            "company_storage INSERT company_id",
+            "company_storage INSERT limit_bytes",
+            "company_storage UPDATE changed_by",
+            "company_storage UPDATE limit_bytes",
+            "user_storage INSERT changed_by",
+            "user_storage INSERT company_id",
+            "user_storage INSERT limit_bytes",
+            "user_storage INSERT sub",
+            "user_storage UPDATE changed_by",
+            "user_storage UPDATE limit_bytes"))
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("of the functions that count stored bytes the application may call the repair only, and nobody else any")
+  void onlyTheRepairOfTheStorageCountersIsOpenToTheApplication() {
+    Mono<List<String>> executors = relationNamesOf("""
+        select format('%%s, public %%s, application %%s', proname,
+                      has_function_privilege('public', oid, 'EXECUTE'), has_function_privilege('%s', oid, 'EXECUTE'))
+        from pg_proc
+        where proname in ('version_is_charged', 'versions_are_released', 'release_storage', 'repair_storage_counters',
+                          'purge_item_with_all_below')
+        order by 1
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(executors)
+        .assertNext(functions -> assertThat(functions).containsExactly(
+            "purge_item_with_all_below, public f, application f",
+            "release_storage, public f, application f",
+            "repair_storage_counters, public f, application t",
+            "version_is_charged, public f, application f",
+            "versions_are_released, public f, application f"))
+        .verifyComplete();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"version_is_charged", "versions_are_released", "purge_item_with_all_below"})
+  @DisplayName("the application cannot feed made-up rows to a function that charges, releases or purges")
+  void theApplicationRoleCannotNameAStorageFunctionInATriggerOfItsOwn(String triggerFunction) {
+    Mono<Void> triggerOnATableOfItsOwn = applicationDatabase.sql("""
+            do $$
+            begin
+              create temporary table forged (company_id bigint, node_id bigint, trashed_at timestamptz) on commit drop;
+              create trigger forged after delete on forged for each row execute function %s();
+            end
+            $$
+            """.formatted(triggerFunction))
+        .then();
+
+    StepVerifier.create(triggerOnATableOfItsOwn)
+        .expectErrorSatisfies(refusedWith(INSUFFICIENT_PRIVILEGE))
+        .verify();
+  }
+
+  @Test
   @DisplayName("the application writes an item's columns one by one: none the database fills, and never its creator")
   void theApplicationRoleWritesOnlyTheGrantedColumnsOfAnItem() {
     Mono<List<String>> columnPrivileges = relationNamesOf("""
@@ -339,7 +413,14 @@ class DatabaseRolesIT {
       "select count(*) from flyway_schema_history",
       "select count(*) from audit.record",
       "delete from audit.record",
-      "select audit.actor()"
+      "select audit.actor()",
+      "update storage_default set user_bytes = 0",
+      "update company_storage set used_bytes = 0",
+      "update user_storage set used_bytes = 0",
+      "delete from company_storage",
+      "delete from user_storage",
+      "select version_is_charged()",
+      "select release_storage(1, '{}')"
   })
   void theApplicationRoleIsRefused(String statement) {
     StepVerifier.create(applicationDatabase.sql(statement).then())

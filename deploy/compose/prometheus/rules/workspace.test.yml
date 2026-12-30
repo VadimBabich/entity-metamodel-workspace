@@ -91,3 +91,43 @@ tests:
       - eval_time: 75s
         alertname: WorkspaceDatabasePoolExhausted
         exp_alerts: []
+
+  - name: no refresh of the storage gauges succeeds for seven minutes on one of two instances
+    interval: 15s
+    input_series:
+      - series: 'workspace_usage_refresh_seconds_count{job="workspace", instance="app:9091", outcome="success"}'
+        values: '1x3 2x3 3x60'
+      - series: 'workspace_usage_refresh_seconds_count{job="workspace", instance="app-2:9091", outcome="success"}'
+        values: '1+0.25x68'
+      - series: 'workspace_usage_refresh_seconds_count{job="workspace", instance="app:9091", outcome="failure"}'
+        values: '0+0.25x68'
+      - series: 'workspace_usage_refresh_seconds_count{job="workspace-host", instance="host.docker.internal:9091", outcome="success"}'
+        values: '1x68'
+    alert_rule_test:
+      - eval_time: 420s
+        alertname: WorkspaceUsageRefreshFailing
+        exp_alerts: []
+      - eval_time: 555s
+        alertname: WorkspaceUsageRefreshFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: workspace
+            exp_annotations:
+              summary: The workspace application's storage gauges show old figures; no refresh succeeded for five minutes
+
+  - name: a new instance before its second refresh, and one failed refresh between two that succeed, do not alert
+    interval: 15s
+    input_series:
+      - series: 'workspace_usage_refresh_seconds_count{job="workspace", instance="app:9091", outcome="success"}'
+        values: '1x3 2x3 3x7 4x3 5x3 6x3 7x3 8x3'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: WorkspaceUsageRefreshFailing
+        exp_alerts: []
+      - eval_time: 135s
+        alertname: WorkspaceUsageRefreshFailing
+        exp_alerts: []
+      - eval_time: 480s
+        alertname: WorkspaceUsageRefreshFailing
+        exp_alerts: []

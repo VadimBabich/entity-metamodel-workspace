@@ -1,5 +1,7 @@
 package io.github.vadimbabich.workspace.access;
 
+import static io.github.vadimbabich.workspace.support.SqlStates.INSUFFICIENT_PRIVILEGE;
+import static io.github.vadimbabich.workspace.support.SqlStates.refusedWith;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.support.CallerDatabase;
@@ -56,10 +58,15 @@ class TenantRowSecurityIT {
     fixtures.run("insert into company (alias, name) values ('acme', 'Acme'), ('globex', 'Globex')");
     fixtures.writeDefaultPolicy("acme");
     fixtures.writeDefaultPolicy("globex");
+    fixtures.run("insert into company_storage (company_id, used_bytes) select company_id, 5 from company");
+    fixtures.run("""
+        insert into user_storage (company_id, sub, used_bytes) select company_id, 'sub-writer', 5 from company
+        """);
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"node", "acl.access_policy", "acl.node_permission", "acl.caller"})
+  @ValueSource(strings = {
+      "node", "acl.access_policy", "acl.node_permission", "acl.caller", "company_storage", "user_storage"})
   void withoutACompanySettingTheApplicationRoleReadsNoRow(String relation) {
     StepVerifier.create(rowCountOf(relation, Map.of()))
         .expectNext(0L)
@@ -76,7 +83,7 @@ class TenantRowSecurityIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"node", "acl.access_policy"})
+  @ValueSource(strings = {"node", "acl.access_policy", "company_storage", "user_storage"})
   void aCompanySettingShowsThatCompanysRowsOnly(String table) {
     long acme = acmeCompanyId();
     Map<String, String> acmeSetting = Map.of(COMPANY_SETTING, String.valueOf(acme));
@@ -85,6 +92,37 @@ class TenantRowSecurityIT {
     StepVerifier.create(callers.readWithSettings(acmeSetting, companiesRead, TenantRowSecurityIT::longIn).collectList())
         .assertNext(companyIds -> assertThat(companyIds).containsExactly(acme))
         .verifyComplete();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"company_storage", "user_storage"})
+  @DisplayName("a limit the application role writes changes the row of the transaction's company only")
+  void aLimitIsWrittenForTheTransactionsCompanyOnly(String counters) {
+    long acme = acmeCompanyId();
+    String limitOfEveryRow = "update %s set limit_bytes = 9, changed_by = 'sub-writer'".formatted(counters);
+
+    StepVerifier.create(writtenByAcme(limitOfEveryRow))
+        .verifyComplete();
+
+    assertThat(fixtures.rowsOf(counters + " where limit_bytes = 9 and company_id = " + acme)).isOne();
+    assertThat(fixtures.rowsOf(counters + " where limit_bytes is not null")).isOne();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "insert into company_storage (company_id, limit_bytes) values (%d, 9)",
+      "insert into user_storage (company_id, sub, limit_bytes) values (%d, 'sub-new', 9)",
+      "insert into version (company_id, node_id, blob_id, size_bytes, author) values (%d, 1, 1, 9, 'sub-writer')"})
+  @DisplayName("neither a counter nor a version is written for another company, and no counter changes")
+  void nothingIsWrittenForAnotherCompany(String insert) {
+    long globex = fixtures.companyIdOf("globex");
+
+    StepVerifier.create(writtenByAcme(insert.formatted(globex)))
+        .expectErrorSatisfies(refusedWith(INSUFFICIENT_PRIVILEGE))
+        .verify();
+
+    assertThat(fixtures.rowsOf("company_storage where used_bytes = 5 and limit_bytes is null")).isEqualTo(2);
+    assertThat(fixtures.rowsOf("user_storage where used_bytes = 5 and limit_bytes is null")).isEqualTo(2);
   }
 
   @ParameterizedTest(name = "{0}")
@@ -117,6 +155,12 @@ class TenantRowSecurityIT {
         Arguments.of("acl.access_policy", """
             insert into acl.access_policy (company_id, node_id, attributes, level, set_by)
             values (target_company, target_root, '{"department": "written"}', 2, 'sub-writer')"""));
+  }
+
+  private Mono<Void> writtenByAcme(String statement) {
+    Map<String, String> acmeSetting = Map.of(COMPANY_SETTING, String.valueOf(acmeCompanyId()));
+
+    return callers.readWithSettings(acmeSetting, statement, TenantRowSecurityIT::longIn).then();
   }
 
   private Mono<Void> insertByAcmeUnderTheForcedPolicy(String targetCompany, String table, String insert) {

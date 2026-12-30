@@ -20,6 +20,7 @@ public enum ProblemCondition {
   DIGEST_MISMATCH("digest-mismatch", HttpStatus.BAD_REQUEST),
   UNAUTHENTICATED("unauthenticated", HttpStatus.UNAUTHORIZED),
   PERMISSION_DENIED("permission-denied", HttpStatus.FORBIDDEN),
+  QUOTA_EXCEEDED("quota-exceeded", HttpStatus.FORBIDDEN),
   ITEM_NOT_FOUND("item-not-found", HttpStatus.NOT_FOUND),
   CONTENT_MISSING("content-missing", HttpStatus.NOT_FOUND),
   THUMBNAIL_NOT_FOUND("thumbnail-not-found", HttpStatus.NOT_FOUND),

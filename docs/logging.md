@@ -51,16 +51,26 @@ trash. A purge that met a deadlock, lost its connection or did not get the compa
 writes the same keys at `WARN`: the next run tries it again. A removal that succeeds writes no line:
 the audit trail records it.
 
+## Storage counters
+
+The daily repair writes one `WARN` line for each counter it corrects, with `companyId`, `recordedBytes`,
+`actualBytes` and, for a user's counter, `user.id`. Any such line means that something changed versions or
+counters past the triggers. A company whose repair failed writes one `WARN` line with `companyId`,
+`error.type` and `error.message`, and waits for the next run.
+
+A failed refresh of the storage gauges writes one `WARN` line with `error.type` and `error.message`. The gauges keep
+their last values; the alert `WorkspaceUsageRefreshFailing` tells when they are old.
+
 ## Security events
 
 | Refusal | Level | `event.action` |
 |---|---|---|
 | 401, a refused token | `WARN` | `authn_login_fail` |
-| 403, a refused authorization | `WARN` | `authz_fail` |
+| 403, a refused authorization, not a reached storage limit | `WARN` | `authz_fail` |
 | 400 answered by the application | `INFO` | `input_validation_fail` |
 
 A 400 answered before the application's handlers, such as a malformed path, writes no line. Neither does a 404,
-which also hides other companies' items, nor a 429.
+which also hides other companies' items, nor a 429, nor a 403 `quota-exceeded`: the caller had the right to write.
 
 Anyone can send refusals without a valid token, at any rate. Requests without a token and refused tokens
 therefore get separate shares: `workspace.security-events.unauthenticated-lines-per-minute` lines (10) each per
@@ -76,7 +86,7 @@ framework is named by one word, never by the framework's message.
 |---|---|
 | `queryName` | the repository query a `query` line belongs to |
 | `sqlPreview` | the statement with every bound value redacted, then one line per binding |
-| `companyId` | the company a query reads for, or whose item or image a job could not handle |
+| `companyId` | the company a query reads for, or whose item, image or storage counter a job's line is about |
 | `nodeId` | the item read by id, or the one a purge job could not remove |
 | `versionId` | the version of an image that gets no thumbnail, or whose thumbnail could not be recorded |
 | `operationId` | the operation read by id, or the accepted purge that failed |
@@ -86,19 +96,21 @@ framework is named by one word, never by the framework's message.
 | `foreignObjects` | how many objects a sweep left because the application did not make them |
 | `abortedUploads` | how many unfinished uploads in parts a sweep aborted |
 | `rowsWithoutTheirBytes` | how many rows a sweep found whose bytes are missing from the store or were changed there |
+| `recordedBytes` | the bytes a storage counter held before the repair corrected it |
+| `actualBytes` | the bytes of the stored versions, which the counter was set to |
 | `depth` | how many levels below that folder are read |
 | `scope` | the listing a page belongs to: top level, a folder's children, a subtree, or shared items |
 | `limit` | the most rows a listing page asks for |
 | `fileId` | the file whose versions are read |
-| `page` | the zero-based version page asked for |
-| `size` | the number of versions on a page |
+| `page` | the zero-based page asked for, of versions or of users with their storage |
+| `size` | the most rows such a page holds |
 | `http.request.id` | the request's id, also `requestId` in an error response |
 | `http.response.status_code` | the status of a server error response |
 | `event.action` | the security event, see the table above |
 | `event.outcome` | always `failure` |
 | `event.reason` | `no bearer token`, `expired`, `claims`, `invalid`, or the application's own reason (such as `the user is disabled`); on a thumbnail line, why the image gets none: `too-many-pixels`, `side-too-long`, `too-many-scans`, `unreadable`, `source-too-large`, `content-missing` or `attempts-used-up`; on a sweep's line about a row, `content-missing`, `content-changed` or `content-refused`; on a `heldBackLines` line, the share: `no bearer token` or `refused token` |
 | `heldBackLines` | lines of one share that an earlier minute dropped |
-| `user.id` | the token's subject when the request carried a valid token; absent when a web filter raises the 400 or 403, which the application does not do |
+| `user.id` | the token's subject when the request carried a valid token; absent when a web filter raises the 400 or 403, which the application does not do. On a corrected storage counter, the user it counts; absent for the company's own |
 | `url.path` | the path of a refused authorization, without its query string |
 | `error.type` | the exception class behind a server error |
 | `error.message` | the failure's message |

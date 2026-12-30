@@ -11,7 +11,8 @@ a product, and is not published to any package registry.
 **Status:** folders and files can be listed, searched, created, uploaded, downloaded, versioned,
 tagged, copied, moved, renamed, trashed, restored and purged, under access policies set per item. An
 administrator can mark a user who left as inactive, and a stand-in can then hand that user's items to
-someone else. See [What it does not do yet](#what-it-does-not-do-yet).
+someone else. An administrator sees and sets how much the company and each user may store. See
+[What it does not do yet](#what-it-does-not-do-yet).
 
 ## Run it
 
@@ -132,8 +133,11 @@ Reasons and measurements not given here are in [docs/architecture.md](docs/archi
 **Files**
 
 - An upload is one request for one file of up to 100 MB, and cannot be resumed.
-- Nothing scans contents. There are no quotas and no general rate limit: one user can take all 16
-  upload or 32 download slots of an instance.
+- Nothing scans contents. There is no general rate limit: one user can take all 16 upload or 32
+  download slots of an instance.
+- The storage limits count versions, not thumbnails. The store may hold more than a limit until its
+  jobs delete the bytes of purged files and of interrupted uploads. An administrator can raise the
+  company's own limit without an upper bound.
 - A download slower than about 30 KB/s can break off; the client fetches the rest with a range.
 - Contents are served sandboxed, but from the API's own origin.
 - Only PNG, JPEG and GIF images get a thumbnail, in one size, some seconds after the upload. A photo
