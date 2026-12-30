@@ -1,5 +1,6 @@
 package io.github.vadimbabich.workspace.config;
 
+import io.github.vadimbabich.workspace.contract.api.AuditApi;
 import io.github.vadimbabich.workspace.contract.api.PoliciesApi;
 import io.github.vadimbabich.workspace.contract.api.StorageApi;
 import io.github.vadimbabich.workspace.contract.api.UsersApi;
@@ -28,14 +29,14 @@ class SecurityConfiguration {
   private static final String POLICY_SETTING_ROLE = RoleNames.ASSIGN;
   private static final String API = "/api/**";
   private static final String[] READS_OF_THE_ADMINISTRATOR = {
-      StorageApi.PATH_GET_COMPANY_USAGE, StorageApi.PATH_LIST_USER_USAGE};
+      StorageApi.PATH_GET_COMPANY_USAGE, StorageApi.PATH_LIST_USER_USAGE, AuditApi.PATH_LIST_AUDIT_RECORDS};
   private static final String[] API_DOCUMENTATION = {
       "/openapi/workspace.yaml", "/docs/index.html", "/docs/swagger-initializer.js",
       "/webjars/swagger-ui/swagger-ui-bundle.js", "/webjars/swagger-ui/swagger-ui-standalone-preset.js",
       "/webjars/swagger-ui/swagger-ui.css"};
 
   // The chain also applies on the unpublished management port, so health, info and the scrape stay open by path.
-  // The API's lowest role is required before the caller is resolved, so a token without a role writes nothing.
+  // The API's lowest role is required before the caller is resolved, so a token without a role gets no user row.
   // The generated interface checks each operation's role only after matching the body's media type, so the roles of
   // changing operations are required here too: a caller without one would get 415, not 403.
   @Bean

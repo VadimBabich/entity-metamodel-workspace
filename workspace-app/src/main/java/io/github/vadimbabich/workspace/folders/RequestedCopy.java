@@ -7,7 +7,7 @@ import java.util.Optional;
 record RequestedCopy(long folderId, Optional<ItemName> newName) {
 
   static RequestedCopy of(NewCopy newCopy) {
-    long storedFolderId = WireIdentifiers.storedIdOf(newCopy.getParentId(), NewFolderReference::missing);
+    long storedFolderId = WireIdentifiers.storedIdOf(newCopy.getParentId(), NewFolderReference::malformed);
     Optional<ItemName> newName = Optional.ofNullable(newCopy.getName()).map(ItemName::new);
 
     return new RequestedCopy(storedFolderId, newName);

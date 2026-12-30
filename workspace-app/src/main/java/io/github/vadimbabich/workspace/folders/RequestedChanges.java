@@ -40,6 +40,6 @@ record RequestedChanges(Optional<ItemName> newName, Optional<Destination> destin
   }
 
   private static long storedIdOf(String newFolderId) {
-    return WireIdentifiers.storedIdOf(newFolderId, NewFolderReference::missing);
+    return WireIdentifiers.storedIdOf(newFolderId, NewFolderReference::malformed);
   }
 }

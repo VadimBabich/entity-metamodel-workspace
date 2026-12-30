@@ -5,6 +5,7 @@ import static io.github.vadimbabich.workspace.support.ListingRequests.filesPath;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.vadimbabich.workspace.config.JobLocks;
 import io.github.vadimbabich.workspace.contract.model.Item;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
 import io.github.vadimbabich.workspace.support.StoredObjects;
@@ -22,7 +23,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 @WorkspaceIntegrationTest
@@ -42,6 +46,15 @@ class OrphanSweepIT {
 
   @Autowired
   OrphanSweepService sweep;
+
+  @Autowired
+  JobLocks jobLocks;
+
+  @Autowired
+  DatabaseClient database;
+
+  @Autowired
+  TransactionalOperator transactions;
 
   private long projects;
   private Set<String> keysBefore;
@@ -194,6 +207,39 @@ class OrphanSweepIT {
     }
 
     assertThat(sweptWithObjectsOlderThan(afterEveryObject)).isEqualTo(new SweepReport(1, 0, 0, 0));
+  }
+
+  @Test
+  @DisplayName("a connection ends a transaction idle for 5 minutes, but not the one that switches this off for itself")
+  void theIdleTimeoutIsSwitchedOffForOneTransactionOnly() {
+    Mono<IdleTimeout> switchedOff = jobLocks.idleTimeoutSwitchedOff()
+        .then(idleTimeout())
+        .as(transactions::transactional);
+
+    StepVerifier.create(switchedOff.zipWhen(during -> laterOnTheConnection(during.connectionId())))
+        .assertNext(duringAndAfter -> {
+          assertThat(duringAndAfter.getT1().setting()).isEqualTo("0");
+          assertThat(duringAndAfter.getT2().setting()).isEqualTo("5min");
+        })
+        .verifyComplete();
+  }
+
+  // The pool gives each transaction any of its connections; a setting left behind shows only on the same one.
+  private Mono<IdleTimeout> laterOnTheConnection(int connectionId) {
+    return idleTimeout().as(transactions::transactional)
+        .repeat(100)
+        .filter(later -> later.connectionId() == connectionId)
+        .next();
+  }
+
+  private Mono<IdleTimeout> idleTimeout() {
+    return database.sql("select pg_backend_pid(), current_setting('idle_in_transaction_session_timeout')")
+        .map(row -> new IdleTimeout(
+            Objects.requireNonNull(row.get(0, Integer.class)), Objects.requireNonNull(row.get(1, String.class))))
+        .one();
+  }
+
+  private record IdleTimeout(int connectionId, String setting) {
   }
 
   private SweepReport sweptWithObjectsOlderThan(Instant graceEndsAt) {

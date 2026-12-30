@@ -12,12 +12,16 @@ import static io.github.vadimbabich.workspace.support.ListingRequests.statusOf;
 import static io.github.vadimbabich.workspace.support.ListingRequests.trashedItemPath;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.INVALID_REQUEST;
 import static io.github.vadimbabich.workspace.support.ProblemTypes.QUOTA_EXCEEDED;
+import static io.github.vadimbabich.workspace.support.RecordedChange.json;
 import static io.github.vadimbabich.workspace.support.TestCallers.ACME;
 import static io.github.vadimbabich.workspace.support.TestCallers.ADMINISTRATOR;
+import static io.github.vadimbabich.workspace.support.TestCallers.ADMINISTRATOR_ROLE;
 import static io.github.vadimbabich.workspace.support.TestCallers.ALICE;
 import static io.github.vadimbabich.workspace.support.TestCallers.HEIDI;
 import static io.github.vadimbabich.workspace.support.TestCallers.acmeAdministrator;
 import static io.github.vadimbabich.workspace.support.TestCallers.alice;
+import static io.github.vadimbabich.workspace.support.TestCallers.holdingOnly;
+import static io.github.vadimbabich.workspace.support.TestCallers.memberOf;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.vadimbabich.workspace.contract.model.Actor;
@@ -25,6 +29,7 @@ import io.github.vadimbabich.workspace.contract.model.StorageState;
 import io.github.vadimbabich.workspace.contract.model.StorageUsage;
 import io.github.vadimbabich.workspace.contract.model.UserStorageUsage;
 import io.github.vadimbabich.workspace.support.FixtureDatabase;
+import io.github.vadimbabich.workspace.support.RecordedChange;
 import io.github.vadimbabich.workspace.support.WorkspaceIntegrationTest;
 import java.util.Objects;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,8 +40,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.JwtMutator;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
 @WorkspaceIntegrationTest
 @DisplayName("A storage limit the administrator sets")
@@ -48,6 +55,7 @@ class StorageLimitIT {
   private static final long USER_DEFAULT = 1L << 30;
   private static final long LARGEST_LIMIT = 9_007_199_254_740_991L;
   private static final String FEDERATED_SUBJECT = "f:5d3c0c1e-ldap:w.burke@example.org";
+  private static final String SECOND_ADMINISTRATOR = "sub-second-administrator";
   private static final String TRASH_UNREADABLE = "lock table node in access exclusive mode";
 
   @Autowired
@@ -194,6 +202,48 @@ class StorageLimitIT {
   }
 
   @Test
+  @DisplayName("is recorded once for each new value, under who set it; the same value sent by another leaves no record")
+  void eachNewValueIsRecordedOnce() {
+    JwtMutator secondAdministrator = holdingOnly(memberOf(ACME, SECOND_ADMINISTRATOR), ADMINISTRATOR_ROLE);
+    fixtures.forgetRecordedChanges();
+
+    companyLimitSet("1000");
+    userLimitSet(HEIDI, "1000");
+    companyLimitChangeBy(secondAdministrator, "{\"limitBytes\": 1000}").expectStatus().isOk();
+    userLimitChangeBy(secondAdministrator, userChange(HEIDI, "1000")).expectStatus().isOk();
+    userLimitChangeBy(secondAdministrator, userChange(HEIDI, "null")).expectStatus().isOk();
+
+    StepVerifier.create(RecordedChange.allIn(fixtures))
+        .assertNext(recordedChanges -> {
+          assertThat(recordedChanges).extracting(RecordedChange::subject).containsOnly("storage-limit");
+          assertThat(recordedChanges).extracting(RecordedChange::companyId).containsOnly(ACME_ID);
+          assertThat(recordedChanges).extracting(RecordedChange::requestId).doesNotContainNull();
+          assertThat(recordedChanges).extracting(RecordedChange::affectedSubject).containsExactly(null, HEIDI, HEIDI);
+          assertThat(recordedChanges).extracting(RecordedChange::actor)
+              .containsExactly(ADMINISTRATOR, ADMINISTRATOR, SECOND_ADMINISTRATOR);
+          assertThat(recordedChanges).extracting(RecordedChange::changes).containsExactly(
+              json("{\"limit_bytes\": {\"old\": null, \"new\": 1000}}"),
+              json("{\"limit_bytes\": {\"old\": null, \"new\": 1000}}"),
+              json("{\"limit_bytes\": {\"old\": 1000, \"new\": null}}"));
+        })
+        .verifyComplete();
+  }
+
+  @Test
+  @DisplayName("is not what an upload changes: the one that makes the counters and the next leave no record of a limit")
+  void anUploadLeavesNoRecordOfALimit() {
+    fixtures.forgetRecordedChanges();
+
+    upload("first.txt").expectStatus().isCreated();
+    upload("second.txt").expectStatus().isCreated();
+
+    StepVerifier.create(RecordedChange.allIn(fixtures))
+        .assertNext(recordedChanges -> assertThat(recordedChanges).extracting(RecordedChange::subject)
+            .containsExactlyInAnyOrder("item", "version", "item", "version"))
+        .verifyComplete();
+  }
+
+  @Test
   @DisplayName("of the company is set, and answered 200, though another first change made the row meanwhile: one row")
   void twoFirstChangesOfTheCompanyLeaveOneRow() {
     String changeOfTheOther = "insert into company_storage (company_id, limit_bytes, changed_by) values (1, 7, 'other')";
@@ -326,14 +376,22 @@ class StorageLimitIT {
   }
 
   private WebTestClient.ResponseSpec companyLimitChange(String body) {
-    return client.mutateWith(acmeAdministrator()).put().uri(COMPANY_STORAGE_LIMIT)
+    return companyLimitChangeBy(acmeAdministrator(), body);
+  }
+
+  private WebTestClient.ResponseSpec companyLimitChangeBy(JwtMutator administrator, String body) {
+    return client.mutateWith(administrator).put().uri(COMPANY_STORAGE_LIMIT)
         .contentType(MediaType.APPLICATION_JSON)
         .bodyValue(body)
         .exchange();
   }
 
   private WebTestClient.ResponseSpec userLimitChange(String body) {
-    return client.mutateWith(acmeAdministrator()).post().uri(USER_STORAGE_LIMIT_CHANGES)
+    return userLimitChangeBy(acmeAdministrator(), body);
+  }
+
+  private WebTestClient.ResponseSpec userLimitChangeBy(JwtMutator administrator, String body) {
+    return client.mutateWith(administrator).post().uri(USER_STORAGE_LIMIT_CHANGES)
         .contentType(MediaType.APPLICATION_JSON)
         .bodyValue(body)
         .exchange();

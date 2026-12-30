@@ -39,7 +39,7 @@ class WritableFolders {
   Mono<Void> heldFolderNamedInTheBody(Caller caller, long folderId) {
     return nodes.holdLiveFolder(caller.companyId(), folderId)
         .filter(Boolean::booleanValue)
-        .switchIfEmpty(NewFolderReference.refused())
+        .switchIfEmpty(NewFolderReference.refused(folderId))
         .then();
   }
 

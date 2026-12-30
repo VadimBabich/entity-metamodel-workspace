@@ -2,6 +2,7 @@ package io.github.vadimbabich.workspace.web;
 
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
+import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -26,14 +27,19 @@ public final class WireIdentifiers {
 
   /** As {@link #storedIdOf(String)}, with the given refusal. */
   public static long storedIdOf(String wireId, Supplier<ProblemConditionException> missing) {
+    return storedIdIn(wireId).orElseThrow(missing);
+  }
+
+  /** Empty for an id that names no stored key. */
+  public static Optional<Long> storedIdIn(String wireId) {
     if (!CANONICAL_DECIMAL.matcher(wireId).matches()) {
-      throw missing.get();
+      return Optional.empty();
     }
 
     try {
-      return Long.parseLong(wireId);
+      return Optional.of(Long.parseLong(wireId));
     } catch (NumberFormatException _) {
-      throw missing.get();
+      return Optional.empty();
     }
   }
 }

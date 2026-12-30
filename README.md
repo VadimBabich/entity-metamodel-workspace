@@ -11,8 +11,8 @@ a product, and is not published to any package registry.
 **Status:** folders and files can be listed, searched, created, uploaded, downloaded, versioned,
 tagged, copied, moved, renamed, trashed, restored and purged, under access policies set per item. An
 administrator can mark a user who left as inactive, and a stand-in can then hand that user's items to
-someone else. An administrator sees and sets how much the company and each user may store. See
-[What it does not do yet](#what-it-does-not-do-yet).
+someone else. An administrator sees and sets how much the company and each user may store, and reads who
+changed what. See [What it does not do yet](#what-it-does-not-do-yet).
 
 ## Run it
 
@@ -87,7 +87,8 @@ Each capability shown is backed by a test:
 | Raw SQL with bound values: pg_trgm search, its distance as an `ExpressionSort` and in the keyset | `NameSearch`, `OrderColumn.DISTANCE_TO_SEARCH`, `FuzzySearchIT` |
 | Raw SQL over jsonb: metadata containment | `MetadataSearch`, `MetadataSearchIT` |
 | Raw SQL calling a database function as an `in` condition | `TreeMembership`, `FolderTreeIT` |
-| A jsonb column read as a value type | `UserMetadata`, `ConversionConfigurationTest` |
+| A jsonb column read as a value type | `UserMetadata`; `AuditMembers`, whose members keep their JSON types; `ConversionConfigurationTest` |
+| A raw row comparison beside a typed bound that lets PostgreSQL skip partitions | `AuditConditions`, `AuditRecordRepositoryIT` |
 | `exists`, also with a raw condition | `isListableFolder`; `TreeMembership.liesWithin`, `ItemMoveIT` |
 | A join that also selects the joined entity | each item with its permission row |
 | One table left-joined twice, read as an optional interface projection | `NodeQueriesImpl.withActorNames`, `FolderListingIT` |
@@ -107,6 +108,7 @@ Each capability shown is backed by a test:
 To log each typed query as rendered, bound values withheld:
 
 ```bash
+export LOGGING_LEVEL_IO_GITHUB_VADIMBABICH_WORKSPACE_AUDIT=DEBUG
 export LOGGING_LEVEL_IO_GITHUB_VADIMBABICH_WORKSPACE_DIRECTORY=DEBUG
 export LOGGING_LEVEL_IO_GITHUB_VADIMBABICH_WORKSPACE_FOLDERS=DEBUG
 ```
@@ -155,16 +157,19 @@ Reasons and measurements not given here are in [docs/architecture.md](docs/archi
 **Access**
 
 - A policy names everyone or one user, and the API cannot change the company's default policy.
-- A user's status is what an administrator last sent. It is not read from Keycloak and not audited,
-  and administrators can mark themselves inactive.
+- A user's status is what an administrator last sent. It is not read from Keycloak, and
+  administrators can mark themselves inactive.
 - Only a stand-in hands an item over, and only an inactive owner's.
 - Only the caller who started an operation can read it. An accepted purge is not judged again when
   the job runs it.
-- The audit trail has no reader, records no refused request, and is never cleaned up.
+- Users read only their own part of the audit trail, so they do not find there what others did to their items.
+- Nothing limits how many refused requests the audit trail records.
+- The audit trail holds no sign-ins, and nothing copies it out of the database, whose owner can change it
+  without a trace.
 
 **Scale**
 
-- A folder is purged in one statement, limited to 20 s: 20,000 items take about 2 s, and a folder too
+- A folder is purged in one statement, limited to 20 s: 20,000 files take about 3 s, and a folder too
   large stays in the trash.
 - Moving a folder checks every item inside, trashed ones included: 70 ms for 20,000 files, while the
   company's other folder moves wait. A 403 does not name the item that refused it.

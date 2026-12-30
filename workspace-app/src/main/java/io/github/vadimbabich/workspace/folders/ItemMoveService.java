@@ -63,7 +63,7 @@ class ItemMoveService {
       case AtTopLevel _ -> writableFolders.root(caller);
       case InFolder(long folderId) -> writableFolders.folder(caller, folderId)
           .map(writableFolder -> idOf(writableFolder.node()))
-          .switchIfEmpty(NewFolderReference.refused());
+          .switchIfEmpty(NewFolderReference.refused(folderId));
     };
   }
 

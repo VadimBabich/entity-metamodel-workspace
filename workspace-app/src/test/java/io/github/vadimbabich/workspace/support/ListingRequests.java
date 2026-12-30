@@ -23,6 +23,8 @@ public final class ListingRequests {
   public static final String USER_USAGE = "/api/v1/company/user-usage";
   public static final String COMPANY_STORAGE_LIMIT = "/api/v1/company/storage-limit";
   public static final String USER_STORAGE_LIMIT_CHANGES = "/api/v1/user-storage-limit-changes";
+  public static final String AUDIT_RECORDS = "/api/v1/audit-records";
+  public static final String OWN_AUDIT_RECORDS = "/api/v1/me/audit-records";
   public static final MediaType MERGE_PATCH = MediaType.valueOf("application/merge-patch+json");
   public static final String A_TAG_OF_NO_ITEM = "\"0000000000000000000000\"";
 

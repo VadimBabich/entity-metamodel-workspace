@@ -51,6 +51,18 @@ trash. A purge that met a deadlock, lost its connection or did not get the compa
 writes the same keys at `WARN`: the next run tries it again. A removal that succeeds writes no line:
 the audit trail records it.
 
+## Refused requests
+
+A refusal the audit trail should keep but could not, because the database failed or took longer than 2 s, writes
+one `ERROR` line with `http.request.id`, `error.type` and `error.message`. The caller got the refusal all the same.
+A record cancelled because the client left before the answer writes no such line.
+
+## Audit months
+
+The daily job that creates and drops months of the audit trail writes one line, with `error.type` and
+`error.message`, only when it could not finish: `WARN` when an open change kept it waiting too long, `ERROR` for any
+other failure. The next run tries again; the alert `AuditMonthsNotMaintained` tells when none succeeds.
+
 ## Storage counters
 
 The daily repair writes one `WARN` line for each counter it corrects, with `companyId`, `recordedBytes`,
@@ -112,7 +124,7 @@ framework is named by one word, never by the framework's message.
 | `heldBackLines` | lines of one share that an earlier minute dropped |
 | `user.id` | the token's subject when the request carried a valid token; absent when a web filter raises the 400 or 403, which the application does not do. On a corrected storage counter, the user it counts; absent for the company's own |
 | `url.path` | the path of a refused authorization, without its query string |
-| `error.type` | the exception class behind a server error |
+| `error.type` | the exception class behind a server error, or behind the failure a line reports |
 | `error.message` | the failure's message |
 | `error.code` | the last segment of the problem `type`, else the status, as in `service-unavailable` |
 | `error.stack_trace` | the stack trace, root cause first |

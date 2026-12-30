@@ -134,6 +134,7 @@ class DatabaseRolesIT {
             "acl.shared_permission SELECT",
             "acl.subtree_permission SELECT",
             "acl.trash_permission SELECT",
+            "audit.record SELECT",
             "public.app_user INSERT",
             "public.app_user SELECT",
             "public.app_user UPDATE",
@@ -331,10 +332,46 @@ class DatabaseRolesIT {
         .verifyComplete();
   }
 
+  @Test
+  @DisplayName("of the functions of the audit trail the application may call the named ones only, and nobody else any")
+  void onlyTheNamedFunctionsOfTheAuditTrailAreOpenToTheApplication() {
+    Mono<List<String>> executors = relationNamesOf("""
+        select format('%%s, public %%s, application %%s', proname,
+                      has_function_privilege('public', oid, 'EXECUTE'), has_function_privilege('%s', oid, 'EXECUTE'))
+        from pg_proc
+        where pronamespace = 'audit'::regnamespace
+        order by 1
+        """.formatted(APPLICATION_ROLE));
+
+    StepVerifier.create(executors)
+        .assertNext(functions -> assertThat(functions).containsExactly(
+            "actor, public f, application f",
+            "column_changes, public f, application f",
+            "create_next_missing_month, public f, application t",
+            "drop_oldest_month_before, public f, application t",
+            "existing_months, public f, application f",
+            "months_ahead, public f, application t",
+            "record_item_changes, public f, application f",
+            "record_policy_changes, public f, application f",
+            "record_read, public f, application t",
+            "record_refusal, public f, application t",
+            "record_storage_limit_change, public f, application f",
+            "record_tag_changes, public f, application f",
+            "record_truncation, public f, application f",
+            "record_user_status_changes, public f, application f",
+            "record_version_changes, public f, application f",
+            "request_id, public f, application f"))
+        .verifyComplete();
+  }
+
   @ParameterizedTest
-  @ValueSource(strings = {"version_is_charged", "versions_are_released", "purge_item_with_all_below"})
-  @DisplayName("the application cannot feed made-up rows to a function that charges, releases or purges")
-  void theApplicationRoleCannotNameAStorageFunctionInATriggerOfItsOwn(String triggerFunction) {
+  @ValueSource(strings = {
+      "version_is_charged", "versions_are_released", "purge_item_with_all_below",
+      "audit.record_item_changes", "audit.record_policy_changes", "audit.record_tag_changes",
+      "audit.record_version_changes", "audit.record_storage_limit_change", "audit.record_user_status_changes",
+      "audit.record_truncation"})
+  @DisplayName("the application cannot feed made-up rows to a function that charges, releases, purges or records")
+  void theApplicationRoleCannotNameAFunctionOfTheOwnerInATriggerOfItsOwn(String triggerFunction) {
     Mono<Void> triggerOnATableOfItsOwn = applicationDatabase.sql("""
             do $$
             begin
@@ -380,11 +417,12 @@ class DatabaseRolesIT {
         .verifyComplete();
   }
 
-  @Test
-  void theApplicationRoleMayUseButNotCreateInTheAclSchema() {
+  @ParameterizedTest
+  @ValueSource(strings = {"acl", "audit"})
+  void theApplicationRoleMayUseButNotCreateInTheSchema(String schema) {
     Mono<Boolean> usesWithoutCreating = flagOf("""
-        select has_schema_privilege('%1$s', 'acl', 'USAGE') and not has_schema_privilege('%1$s', 'acl', 'CREATE')
-        """.formatted(APPLICATION_ROLE));
+        select has_schema_privilege('%1$s', '%2$s', 'USAGE') and not has_schema_privilege('%1$s', '%2$s', 'CREATE')
+        """.formatted(APPLICATION_ROLE, schema));
 
     StepVerifier.create(usesWithoutCreating)
         .expectNext(true)
@@ -411,7 +449,8 @@ class DatabaseRolesIT {
       "alter table node disable trigger all",
       "truncate node",
       "select count(*) from flyway_schema_history",
-      "select count(*) from audit.record",
+      "insert into audit.record (actor, subject, action) values ('forged', 'item', 'truncate')",
+      "update audit.record set actor = 'forged'",
       "delete from audit.record",
       "select audit.actor()",
       "update storage_default set user_bytes = 0",

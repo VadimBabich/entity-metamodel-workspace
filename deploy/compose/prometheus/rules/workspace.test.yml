@@ -131,3 +131,86 @@ tests:
       - eval_time: 480s
         alertname: WorkspaceUsageRefreshFailing
         exp_alerts: []
+
+  - name: no instance maintains the months of the audit trail for two days after a success one minute after the start
+    interval: 1m
+    input_series:
+      - series: 'workspace_audit_months_last_success_timestamp_seconds{job="workspace", instance="app:9091"}'
+        values: '0 60x2950'
+      - series: 'workspace_audit_months_last_success_timestamp_seconds{job="workspace", instance="app-2:9091"}'
+        values: '0x2951'
+      - series: 'workspace_audit_months_ahead{job="workspace", instance="app:9091"}'
+        values: '_ 119x2950'
+    alert_rule_test:
+      - eval_time: 48h15m
+        alertname: AuditMonthsNotMaintained
+        exp_alerts: []
+      - eval_time: 48h17m
+        alertname: AuditMonthsNotMaintained
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: workspace
+            exp_annotations:
+              summary: The months of the audit trail were not maintained for two days, or fewer than 12 are left; past the last one every change fails
+
+  - name: fewer than 12 months of the audit trail are left, though the job reports success
+    interval: 1m
+    input_series:
+      - series: 'workspace_audit_months_last_success_timestamp_seconds{job="workspace", instance="app:9091"}'
+        values: '0+60x60'
+      - series: 'workspace_audit_months_ahead{job="workspace", instance="app:9091"}'
+        values: '12x9 11x50'
+      - series: 'workspace_audit_months_ahead{job="workspace", instance="app-2:9091"}'
+        values: '11x60'
+    alert_rule_test:
+      - eval_time: 24m
+        alertname: AuditMonthsNotMaintained
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: AuditMonthsNotMaintained
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: workspace
+            exp_annotations:
+              summary: The months of the audit trail were not maintained for two days, or fewer than 12 are left; past the last one every change fails
+
+  - name: one missed run, an instance that never held the lock, one with an older count, and the host's job do not alert
+    interval: 1m
+    input_series:
+      - series: 'workspace_audit_months_last_success_timestamp_seconds{job="workspace", instance="app:9091"}'
+        values: '0 60x2881 172930x1400'
+      - series: 'workspace_audit_months_last_success_timestamp_seconds{job="workspace", instance="app-2:9091"}'
+        values: '0x4280'
+      - series: 'workspace_audit_months_ahead{job="workspace", instance="app:9091"}'
+        values: '_ 119x4280'
+      - series: 'workspace_audit_months_ahead{job="workspace", instance="app-2:9091"}'
+        values: '_ 11x4280'
+      - series: 'workspace_audit_months_last_success_timestamp_seconds{job="workspace-host", instance="host.docker.internal:9091"}'
+        values: '0x4280'
+      - series: 'workspace_audit_months_ahead{job="workspace-host", instance="host.docker.internal:9091"}'
+        values: '3x4280'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AuditMonthsNotMaintained
+        exp_alerts: []
+      - eval_time: 48h2m
+        alertname: AuditMonthsNotMaintained
+        exp_alerts: []
+      - eval_time: 48h30m
+        alertname: AuditMonthsNotMaintained
+        exp_alerts: []
+      - eval_time: 71h
+        alertname: AuditMonthsNotMaintained
+        exp_alerts: []
+
+  - name: an instance before its first measurement of the audit months does not alert
+    interval: 1m
+    input_series:
+      - series: 'workspace_audit_months_last_success_timestamp_seconds{job="workspace", instance="app:9091"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AuditMonthsNotMaintained
+        exp_alerts: []

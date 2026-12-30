@@ -4,9 +4,9 @@ import io.github.vadimbabich.workspace.contract.model.MediaKind;
 import io.github.vadimbabich.workspace.query.ListingFilters;
 import io.github.vadimbabich.workspace.query.MetadataPair;
 import io.github.vadimbabich.workspace.query.TagFilter;
+import io.github.vadimbabich.workspace.web.RequestedTimes;
 import io.github.vadimbabich.workspace.web.error.ProblemCondition;
 import io.github.vadimbabich.workspace.web.error.ProblemConditionException;
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,18 +33,14 @@ record RequestedFilters(
 
   private static final int ANY_LENGTH = Integer.MAX_VALUE;
 
-  // PostgreSQL refuses a later timestamptz with an error. A time before its range needs no check: the driver sends it
-  // as -infinity.
-  private static final Instant LATEST_STORABLE_TIME = Instant.parse("+294276-12-31T23:59:59.999999Z");
-
   ListingFilters toListingFilters() {
     return new ListingFilters(
         sizeGte,
         sizeLte,
-        instantOf(createdFrom),
-        instantOf(createdBefore),
-        instantOf(modifiedFrom),
-        instantOf(modifiedBefore),
+        RequestedTimes.instantOf(createdFrom),
+        RequestedTimes.instantOf(createdBefore),
+        RequestedTimes.instantOf(modifiedFrom),
+        RequestedTimes.instantOf(modifiedBefore),
         mediaKindCodes(),
         lowerCased(contentTypes),
         lowerCased(contentTypePrefixes),
@@ -93,21 +89,6 @@ record RequestedFilters(
     }
 
     return true;
-  }
-
-  // A filter that was not given stays null: that is how ListingFilters tells an absent filter from a given one.
-  private static @Nullable Instant instantOf(@Nullable OffsetDateTime requestedTime) {
-    if (requestedTime == null) {
-      return null;
-    }
-
-    Instant requestedInstant = requestedTime.toInstant();
-
-    if (requestedInstant.isAfter(LATEST_STORABLE_TIME)) {
-      throw new ProblemConditionException(ProblemCondition.INVALID_REQUEST);
-    }
-
-    return requestedInstant;
   }
 
   private List<Short> mediaKindCodes() {

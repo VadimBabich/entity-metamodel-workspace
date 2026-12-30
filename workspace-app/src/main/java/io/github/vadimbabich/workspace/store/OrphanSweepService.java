@@ -50,11 +50,12 @@ class OrphanSweepService {
   }
 
   // Empty when another sweep runs. The transaction holds the lock throughout: two sweeps at once would each judge what
-  // the other deletes.
+  // the other deletes. Between its statements it waits for the store longer than a connection may stay idle.
   @Transactional
   Mono<SweepReport> sweepUnlessAnotherRuns(Instant graceEndsAt) {
     return jobLocks.takenUnlessHeldElsewhere(JOB_LOCKS, ORPHAN_SWEEP)
         .filter(Boolean::booleanValue)
+        .delayUntil(_ -> jobLocks.idleTimeoutSwitchedOff())
         .flatMap(_ -> swept(graceEndsAt));
   }
 

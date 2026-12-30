@@ -22,6 +22,11 @@ class DatabaseOptionsTest {
   }
 
   @Test
+  void theApplicationsConnectionsEndATransactionLeftIdleForFiveMinutes() throws IOException {
+    assertThat(deployedOptions()).contains("idle_in_transaction_session_timeout=5min");
+  }
+
+  @Test
   void theIntegrationTestsChangeOnlyTheStatementTimeout() throws IOException {
     String deployedWithTheTestTimeout = deployedOptions().replace(DEPLOYED_TIMEOUT, TEST_TIMEOUT);
 

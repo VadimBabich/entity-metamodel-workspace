@@ -3,10 +3,13 @@ package io.github.vadimbabich.workspace.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
 
+import io.github.vadimbabich.workspace.config.ConversionConfiguration.AuditMembersToJsonConverter;
+import io.github.vadimbabich.workspace.config.ConversionConfiguration.JsonToAuditMembersConverter;
 import io.github.vadimbabich.workspace.config.ConversionConfiguration.JsonToRequiredAttributesConverter;
 import io.github.vadimbabich.workspace.config.ConversionConfiguration.JsonToUserMetadataConverter;
 import io.github.vadimbabich.workspace.config.ConversionConfiguration.RequiredAttributesToJsonConverter;
 import io.github.vadimbabich.workspace.config.ConversionConfiguration.UserMetadataToJsonConverter;
+import io.github.vadimbabich.workspace.domain.AuditMembers;
 import io.github.vadimbabich.workspace.domain.RequiredAttributes;
 import io.github.vadimbabich.workspace.domain.UserMetadata;
 import io.r2dbc.postgresql.codec.Json;
@@ -14,7 +17,7 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-@DisplayName("An item's metadata and a policy's attributes are stored as JSON objects and read back unchanged")
+@DisplayName("Metadata, a policy's attributes and an audit record's members are JSON objects and read back unchanged")
 class ConversionConfigurationTest {
 
   @Test
@@ -73,5 +76,20 @@ class ConversionConfigurationTest {
     assertThat(storedAttributes.asString()).isEqualTo("{}");
     assertThat(readBack).isEqualTo(RequiredAttributes.ofEveryone());
     assertThat(readBack.subject()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("an audit record's text, number, object and null are read as such, and written back unchanged")
+  void anAuditRecordsMembersKeepTheirTypes() {
+    Json storedMembers = Json.of("""
+        {"name":"Projects","level":3,"attributes":{"sub":"sub-heidi"},"deleted_at":null}""");
+
+    AuditMembers members = JsonToAuditMembersConverter.INSTANCE.convert(storedMembers);
+    Json writtenBack = AuditMembersToJsonConverter.INSTANCE.convert(members);
+
+    assertThat(members.members()).containsExactly(
+        entry("name", "Projects"), entry("level", 3), entry("attributes", Map.of("sub", "sub-heidi")),
+        entry("deleted_at", null));
+    assertThat(writtenBack.asString()).isEqualTo(storedMembers.asString());
   }
 }

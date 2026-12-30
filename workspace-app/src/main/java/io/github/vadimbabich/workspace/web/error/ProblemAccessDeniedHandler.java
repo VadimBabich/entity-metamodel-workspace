@@ -13,12 +13,15 @@ class ProblemAccessDeniedHandler implements ServerAccessDeniedHandler {
   private final ProblemDetails problems;
   private final ProblemResponseWriter problemWriter;
   private final SecurityEventLog securityEvents;
+  private final RefusalRecorder refusals;
 
   ProblemAccessDeniedHandler(
-      ProblemDetails problems, ProblemResponseWriter problemWriter, SecurityEventLog securityEvents) {
+      ProblemDetails problems, ProblemResponseWriter problemWriter, SecurityEventLog securityEvents,
+      RefusalRecorder refusals) {
     this.problems = problems;
     this.problemWriter = problemWriter;
     this.securityEvents = securityEvents;
+    this.refusals = refusals;
   }
 
   @Override
@@ -26,6 +29,7 @@ class ProblemAccessDeniedHandler implements ServerAccessDeniedHandler {
     ProblemDetail problem = problems.of(ProblemCondition.PERMISSION_DENIED, exchange);
 
     return securityEvents.refusedAuthorization(exchange)
+        .then(refusals.recordRefusal(exchange, problem))
         .then(problemWriter.write(problem, exchange));
   }
 }

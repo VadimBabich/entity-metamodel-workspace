@@ -66,7 +66,8 @@ class TenantRowSecurityIT {
 
   @ParameterizedTest
   @ValueSource(strings = {
-      "node", "acl.access_policy", "acl.node_permission", "acl.caller", "company_storage", "user_storage"})
+      "node", "acl.access_policy", "acl.node_permission", "acl.caller", "company_storage", "user_storage",
+      "audit.record"})
   void withoutACompanySettingTheApplicationRoleReadsNoRow(String relation) {
     StepVerifier.create(rowCountOf(relation, Map.of()))
         .expectNext(0L)
@@ -74,7 +75,7 @@ class TenantRowSecurityIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"node", "acl.access_policy"})
+  @ValueSource(strings = {"node", "acl.access_policy", "audit.record"})
   @DisplayName("an empty company setting, as a pooled connection carries after a caller's transaction, reads no row")
   void anEmptyCompanySettingReadsNoRowAndRaisesNoError(String table) {
     StepVerifier.create(rowCountOf(table, Map.of(COMPANY_SETTING, "")))
@@ -83,7 +84,7 @@ class TenantRowSecurityIT {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"node", "acl.access_policy", "company_storage", "user_storage"})
+  @ValueSource(strings = {"node", "acl.access_policy", "company_storage", "user_storage", "audit.record"})
   void aCompanySettingShowsThatCompanysRowsOnly(String table) {
     long acme = acmeCompanyId();
     Map<String, String> acmeSetting = Map.of(COMPANY_SETTING, String.valueOf(acme));
@@ -91,6 +92,19 @@ class TenantRowSecurityIT {
 
     StepVerifier.create(callers.readWithSettings(acmeSetting, companiesRead, TenantRowSecurityIT::longIn).collectList())
         .assertNext(companyIds -> assertThat(companyIds).containsExactly(acme))
+        .verifyComplete();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"acme", "globex"})
+  @DisplayName("the record of a truncation belongs to no company, so no company reads it")
+  void theRecordOfATruncationIsVisibleToNoCompany(String companyAlias) {
+    fixtures.run("truncate acl.access_policy");
+    Map<String, String> companySetting = Map.of(COMPANY_SETTING, String.valueOf(fixtures.companyIdOf(companyAlias)));
+
+    assertThat(fixtures.rowsOf("audit.record where action = 'truncate'")).isOne();
+    StepVerifier.create(rowCountOf("audit.record where action = 'truncate'", companySetting))
+        .expectNext(0L)
         .verifyComplete();
   }
 
@@ -158,9 +172,11 @@ class TenantRowSecurityIT {
   }
 
   private Mono<Void> writtenByAcme(String statement) {
-    Map<String, String> acmeSetting = Map.of(COMPANY_SETTING, String.valueOf(acmeCompanyId()));
+    Map<String, String> writerOfAcme = Map.of(
+        COMPANY_SETTING, String.valueOf(acmeCompanyId()),
+        "workspace.caller", "sub-writer");
 
-    return callers.readWithSettings(acmeSetting, statement, TenantRowSecurityIT::longIn).then();
+    return callers.readWithSettings(writerOfAcme, statement, TenantRowSecurityIT::longIn).then();
   }
 
   private Mono<Void> insertByAcmeUnderTheForcedPolicy(String targetCompany, String table, String insert) {
